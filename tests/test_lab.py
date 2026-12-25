@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -30,6 +31,9 @@ def sh(cmd, check=True):
     if check and p.returncode:
         raise RuntimeError("%s\n%s" % (cmd, p.stdout.decode()))
     return p.stdout.decode()
+
+
+sys.path.insert(0, os.path.dirname(HERE))
 
 
 class Lab(unittest.TestCase):
@@ -279,6 +283,155 @@ class Doctor(Lab):
         out, code = self.nm("doctor", text=True)
         self.assertEqual(code, 0, out)
         self.assertIn("the network is healthy", out)
+
+
+class Solve(Lab):
+    """The guided tests, with the same faults."""
+
+    def solve(self, *args, env=None):
+        return self.nm("solve", *args, env=env)
+
+    def setup_data(self, services=(), **settings):
+        from netmedic import profiles
+        for s in services:
+            profiles.save(self.tmp, s)
+        with open(self.tmp + "/settings.json", "w") as f:
+            json.dump(settings, f)
+        self.addCleanup(lambda: [os.unlink(os.path.join(self.tmp, n)) for n in ("settings.json", "services.json") if os.path.exists(os.path.join(self.tmp, n))])
+        return {"NETMEDIC_DATA": self.tmp}
+
+    def events(self, *args, stop_after=None, env=None):
+        full = dict(os.environ, HOME=self.tmp, SSL_CERT_FILE=self.cert, NETMEDIC_EVENTS="1", **(env or {}))
+        p = subprocess.Popen(["ip", "netns", "exec", "client", sys.executable, TOOL, "solve"] + list(map(str, args)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=full)
+        if stop_after:
+            time.sleep(stop_after)
+            p.send_signal(signal.SIGINT)
+        out = p.communicate(timeout=60)[0].decode()
+        try:
+            return [json.loads(x) for x in out.splitlines()], p.returncode
+        except ValueError:
+            self.fail(out)
+
+    def test_internet(self):
+        d, code = self.solve("internet")
+        self.assertEqual((d["status"], code, d["headline"]), ("healthy", 0, "The internet connection works"), d["root_cause"])
+        self.assertTrue(d["limits"] and d["health"]["score"] == 100)
+        env = self.setup_data(offline=True)
+        d, _ = self.solve("internet", env=env)
+        self.assertEqual((d["status"], [s["id"] for s in d["stages"]]), ("healthy", ["host", "local", "gateway"]))
+        sh("ip -n r1 route del default")
+        d, code = self.solve("internet")
+        self.assertEqual((d["status"], code, d["root_cause"]["code"], d["contact_it"]), ("problem", 1, "INTERNET_DOWN", True))
+        self.assertTrue(d["actions"] and d["meaning"] and d["when"])
+
+    def test_slow(self):
+        self.warm()
+        sh("ip netns exec r2 tc qdisc add dev wan root netem delay 300ms")
+        d, code = self.solve("slow")
+        self.assertEqual((d["status"], code), ("attention", 0), d["root_cause"])
+        self.assertTrue(any(f["code"] == "INTERNET_SLOW" for f in d["findings"]))
+        self.assertTrue(all(x["why"] for x in d["health"]["deductions"]) and d["health"]["score"] < 90)
+        self.assertGreater(len(d["watched"]["series"]), 10)
+
+    def test_website(self):
+        d, code = self.solve("website", "https://web.lab/404")
+        self.assertEqual((d["root_cause"]["code"], code), ("WEB_NOT_FOUND", 1))
+        self.assertEqual(self.solve("website", "web.lab")[0]["status"], "healthy")
+        for bad in ("web lab", "http://", "1.2.3"):
+            d, code = self.solve("website", bad)
+            self.assertEqual(code, 2, bad)
+        self.assertEqual(self.solve("website")[1], 2)
+
+    def test_standard_users_are_limited(self):
+        env = dict(self.setup_data(), NETMEDIC_RESTRICTED="1")
+        for args in (("website", "https://web.lab/"), ("app", "192.168.50.1:80"), ("printer", "192.168.50.1"), ("share", "192.168.50.1"), ("website", "http://127.0.0.1/"), ("vpn", "192.168.50.1"), ("calls", "192.168.50.1"), ("drops", "192.168.50.1")):
+            self.assertEqual(self.solve(*args, env=env)[1], 2, args)
+        events, code = self.events("website", "https://web.lab/", env=env)
+        result = [e["data"] for e in events if e["t"] == "result"]
+        self.assertEqual((code, result[0]["status"], len(result)), (2, "unable", 1))
+        self.assertIn("not an approved destination", result[0]["meaning"])
+        env = dict(self.setup_data(approved=["*.lab"]), NETMEDIC_RESTRICTED="1")
+        self.assertEqual(self.solve("website", "https://web.lab/", env=env)[0]["status"], "healthy")
+        d, _ = self.solve("website", "http://web.lab/loop", env=env)
+        self.assertEqual(d["root_cause"]["code"], "WEB_REDIRECT_LOOP")
+
+    def test_printer_and_share(self):
+        d, code = self.solve("printer", "192.168.50.66")
+        self.assertEqual((d["root_cause"]["code"], code), ("TARGET_ABSENT", 1))
+        sh("ip -n rogue addr add 192.168.50.66/24 dev eth0")
+        d, code = self.solve("printer", "192.168.50.66")
+        self.assertEqual((d["root_cause"]["code"], d["headline"], code), ("SERVICE_PRINTER_OFF", "The printer is on, but does not accept print jobs", 1))
+        self.assertEqual(self.solve("share", "\\\\192.168.50.66\\docs")[0]["root_cause"]["code"], "SERVICE_SHARE_OFF")
+        listen = "import socket,sys; s=[socket.create_server((\"\", p)) for p in (631, 445)]; print(\"ready\", flush=True); [x.listen() for x in s]; __import__(\"time\").sleep(60)"
+        self.assertEqual(self.spawn("rogue", sys.executable, "-c", listen).stdout.readline().strip(), b"ready")
+        d, code = self.solve("printer", "192.168.50.66")
+        self.assertEqual((d["status"], code), ("healthy", 0), d["root_cause"])
+        self.assertTrue(any("paper" in x for x in d["limits"]))
+        d, code = self.solve("share", "\\\\192.168.50.66\\docs")
+        self.assertEqual((d["status"], d["target"]), ("healthy", "192.168.50.66"))
+        self.assertTrue(any("permission" in x for x in d["limits"]))
+
+    def test_drops(self):
+        self.warm()
+        cut = threading.Timer(4, lambda: sh("ip -n r1 route del default"))
+        back = threading.Timer(12, lambda: sh("ip -n r1 route add default via 10.0.12.2"))
+        cut.start(), back.start()
+        events, code = self.events("drops", "--minutes", 0.4)
+        cut.join(), back.join()
+        d = next(e["data"] for e in events if e["t"] == "result")
+        self.assertEqual((d["status"], d["root_cause"]["code"], code), ("problem", "STABLE_OUTAGE", 1))
+        self.assertTrue(any(f["code"] == "STABLE_WHERE_BEYOND" for f in d["findings"]))
+        gaps = {i["name"]: i["seconds"] for i in d["watched"]["interruptions"]}
+        self.assertNotIn("Router", gaps)
+        self.assertTrue(4 <= gaps["Internet"] <= 13, gaps)
+        self.assertEqual({s["id"]: s["status"] for s in d["stages"]}["gateway"], "healthy")
+        steps = [e for e in events if e["t"] == "progress"]
+        self.assertTrue(len(steps) > 8 and all(a["done"] <= b["done"] <= b["total"] == 24 for a, b in zip(steps, steps[1:])))
+        self.assertTrue(any(e["t"] == "sample" and e["ms"]["Internet"] is None for e in events))
+
+    def test_calls(self):
+        self.warm()
+        d, code = self.solve("calls")
+        self.assertEqual((d["status"], code), ("healthy", 0), d["root_cause"])
+        self.assertGreater(d["call"]["mos"], 4)
+        sh("ip netns exec r2 tc qdisc add dev wan root netem loss 20% delay 100ms 30ms")
+        d, code = self.solve("calls")
+        self.assertEqual((d["root_cause"]["code"], code), ("VOICE_POOR", 1))
+
+    def test_services(self):
+        """Saved services, on their own and in the health check; and a VPN with a system behind it."""
+        web = {"name": "Intranet", "type": "website", "address": "https://web.lab/", "contains": "nothing like this", "checks": ["tls", "http"]}
+        env = self.setup_data([web, {"name": "VPN", "type": "vpn", "address": "web.lab", "port": 443, "resources": ["203.0.113.80:80", "203.0.113.80:81"]},
+                               {"name": "Sign-in", "type": "website", "address": "https://web.lab/401", "expected": "401"}, {"name": "Old tool", "type": "tcp", "address": "web.lab", "port": 81}], health_checks=["services"])
+        d, code = self.solve("app", "--service", "intranet", env=env)
+        self.assertEqual((d["root_cause"]["code"], code, d["target"]), ("WEB_UNEXPECTED", 1, "Intranet"))
+        self.assertEqual(self.solve("website", "--service", "Sign-in", env=env)[0]["status"], "healthy")
+        d, code = self.solve("vpn", "--service", "VPN", env=env)
+        self.assertEqual((d["root_cause"]["code"], code), ("SERVICE_BEHIND_DOWN", 1))
+        self.assertEqual(sum(f["code"] == "SERVICE_BEHIND_OK" for f in d["findings"]), 1)
+        d, code = self.solve("health", env=env)
+        self.assertEqual([f["text"].split(":")[0] for f in d["findings"] if f["code"] == "SERVICE_SAVED_DOWN"], ["Old tool"])
+        self.assertEqual(self.solve("printer", "--service", "VPN", env=env)[1], 2)
+        self.assertEqual(self.solve("app", "--service", "nope", env=env)[1], 2)
+        self.assertEqual(self.solve("app", "--service", "Intranet", env=dict(env, NETMEDIC_RESTRICTED="1"))[0]["target"], "Intranet")
+
+    def test_stopping_keeps_what_is_known(self):
+        self.warm()
+        events, _ = self.events("drops", "--minutes", 1, stop_after=6)
+        d = next(e["data"] for e in events if e["t"] == "result")
+        self.assertEqual(d["status"], "stopped")
+        self.assertTrue(d["watched"]["targets"] and d["watched"]["targets"][0]["tests"] >= 3)
+        events, _ = self.events("health", stop_after=1.5)
+        d = next(e["data"] for e in events if e["t"] == "result")
+        self.assertEqual((d["status"], d["headline"]), ("stopped", "The test was stopped"))
+        self.assertTrue({"waiting", "running"}.isdisjoint(s["state"] for s in d["steps"]))
+
+    def test_steps_are_announced(self):
+        events, code = self.events("health")
+        steps = next(e["steps"] for e in events if e["t"] == "plan")
+        seen = [(e["id"], e["state"]) for e in events if e["t"] == "step"]
+        self.assertEqual(seen, [(s["id"], state) for s in steps for state in ("running", "done")])
+        self.assertEqual(code, 0)
 
 
 class Check(Lab):

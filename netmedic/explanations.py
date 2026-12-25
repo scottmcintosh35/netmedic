@@ -88,7 +88,6 @@ _e("DNS_NAME_UNKNOWN", "This name does not exist", "The name servers work, but n
 _e("DNS_NAME_FAILED", "The address of this name could not be found", "The name servers did not give a usable answer.", ["Check the spelling of the address.", "Try another website. If that fails too, name lookup itself is broken."], True, "likely")
 _e("DNS_ANSWER", "What a single name server says")
 _e("DNS_HOSTS_FILE", "This server uses its own entry for this name", "The address comes from a file on this server and not from the name server. If the entry is old, only this server goes to the wrong place.", ["Ask IT to check the hosts file of this server."], True, "possible")
-_e("DNS_SKIPPED", "Name lookup was not tested")
 
 # --- this server
 _e("TCP_OK", "Connections of this server behave normally")
@@ -131,7 +130,6 @@ _e("TLS_HANDSHAKE", "No secure connection could be set up", "Something answers, 
 _e("TLS_OLD", "The website allows outdated security", "It works, but it is less safe than it should be.", ["Tell the owner of the website."], True)
 
 # --- any destination
-_e("INPUT_OK", "The address is valid")
 _e("TARGET_ROUTE", "A way to the destination exists")
 _e("TARGET_NO_ROUTE", "There is no way to this destination", "The server has no connection to the network in which the destination is.", ["Run the test \"My Internet Is Not Working\"."], True, "likely")
 _e("TARGET_OK", "The destination answers")
@@ -150,22 +148,26 @@ _e("PORT_CLOSED", "The device is there, but the service is not running", "The de
 _e("PORT_BLOCKED", "Something blocks the service", "The device is on, but the connection to this service gets no answer. Usually a firewall is the reason.", ["Ask IT whether a firewall blocks this service."], True, "likely")
 _e("PORT_REJECTED", "A device on the way refuses the connection", "A router or firewall says that this connection is not allowed or not possible.", ["Ask IT to allow this connection."], True)
 _e("PORT_UNKNOWN", "It cannot be told whether the service is running", "This kind of service (UDP) often gives no answer to a test, even when it works.", confidence="unknown")
-_e("SERVICE_LIMIT", "What this test cannot see")
+_e("SERVICE_OK", "A saved service works")
 _e("SERVICE_PRINTER_OK", "The printer accepts print jobs over the network")
 _e("SERVICE_PRINTER_OFF", "The printer is on, but does not accept print jobs", "The device answers, but none of the usual printing services does.", ["Restart the printer.", "Check the printer's display for messages."], True, "likely")
 _e("SERVICE_SHARE_OK", "The file server accepts connections")
 _e("SERVICE_SHARE_OFF", "The server is on, but does not offer shared folders", "The server answers, but its file sharing service does not.", ["Check the name of the server for typing mistakes.", OTHERS], True, "likely")
+_e("SERVICE_BEHIND_OK", "An internal system behind the VPN answers")
+_e("SERVICE_BEHIND_DOWN", "An internal system behind the VPN cannot be reached", "The VPN server itself was tested separately. The way from this server to the internal system does not work.", ["Ask IT to check the VPN and the internal system."], True, "likely")
 _e("SERVICE_SAVED_DOWN", "A saved service does not work", "One of the services that your administrator saved cannot be reached.", ["Open the test for this service to see more."], True, "confirmed")
 
 # --- calls and stability
 _e("VOICE_GOOD", "The connection is good enough for calls")
 _e("VOICE_FAIR", "Calls may sometimes break up", "The connection is usable, but calls will not always be clear.", ["Use a cable instead of Wi-Fi if possible.", "Pause large downloads and backups during calls."], True, "likely")
 _e("VOICE_POOR", "The connection is too poor for calls", "Too much data is lost or arrives too late, so voices break up.", ["Use a cable instead of Wi-Fi if possible.", "Pause large downloads and backups.", OTHERS], True, "likely")
+_e("VOICE_UNKNOWN", "The call quality could not be measured", "The other side does not answer test messages, so nothing is known about calls.", ["Ask IT to test the phone system."], True, "unknown")
 _e("VOICE_LOCAL", "The trouble begins inside your own network", "Already the way to the router is unreliable.", ["Use a cable instead of Wi-Fi if possible.", "Restart the router if you are allowed to."], True, "likely")
 _e("STABLE_OK", "The connection was stable during the whole test")
 _e("STABLE_SHORT", "Some single tests failed", "There were short gaps, but no real interruption.", ["Run a longer test."], False, "possible")
 _e("STABLE_OUTAGE", "The connection was interrupted", "During the test the connection was lost at least once.", ["Note the times of the interruptions; they help IT to find the cause.", OTHERS, "Run a longer test."], True)
-_e("STABLE_WHERE", "Where the interruptions come from", confidence="likely")
+_e("STABLE_WHERE_LOCAL", "The interruptions begin inside your own network", "Already the router could not be reached at those moments, so the cable, the Wi-Fi, the switch or the router is the likely cause.", confidence="likely")
+_e("STABLE_WHERE_BEYOND", "The interruptions begin beyond your router", "The router always answered, so the likely cause is the internet connection or your provider.", confidence="likely")
 _e("STEP_SKIPPED", "Some later tests were skipped", "They need something that did not work before.", confidence="unknown")
 _e("STEP_FAILED", "A test could not be run", "The test itself failed, so nothing is known about this part.", ["Run the test again."], True, "unknown")
 

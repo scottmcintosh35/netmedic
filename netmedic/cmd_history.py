@@ -74,7 +74,7 @@ def parse_check(text):
 def watch(targets, interval, duration=None, fail_after=2, writer=None, on_round=None):
     """Test every target again and again. Returns ([what happened to each target], was it interrupted)."""
     checks = {t: parse_check(t) for t in targets}
-    state = {t: {"up": None, "since": None, "ok": 0, "bad": 0, "ms": [], "outages": [], "misses": 0} for t in targets}
+    state = {t: {"up": None, "since": None, "ok": 0, "bad": 0, "ms": [], "outages": [], "misses": 0, "last": None} for t in targets}
     names = {t: display_target(t) for t in targets}
     start, stopped = time.time(), False
 
@@ -92,6 +92,7 @@ def watch(targets, interval, duration=None, fail_after=2, writer=None, on_round=
                 for t, (ok, took, detail) in zip(targets, pool.map(one, targets)):
                     s = state[t]
                     s["ok" if ok else "bad"] += 1
+                    s["last"] = took if ok else None
                     if ok and took is not None:
                         s["ms"].append(took)
                     if writer:
@@ -110,7 +111,7 @@ def watch(targets, interval, duration=None, fail_after=2, writer=None, on_round=
                             s["first_miss"] = t0
                         if s["misses"] >= fail_after and s["up"] is not False:
                             s["up"], s["since"] = False, s["first_miss"]
-                            s["outages"].append({"start": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(s["since"])),
+                            s["outages"].append({"start": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(s["since"])), "time": round(s["since"], 1),
                                                  "detail": detail, "seconds": None})
                             ui.item("bad", "%s  %s is DOWN: %s" % (stamp, names[t], detail))
                 if on_round:

@@ -20,7 +20,7 @@ OF_SEVERITY = {"ok": HEALTHY, "info": HEALTHY, "warn": ATTENTION, "bad": PROBLEM
 # The first word of a code names its category; the category decides where it belongs in the diagram.
 CATEGORY = {"LINK": "Network connection", "ADDR": "Network address", "ROUTE": "Routing", "GATEWAY": "Router", "INTERNET": "Internet", "MTU": "Packet size", "IPV6": "IPv6",
             "PORTAL": "Internet", "DNS": "Name lookup", "TCP": "This server", "HOST": "This server", "CLOCK": "This server", "WEB": "Website", "TLS": "Certificate", "TARGET": "Destination",
-            "PORT": "Destination", "SERVICE": "Destination", "VOICE": "Call quality", "STABLE": "Stability", "INPUT": "Input", "STEP": "Test"}
+            "PORT": "Destination", "SERVICE": "Destination", "VOICE": "Call quality", "STABLE": "Stability", "STEP": "Test"}
 STAGE = {"LINK": "local", "ADDR": "local", "ROUTE": "gateway", "GATEWAY": "gateway", "INTERNET": "internet", "MTU": "internet", "IPV6": "internet", "PORTAL": "internet", "DNS": "dns",
          "TCP": "host", "HOST": "host", "CLOCK": "host", "WEB": "destination", "TLS": "destination", "TARGET": "destination", "PORT": "destination", "SERVICE": "destination"}
 STAGES = [("host", "NetMedic host", "The computer that NetMedic runs on. Every test starts here."),
@@ -51,6 +51,7 @@ class Findings:
         self.kind, self.items, self.layer = kind, [], None
         self.started, self.measured, self.steps, self.current = time.time(), {}, [], None
         self.carried, self.path, self.stopped, self.target = {}, None, False, None
+        self.rename = {}                                # {code: a more specific code} while testing, for example, a printer
 
     # progress: which steps there are, and which one is running
     def plan(self, steps):
@@ -73,6 +74,11 @@ class Findings:
             step["state"], self.current = "skipped" if step["severity"] == "skip" else "done", None
             ui.event("step", id=step["id"], state=step["state"], severity=step["severity"])
 
+    def progress(self, done, total, note=""):
+        """How far the running step really is; only for steps whose length is known."""
+        if self.current:
+            ui.event("progress", id=self.current[0]["id"], done=round(done, 1), total=total, note=note)
+
     def finish_plan(self):
         self.finish_step()
         for s in self.steps:
@@ -84,14 +90,15 @@ class Findings:
         self.layer = layer
         ui.head(layer)
 
-    def add(self, severity, text, fix=None, code="HOST_NOTE", confidence=None, observed=None, expected=None, target=None):
+    def add(self, severity, text, fix=None, code="HOST_NOTE", confidence=None, observed=None, expected=None, target=None, stage=None):
         """`fix` is technical advice; the plain explanation comes from the code."""
+        code = self.rename.get(code, code)
         x = explanations.explain(code, severity, target or self.target)
         group = category_of(code)
         self.items.append({"severity": severity, "layer": self.layer, "text": text, "fix": fix, "code": code, "category": CATEGORY.get(group, "Test"), "status": OF_SEVERITY[severity],
                            "confidence": confidence or x["confidence"], "observed": observed, "expected": expected, "title": x["title"], "explanation": x["meaning"],
                            "technical": text, "action": x["do"][0] if x["do"] else None, "actions": x["do"], "contact_it": x["it"] and severity in ("bad", "warn"),
-                           "when_it": x["when"], "time": round(time.time(), 1)})
+                           "when_it": x["when"], "stage": stage or STAGE.get(group), "time": round(time.time(), 1)})
         ui.item(severity, text, fix if severity in ("bad", "warn") else None)
 
     def problem(self, p, code="HOST_NOTE"):
@@ -148,7 +155,7 @@ def stages(f, target=None):
     for name, label, what in STAGES:
         if name not in order:
             continue
-        mine = [n for n, i in enumerate(f.items) if STAGE.get(category_of(i["code"])) == name]
+        mine = [n for n, i in enumerate(f.items) if i["stage"] == name]
         sev = {f.items[n]["severity"] for n in mine}
         status = next((OF_SEVERITY[s] for s in ("bad", "warn", "ok") if s in sev), None)
         why = next((f.items[n]["title"] for s in ("bad", "warn", "ok") for n in mine if f.items[n]["severity"] == s), None)
@@ -183,15 +190,26 @@ def build(f, title, target=None, health=None, good=None):
         actions = ["Run the test again."]
         when = "Contact IT if it cannot be completed again."
     if f.stopped:
-        actions = ["Run the test again and let it finish."] + actions[:3]
-        meaning = ("The test was stopped before it was finished. Until then: " + headline + "." if worst or f.count("ok") else "The test was stopped before there was a result.")
-        headline, confidence, when = "The test was stopped", "unknown" if not worst else confidence, when or "Contact IT if the problem continues."
+        meaning = ("Until then this was found: %s. %s" % (worst["title"], worst["explanation"]) if worst else "Until then no problem was found, but not everything was tested." if f.count("ok") else
+                   "There was no result yet.")
+        actions, headline = ["Run the test again and let it finish."] + actions[:3], "The test was stopped"
+        confidence, when = confidence if worst else "unknown", when or "Contact IT if the problem continues."
     return safe_values({
         "schema": 1, "kind": f.kind, "problem": title, "target": display_target(target) if target else None, "host": socket.gethostname(), "started": f.started, "ended": time.time(),
         "status": status, "status_text": STATUS[status], "confidence": confidence, "headline": headline, "meaning": meaning, "actions": actions,
         "when": when or "Contact your IT department if the problem continues.", "contact_it": any(i["contact_it"] for i in f.items if i["status"] == first.get(worst["severity"])) if worst else False,
         "failures": f.count("bad"), "warnings": f.count("warn"), "findings": f.items, "measurements": f.measured, "steps": f.steps,
         "stages": stages(f, target), "health": health})
+
+
+def unable(f, title, why):
+    """The result of a test that could not be started, for example because of a mistyped address."""
+    f.add("skip", why, code="STEP_FAILED")
+    f.finish_plan()
+    out = build(f, title)
+    out.update(status=UNABLE, status_text=STATUS[UNABLE], headline="The test could not be run", meaning=safe_values(why[:1].upper() + why[1:] + ("" if why.endswith(".") else ".")),
+               actions=["Check what you entered and try again."], confidence="unknown", contact_it=False, when="Contact IT if you do not know what to enter.")
+    return out
 
 
 # --- one meaning for every HTTP answer --------------------------------------------------------------

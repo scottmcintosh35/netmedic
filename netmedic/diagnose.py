@@ -14,7 +14,7 @@ from .cmd_link import arp_probe
 from .cmd_path import route_problems, trace_verdict
 from .cmd_transport import service, socket_problems, tcp_problems
 from .core import UserError, is_root, ui
-from .privacy import display_target, safe_url, url_parts
+from .privacy import display_target, safe_url, safe_values, url_parts
 from .results import Findings
 
 VIRTUAL = {"bridge", "veth", "dummy", "tun", "ipvlan", "macvlan", "vxlan", "gre", "ipip", "sit", "ip6tnl",
@@ -428,7 +428,7 @@ def cmd_doctor(args):
     return conclude(f, "the network", "Complete health check", scored=True, offline=offline, good=("The network works", "Every part that was tested works from this server."))
 
 
-def conclude(f, subject, title, target=None, scored=False, offline=False, good=None):
+def conclude(f, subject, title, target=None, scored=False, offline=False, good=None, extra=None):
     """Print the verdict, and return (the complete result, exit code)."""
     f.finish_plan()
     bad, warn, worst = f.count("bad"), f.count("warn"), f.worst()
@@ -452,6 +452,7 @@ def conclude(f, subject, title, target=None, scored=False, offline=False, good=N
     if not target:
         result["target"] = None
     result.update(healthy=not bad, root_cause=worst if bad else None)
+    result.update(safe_values(extra or {}))
     ui.event("result", data=result)
     return result, 1 if bad else 0
 
@@ -559,7 +560,7 @@ def check_target(f, host, port=None, scheme=None, path=None, family=0, all_addre
     f.step("reach")
     f.section("3. Reachability")
     hop = route["gateway"] or ip
-    st = probe.ping(ip, 5, 0.2, 1.5)
+    st = probe.ping(ip, 5, 0.2, 1.5) if want("ping") or not port else probe.PingStats(ip)
     n = None if local else kernel.neighbour(hop)
     dead_hop = bool(n) and n["state"] in ("FAILED", "INCOMPLETE")
     if st.received:
@@ -573,7 +574,7 @@ def check_target(f, host, port=None, scheme=None, path=None, family=0, all_addre
         f.add("bad", "%s does not answer ARP on %s" % ("the gateway " + hop if route["gateway"] else hop, route["iface"]),
               "It is down, on another VLAN, or the address is wrong.", "GATEWAY_DOWN" if route["gateway"] else "TARGET_ABSENT", observed="no ARP answer", expected="an answer")
         return None
-    else:
+    elif st.sent:
         detail = "; ".join(sorted(set(st.errors))[:2])
         f.add("info" if port and not detail else "warn", "no ping reply%s" % (": " + detail if detail else "; many hosts ignore ping, so this alone proves nothing"),
               code="TARGET_REJECTED" if detail else "TARGET_NO_PING", observed=detail or "no reply")
@@ -596,7 +597,7 @@ def check_target(f, host, port=None, scheme=None, path=None, family=0, all_addre
         elif r["state"] == "unreachable":
             f.add("bad", "the network rejected it: %s" % r["detail"], "A router or firewall at that address refuses this traffic.", "PORT_REJECTED", observed=r["detail"], expected="open")
         else:
-            if st.received or [p for p in (22, 80, 443) if p != port and probe.tcp_check(ip, p, 1.0)["state"] in ("open", "closed")]:
+            if st.received or [p for p in (22, 80, 443)[guard is not refuse_nothing:] if p != port and probe.tcp_check(ip, p, 1.0)["state"] in ("open", "closed")]:
                 f.add("bad", "port %d is silently dropped while the host itself is up: a firewall blocks this port" % port,
                       "Check the host firewall (sudo netmedic firewall) and any firewall or security group in between.\n"
                       "Prove it with a test listener on the server: netmedic listen %d" % port, "PORT_BLOCKED", observed="no answer", expected="open")

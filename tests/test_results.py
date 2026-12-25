@@ -13,7 +13,7 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from netmedic import cmd_app, cmd_history, core, diagnose, dns, explanations, health, privacy, probe, results, settings  # noqa: E402
+from netmedic import cmd_app, cmd_history, core, diagnose, dns, explanations, health, privacy, probe, profiles, results, settings, workflows  # noqa: E402
 
 core.ui.quiet = True
 
@@ -160,6 +160,12 @@ class Status(unittest.TestCase):
         f = findings(("ok", "LINK_OK"))
         f.stopped = True
         self.assertEqual(f.status(), "stopped")
+        for items in ([], [("ok", "LINK_OK")], [("ok", "LINK_OK"), ("bad", "DNS_FAILED")], [("skip", "WEB_SKIPPED")]):
+            f = findings(*items)
+            f.stopped = True
+            r = results.build(f, "Test")
+            self.assertEqual((r["status"], r["headline"]), ("stopped", "The test was stopped"))
+            self.assertTrue(r["meaning"] and r["actions"] and r["when"])
 
     def test_runs_without_a_structured_result(self):
         s = results.status_of_run
@@ -192,9 +198,10 @@ class Status(unittest.TestCase):
         for name in os.listdir(ROOT + "/netmedic"):
             if name.endswith(".py") and name not in ("explanations.py",):
                 with open(os.path.join(ROOT, "netmedic", name), encoding="utf-8") as f:
-                    used |= set(re.findall(r'"((?:%s)_[A-Z_]+[A-Z])"' % prefixes, f.read()))
+                    used |= set(re.findall(r'"((?:%s)_[A-Z0-9_]+[A-Z0-9])"' % prefixes, f.read()))
         self.assertGreater(len(used), 80)
         self.assertEqual(used - set(explanations.codes()), set())
+        self.assertEqual(set(explanations.codes()) - used, set())
         for code, x in explanations.codes().items():
             self.assertIn(code.split("_")[0], results.CATEGORY)
             self.assertNotRegex(x["title"] + x["meaning"] + " ".join(x["do"]), r"[Yy]our computer|\bARP\b|\bTCP\b|sysctl|netmedic [a-z]", code)
@@ -296,6 +303,7 @@ class Privacy(unittest.TestCase):
             self.assertEqual(privacy.safe_url(text), want)
         self.assertEqual(privacy.display_target("dns:a.test@10.0.0.1 h:22 x.test/?password=1"), "dns:a.test@10.0.0.1 h:22 x.test/?password=[hidden]")
         self.assertEqual(privacy.safe_text("GET https://x.test/?sig=1, Authorization: Bearer abcdefghijkl"), "GET https://x.test/?sig=[hidden] Authorization: Bearer [hidden]")
+        self.assertEqual(privacy.safe_text("netmedic check bob:pw12@h:1 and dns:a.test@1.1.1.1, mail me@x.test at 10:30"), "netmedic check [hidden]@h:1 and dns:a.test@1.1.1.1, mail me@x.test at 10:30")
         self.assertEqual(privacy.safe_values({"rows": [["Set-Cookie", "sid=1"], ["Server", "x"]], "Cookie": "y"}), {"rows": [["Set-Cookie", "[hidden]"], ["Server", "x"]], "Cookie": "[hidden]"})
 
     def test_redactor(self):
@@ -304,6 +312,55 @@ class Privacy(unittest.TestCase):
         self.assertEqual(out, "open \\\\HOST-1 from PRIVATE-IP-1 MAC-1 PUBLIC-IP-1 1.1.1.1 127.0.0.1 https://[hidden]@x.test/ api_key=[removed]")
         self.assertEqual(r.tree({"a": ["192.168.1.5", 3, None]}), {"a": ["PRIVATE-IP-1", 3, None]})
         self.assertEqual(privacy.Redactor()("192.168.1.5"), "192.168.1.5")
+
+
+class Services(Settings):
+    """Saved services: what an administrator may store, and what others get to see."""
+    WEB = {"name": "Wiki", "type": "website", "address": "wiki.example.com/start?x=1"}
+
+    def test_stored_and_changed(self):
+        s = profiles.save(self.dir, self.WEB)
+        self.assertEqual((s["address"], s["checks"], s["icon"], s["category"]), ("https://wiki.example.com/start?x=1", ["ping", "tls", "http"], "app", "Other"))
+        self.assertEqual(profiles.load(self.dir), {s["id"]: s})
+        profiles.save(self.dir, dict(self.WEB, id=s["id"], name="Handbook"))
+        self.assertEqual([x["name"] for x in profiles.load(self.dir).values()], ["Handbook"])
+        self.assertRaises(core.UserError, profiles.save, self.dir, dict(self.WEB, name="HANDBOOK"))
+        self.assertEqual(os.stat(profiles.path(self.dir)).st_mode & 0o77, 0)
+        with mock.patch.dict(os.environ, {"NETMEDIC_DATA": self.dir}):
+            self.assertEqual(profiles.find("handbook")["id"], s["id"])
+        self.assertNotIn("example.com", json.dumps(profiles.public(profiles.load(self.dir)[s["id"]])))
+        profiles.delete(self.dir, s["id"])
+        self.assertEqual(profiles.load(self.dir), {})
+
+    def test_refused(self):
+        ok = {"name": "A", "type": "tcp", "address": "h.example.com", "port": 22}
+        profiles.validate(ok)
+        for change in ({"name": ""}, {"name": "x" * 61}, {"name": "a\nb"}, {"type": "x"}, {"address": ""}, {"address": "a b"}, {"address": "-oProxy=1"}, {"address": "http://x/"}, {"port": 0}, {"port": 70000}, {"port": "x"},
+                       {"port": None}, {"timeout": 100}, {"icon": "nope"}, {"checks": ["rm"]}, {"extra": 1}, {"type": "website", "address": "ftp://x/"}, {"type": "website", "address": "https://u:p@x.test/"},
+                       {"type": "website", "address": "https://x.test/", "expected": "all"}, {"type": "website", "address": "https://x.test/", "expected": "300-200"}, {"type": "website", "address": "https://x.test/", "checks": []},
+                       {"type": "vpn", "protocol": "icmp"}, {"type": "vpn", "resources": ["a:b"]}, {"type": "vpn", "resources": ["h"] * 11}):
+            with self.assertRaises(core.UserError, msg=change):
+                profiles.validate(dict(ok, **change))
+        self.assertRaises(core.UserError, profiles.validate, [])
+        self.assertRaises(core.UserError, profiles.save, self.dir, dict(ok, id="0123456789ab"))
+
+    def test_every_template_is_valid(self):
+        d = profiles.describe()
+        for t in d["templates"]:
+            profiles.validate(dict(t, port=t["port"] or (1234 if t["type"] == "tcp" else None)))
+        self.assertGreaterEqual({t["name"] for t in d["templates"]}, {"Company Email", "Accounting Software", "Network Printer", "Shared Drive", "File Server", "Phone System", "VPN", "Proxmox", "Proxmox Backup Server",
+                                                                    "Zabbix", "Internal Website"})
+
+    def test_damaged_file(self):
+        for text in ("", "{", "7", "[1]", '[{"id": "x"}]', '[{"id": "0123456789ab", "name": "A", "type": "tcp"}]'):
+            with open(profiles.path(self.dir), "w") as f:
+                f.write(text)
+            self.assertEqual(profiles.load(self.dir), {})
+
+    def test_workflows_fit_the_services(self):
+        self.assertEqual({w["id"] for w in workflows.WORKFLOWS}, set(workflows.RUN))
+        self.assertEqual({w["id"] for w in workflows.WORKFLOWS}, set(workflows.LIMITS))
+        self.assertEqual({t for w in workflows.WORKFLOWS for t in w["types"]}, set(profiles.TYPES))
 
 
 class Report(unittest.TestCase):
