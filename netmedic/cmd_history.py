@@ -314,6 +314,11 @@ def cmd_diff(args):
         ui.item({"added": "info", "removed": "bad", "changed": "warn"}[c["change"]], text)
     if not changes:
         ui.item("ok", "nothing changed")
+    elif args.explain:
+        from .baselines import explain
+        ui.head("What that means")
+        for c in explain(changes):
+            ui.item({"problem": "bad", "attention": "warn"}.get(c["severity"], "info"), c["title"], c["text"])
     return changes, int(bool(changes))
 
 
@@ -384,6 +389,7 @@ def register(add):
     p = add("diff", "Over time", "what changed since the snapshot?", cmd_diff)
     p.add_argument("old", nargs="?", default="baseline")
     p.add_argument("new", nargs="?", help="a second snapshot (default: the network right now)")
+    p.add_argument("--explain", action="store_true", help="also say in plain words what the changes mean")
     p = add("report", "Over time", "collect everything into one file for a ticket", cmd_report)
     p.add_argument("target", nargs="?", help="also run `check` on this target")
     p.add_argument("-o", "--output")
