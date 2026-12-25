@@ -10,6 +10,7 @@ _NAME = re.compile(r"(?i)(pass|pwd|secret|token|api.?key|\bkey\b|_key|auth|sig(?
 _TOKEN = re.compile(r"^(?=.*\d)(?=.*[A-Za-z])[\w.~+/=%-]{24,}$")
 _URL = re.compile(r"(?i)\b(?:https?|ftp|wss?)://[^\s\"'<>]+")
 _QUERY = re.compile(r"(?<![\w/])[\w.-]+(?::\d+)?(?:/[^\s?\"'<>]*)?\?[^\s\"'<>]*=[^\s\"'<>]*")
+_LOGIN = re.compile(r"(?<![\w/@.-])(?!dns:)[^\s/@:\"'<>()\[\]]+:[^\s/@]+@(?=[\w\[])")       # user:password@host without https://
 _BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[\w.~+/=-]{8,}")
 SECRETS = re.compile(r"(?i)((?:password|passwd|secret|token|private[-_ ]?key|api[-_ ]?key|community|psk|authorization|cookie|session[-_ ]?id)\s*[=: ]\s*)\S+")
 SECRET_HEADERS = {"set-cookie", "cookie", "authorization", "proxy-authorization", "x-api-key", "x-auth-token"}
@@ -52,6 +53,8 @@ def safe_text(text):
         text = _URL.sub(lambda m: safe_url(m.group()), text)
     if "?" in text:
         text = _QUERY.sub(lambda m: safe_url(m.group()), text)
+    if "@" in text:
+        text = _LOGIN.sub(HIDDEN + "@", text)
     return _BEARER.sub(r"\1 " + HIDDEN, text)
 
 

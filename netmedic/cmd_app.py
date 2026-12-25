@@ -319,7 +319,7 @@ def cmd_http(args):
         try:
             t = http_fetch(url, args.timeout, not args.insecure, args.method, args.family, args.ip if not steps else None)
         except (OSError, http.client.HTTPException) as e:
-            ui.item("bad", http_error(e), "Look closer with: netmedic check %s" % urlsplit(url).netloc)
+            ui.item("bad", http_error(e), "Look closer with: netmedic check %s" % urlsplit(url).netloc.rpartition("@")[2])
             steps.append({"url": safe_url(url), "error": http_error(e), "classification": classify_response(error=e)["kind"]})
             return steps, 1
         t.pop("body")
