@@ -30,8 +30,13 @@ export async function reportPage(main, id) {
   try { note.value = (await api("/api/jobs/" + id)).note || ""; } catch { /* draw() reports it */ }
   await draw();
 }
-function section(s) {
+/** A weekly report has one small box for each day; its height tells good from bad, as well as its color. */
+function days(x) {
+  return [h("div", {class: "daygrid"}, x.rows.map(r => h("div", null, h("span", null, r.name), h("ul", null, r.cells.map((c, i) => h("li", {class: "day " + c.status, title: `${x.days[i]}: ${c.text}`}, h("span", {class: "offscreen"}, `${x.days[i]}: ${c.text}`))))))),
+    h("p", {class: "dim small"}, `From ${x.days[0]} to ${x.days[x.days.length - 1]}, one box for each day. Tall and green: no interruption. Lower: a part of the day was missing. Flat line: not watched.`)];
+}
+export function section(s) {
   const body = {pairs: () => h("dl", {class: "kv"}, s.rows.flatMap(([k, v]) => [h("dt", null, k), h("dd", null, String(v))])), status: () => h("div", {class: "verdictbox flat " + s.status}, h("div", {class: "state"}, statusIcon(s.status, 26), h("div", null, h("b", null, s.label), h("p", null, s.text)))),
-    list: () => h("ul", null, s.rows.map(x => h("li", null, x))), steps: () => h("ol", null, s.rows.map(x => h("li", null, x))), text: () => h("p", null, s.text), pre: () => h("pre", {class: "output", tabIndex: 0}, s.text), table: () => table(s.headers, s.rows.map(r => r.map(c => h("span", {class: "pre"}, String(c ?? "–")))), {label: s.title})}[s.type];
+    days: () => days(s), list: () => h("ul", null, s.rows.map(x => h("li", null, x))), steps: () => h("ol", null, s.rows.map(x => h("li", null, x))), text: () => h("p", null, s.text), pre: () => h("pre", {class: "output", tabIndex: 0}, s.text), table: () => table(s.headers, s.rows.map(r => r.map(c => h("span", {class: "pre"}, String(c ?? "–")))), {label: s.title})}[s.type];
   return h("section", null, s.title && h("h3", null, s.title), body(), s.type === "status" && s.more ? h("p", null, s.more) : null);
 }
