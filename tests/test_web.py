@@ -133,10 +133,16 @@ class Guide(unittest.TestCase):
                 parse(text)
 
 
-class Server(unittest.TestCase):
+class Base(unittest.TestCase):
+    """A running server, and ways to talk to it."""
+
     @classmethod
     def setUpClass(cls):
         cls.dir = tempfile.mkdtemp()
+        cls.launch()
+
+    @classmethod
+    def launch(cls):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             cls.port = s.getsockname()[1]
@@ -151,9 +157,13 @@ class Server(unittest.TestCase):
         cls.cookie = cls.sign_in()
 
     @classmethod
-    def tearDownClass(cls):
+    def quit(cls):
         cls.p.send_signal(signal.SIGTERM)
         cls.p.communicate(timeout=10)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.quit()
         __import__("shutil").rmtree(cls.dir)
 
     @classmethod
@@ -169,8 +179,8 @@ class Server(unittest.TestCase):
         return r.status, data, r
 
     @classmethod
-    def sign_in(cls):
-        status, _, r = cls.call("POST", "/api/login", {"password": PASSWORD})
+    def sign_in(cls, name="", password=PASSWORD):
+        status, _, r = cls.call("POST", "/api/login", dict({"password": password}, **({"name": name} if name else {})))
         assert status == 200, status
         cookie = r.getheader("Set-Cookie")
         assert "HttpOnly" in cookie and "SameSite=Strict" in cookie
@@ -187,13 +197,18 @@ class Server(unittest.TestCase):
         self.assertEqual(r.getheader("Content-Type"), "text/event-stream")
         return [json.loads(x) for x in re.findall(rb"^data: (.*)$", data, re.M)]
 
+
+class Server(Base):
     def test_nothing_without_signing_in(self):
-        for method, path in (("GET", "/api/commands"), ("GET", "/api/favorites"), ("POST", "/api/favorites"), ("GET", "/api/overview"), ("GET", "/api/jobs"), ("POST", "/api/jobs"), ("GET", "/api/files"),
+        for method, path in (("GET", "/api/status"), ("GET", "/api/help"), ("POST", "/api/solve"), ("GET", "/api/settings"), ("POST", "/api/settings"), ("GET", "/api/services"), ("POST", "/api/services"),
+                             ("GET", "/api/accounts"), ("POST", "/api/accounts"), ("DELETE", "/api/accounts/x"), ("DELETE", "/api/history"), ("GET", "/api/jobs/0123456789abcdef/report"),
+                             ("GET", "/api/jobs/0123456789abcdef/result"), ("POST", "/api/jobs/0123456789abcdef/again"), ("DELETE", "/api/jobs/0123456789abcdef"), ("GET", "/api/commands"), ("GET", "/api/favorites"), ("POST", "/api/favorites"), ("GET", "/api/overview"), ("GET", "/api/jobs"), ("POST", "/api/jobs"), ("GET", "/api/files"),
                              ("GET", "/api/files/x.pcap"), ("DELETE", "/api/files/x.pcap"), ("POST", "/api/files/x.pcap"), ("GET", "/api/jobs/0123456789abcdef/events")):
             for cookie in (None, "netmedic_session=" + "a" * 43):
                 self.assertEqual(self.call(method, path, {} if method == "POST" else None, cookie)[0], 401, path)
-        for path in ("/", "/app.js", "/style.css", "/icon.svg", "/healthz"):
-            self.assertEqual(self.call("GET", path)[0], 200)
+        for path in list(web.ASSETS) + ["/healthz"]:
+            self.assertEqual(self.call("GET", path)[0], 200, path)
+        self.assertEqual(json.loads(self.call("GET", "/api/session")[1]), {"accounts": False})
 
     def test_page_headers(self):
         _, body, r = self.call("GET", "/")

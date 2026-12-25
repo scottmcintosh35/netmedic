@@ -2,6 +2,8 @@
 
 Security model. Whoever signs in can probe the network from this host, so:
   * nothing but the login page and /healthz answers without a session;
+  * every request is checked against the role of whoever sends it (permissions.py), whatever the page shows;
+  * passwords, tokens and sensitive parts of addresses are removed before anything is kept (privacy.py);
   * commands start from the argparse definitions, as an argument list, never through a shell;
   * values can never be read as options, and files are only read and written in one folder;
   * state-changing requests need a custom header, which other web sites cannot send.
@@ -25,14 +27,18 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import dns, guide, kernel
+from . import dns, guide, kernel, permissions, profiles, reports, results, settings, workflows
 from .core import VERSION, UserError, ui
+from .history import History
+from .permissions import ADMINISTRATOR, MAIN, STANDARD, allowed
+from .privacy import HIDDEN, display_target, safe_text, safe_values
 
-ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-          "/style.css": ("style.css", "text/css; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
+SCRIPTS = ["app", "api", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print"]
+ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
+ASSETS.update({"/%s.js" % n: (n + ".js", "text/javascript; charset=utf-8") for n in SCRIPTS})
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
-HIDDEN_COMMANDS = {"web", "completion", "tools"}
+HIDDEN_COMMANDS = {"web", "completion", "tools", "solve"}
 HIDDEN_OPTIONS = {"help", "json", "no_color", "netns"}
 SAVED = {("capture", "write"): "capture-%s.pcap", ("report", "output"): "report-%s.txt", ("monitor", "log"): "monitor-%s.csv"}
 DROPPED = {("snapshot", "file"), ("report", "output"), ("capture", "max_mb"), ("perf", "idle")}
@@ -53,6 +59,7 @@ LABELS = {"iface": "Interface", "df": "Do not fragment", "tos": "ToS", "ttl": "T
           "write": "Save as a Wireshark file", "output": "Save", "log": "Save every result as CSV", "file": "Capture file",
           "ntp": "NTP server", "internet": "Internet test addresses", "name": "Name", "once": "Exit after this many tests", "starttls": "STARTTLS"}
 MAX_JOBS, KEEP_JOBS, MAX_EVENTS, MAX_SECONDS = 12, 40, 20000, 24 * 3600
+MAX_PER_USER, SOLVE_SECONDS = 3, 300                    # running tests of one standard user; time limit of a guided test
 MAX_UPLOAD, MAX_STORE, MAX_FAVORITES = 200 << 20, 2 << 30, 100
 FILE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$")
 
@@ -143,6 +150,8 @@ def build_argv(command, values, folder):
                 options.append(a.option_strings[-1])
             continue
         v = str(v).strip()
+        if HIDDEN in v:
+            raise UserError("%s contained a password or token, which is never stored. Type it again." % f["label"])
         if len(v) > 2000 or re.search(r"[\x00-\x1f\x7f]", v):
             raise UserError("%s contains characters that are not allowed" % f["label"])
         if f["kind"] == "select":
@@ -198,27 +207,40 @@ def title_of(command, argv, saved, folder):
 # --- running commands --------------------------------------------------------------------------------
 
 class Job:
-    def __init__(self, command, argv, env, saved, folder, values):
-        self.id = secrets.token_hex(8)
-        self.command, self.saved, self.started, self.ended, self.code = command, saved, time.time(), None, None
-        self.title, self.values = title_of(command, argv, None, folder), values
-        self.events, self.stopped = [], False
+    """One run: a child process while it lasts, afterwards its result and, if the settings allow it, its output."""
+
+    def __init__(self, record):
+        self.__dict__.update(record)
+        self.process, self.original = None, None
         self.changed = threading.Condition()
+
+    @classmethod
+    def new(cls, command, argv, env, saved, folder, values, owner, title=None, problem=None, note="", limit=MAX_SECONDS, network=None, on_end=None):
+        job = cls({"id": secrets.token_hex(8), "command": command, "title": title or safe_text(title_of(command, argv, None, folder)), "problem": problem, "owner": owner, "note": note,
+                   "values": values, "started": time.time(), "ended": None, "code": None, "stopped": False, "timed_out": False, "file": saved, "status": results.RUNNING,
+                   "result": None, "network": network, "host": socket.gethostname(), "verdict": None})
+        job.events, job.limit, job.on_end, job.severities = [], limit, on_end, set()
         script = os.path.abspath(sys.argv[0])
         run = ["-m", "netmedic"] if script.endswith("__main__.py") else [script]
         full = {k: v for k, v in os.environ.items() if not k.startswith("NETMEDIC_PASSWORD")}
         full.update(env, NETMEDIC_EVENTS="1", PYTHONUNBUFFERED="1")
         if run[0] == "-m":
             full["PYTHONPATH"] = os.path.dirname(os.path.dirname(script))
-        self.process = subprocess.Popen([sys.executable] + run + argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                        stderr=subprocess.STDOUT, cwd=folder, env=full, start_new_session=True)
+        job.process = subprocess.Popen([sys.executable] + run + argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT, cwd=folder, env=full, start_new_session=True)
+        return job
+
+    def follow(self):
         threading.Thread(target=self._read, daemon=True).start()
+
+    def record(self):
+        return {k: getattr(self, k) for k in ("id", "command", "title", "problem", "owner", "note", "values", "started", "ended", "code", "stopped", "timed_out", "file", "status", "result", "network", "host", "verdict")}
 
     def add(self, event):
         with self.changed:
             if len(self.events) == MAX_EVENTS:
                 self.events.append({"t": "item", "severity": "warn", "text": "Too much output: further lines are not shown", "hint": None})
-            if len(self.events) <= MAX_EVENTS or event["t"] in ("head", "table", "item", "pairs") and len(self.events) < MAX_EVENTS + 500 or event["t"] == "done":
+            if len(self.events) <= MAX_EVENTS or event["t"] in ("head", "table", "item", "pairs") and len(self.events) < MAX_EVENTS + 500 or event["t"] in ("done", "result", "step"):
                 self.events.append(event)
             self.changed.notify_all()
 
@@ -227,23 +249,37 @@ class Job:
             text = line.decode("utf-8", "replace").rstrip("\n")
             try:
                 event = json.loads(text)
-                if not isinstance(event, dict) or event.get("t") not in ("head", "item", "table", "pairs", "line"):
+                if not isinstance(event, dict) or event.get("t") not in ("head", "item", "table", "pairs", "line", "plan", "step", "progress", "sample", "result"):
                     raise ValueError
             except ValueError:
                 event = {"t": "line", "text": text, "style": None}
+            event = safe_values(event)
+            if event["t"] == "item":
+                self.severities.add(event["severity"])
+                if event["severity"] in ("bad", "warn", "ok"):
+                    self.verdict = event["text"]
+            elif event["t"] == "result":
+                self.result = event["data"]
             self.add(event)
         self.code = self.process.wait()
+        if self.timed_out or self.stopped:
+            self.status = results.INCOMPLETE if self.timed_out else results.STOPPED
+        else:
+            self.status = self.result["status"] if self.result else results.status_of_run(self.code, False, self.severities)
+        if self.result and self.status != self.result["status"]:
+            self.result.update(status=self.status, status_text=results.STATUS[self.status])
         self.ended = time.time()
-        self.add({"t": "done", "code": self.code, "stopped": self.stopped, "file": self.saved})
+        self.add({"t": "done", "code": self.code, "stopped": self.stopped, "timed_out": self.timed_out, "file": self.file, "status": self.status, "status_text": results.STATUS[self.status]})
+        self.on_end(self)
 
-    def stop(self):
+    def stop(self, timed_out=False):
         """Ask politely first, so that the command can still print its summary."""
-        if self.ended:
+        if self.ended or self.stopped or self.timed_out:
             return
-        self.stopped = True
+        self.stopped, self.timed_out = not timed_out, timed_out
 
         def work():
-            for sig, wait in ((signal.SIGINT, 8), (signal.SIGKILL, 5)):
+            for sig, wait in ((signal.SIGINT, 12), (signal.SIGKILL, 5)):
                 try:
                     os.killpg(self.process.pid, sig)
                 except OSError:
@@ -255,15 +291,19 @@ class Job:
                     time.sleep(0.1)
         threading.Thread(target=work, daemon=True).start()
 
-    def summary(self):
-        verdict = next((e["text"] for e in reversed(self.events) if e["t"] == "item" and e["severity"] in ("bad", "warn", "ok")), None)
-        return {"now": time.time(), "id": self.id, "command": self.command, "title": self.title, "started": self.started, "ended": self.ended,
-                "code": self.code, "stopped": self.stopped, "file": self.saved, "values": self.values, "verdict": verdict if self.ended else None}
+    def summary(self, technical=True):
+        r = self.result or {}
+        out = {"now": time.time(), "id": self.id, "report_id": reports.report_id(self.record()), "problem": self.problem, "title": self.title if technical or not self.problem else r.get("problem") or self.title, "target": r.get("target"),
+               "started": self.started, "ended": self.ended, "stopped": self.stopped, "timed_out": self.timed_out, "status": self.status, "status_text": results.STATUS[self.status], "note": self.note,
+               "headline": r.get("headline"), "failures": r.get("failures"), "warnings": r.get("warnings"), "score": (r.get("health") or {}).get("score")}
+        if technical:
+            out.update(command=self.command, code=self.code, file=self.file, values=self.values, verdict=self.verdict if self.ended else None, owner=self.owner, output=self.events is not None)
+        return out
 
 
 def without_secrets(command, values):
     """Form values that may be stored and shown again."""
-    return {k: v for k, v in values.items() if not (command == "snmp" and k == "community") and v not in (None, "", False)}
+    return {k: display_target(v) if isinstance(v, str) else v for k, v in values.items() if not (command == "snmp" and k == "community") and v not in (None, "", False)}
 
 
 class App:
@@ -274,10 +314,70 @@ class App:
         self.data, self.folder, self.secure = data, os.path.join(data, "files"), secure
         os.makedirs(self.folder, mode=0o700, exist_ok=True)
         os.environ["XDG_STATE_HOME"] = data            # snapshots of the child processes go here too
+        os.environ["NETMEDIC_DATA"] = data             # and they read the settings and saved services here
         self.sessions, self.failures, self.jobs = {}, {}, {}
         self.lock = threading.Lock()
         self.commands = describe_commands()
         self.favorites = self._load_favorites()
+        self.accounts, self.history = permissions.Accounts(data), History(data)
+        for d in self.history.load():
+            job = self._restore(d)
+            if job:
+                self.jobs[job.id] = job
+        self.clean_up()
+
+    def _restore(self, d):
+        """A run from before the start of this server. One that never ended was interrupted: its result is incomplete."""
+        base = {"command": "", "problem": None, "owner": MAIN, "note": "", "values": {}, "ended": None, "code": None, "stopped": False, "timed_out": False, "file": None, "status": results.INCOMPLETE,
+                "result": None, "network": None, "host": None, "verdict": None}
+        job = Job(dict(base, **{k: v for k, v in d.items() if k in base or k in ("id", "title", "started")}))
+        job.events = [] if d.get("has_output") else None
+        job.stored = bool(d.get("has_output"))
+        if job.status not in results.STATUS or not isinstance(job.result, (dict, type(None))) or not isinstance(job.values, dict):
+            return None
+        if not job.ended:
+            job.ended, job.status, job.verdict = job.started, results.INCOMPLETE, "NetMedic was restarted during this run, so it has no result."
+        return job
+
+    def output_of(self, job):
+        """The events of a run, from memory or from disk; None if they were not kept."""
+        if getattr(job, "stored", False):
+            d = self.history.read(job.id)
+            return d and d.get("events")
+        return job.events
+
+    def finished(self, job):
+        if self.history.finish(job.record(), job.events):
+            with self.lock:                            # keep the output of the latest runs in memory, read the others from disk
+                mine = sorted((j for j in self.jobs.values() if j.ended and j.process and j.events is not None and not getattr(j, "stored", False)), key=lambda j: -j.started)
+                for old in mine[KEEP_JOBS:]:
+                    old.stored, old.events = True, []
+
+    def clean_up(self):
+        """Apply the settings for how long runs and files are kept."""
+        s = settings.current()
+        with self.lock:
+            for j in self.history.too_old(list(self.jobs.values())):
+                self.history.delete(j.id)
+                self.jobs.pop(j.id, None)
+            if s["store_output"] == "none":
+                done = sorted((j for j in self.jobs.values() if j.ended), key=lambda j: -j.started)
+                for j in done[KEEP_JOBS:]:
+                    del self.jobs[j.id]
+        if s["file_days"]:
+            for f in self.files():
+                if f["modified"] < time.time() - s["file_days"] * 86400:
+                    try:
+                        os.unlink(os.path.join(self.folder, f["name"]))
+                    except OSError:
+                        pass
+
+    def forget(self, job):
+        if not job.ended:
+            raise UserError("stop the test first")
+        with self.lock:
+            self.history.delete(job.id)
+            self.jobs.pop(job.id, None)
 
     def _load_favorites(self):
         try:
@@ -291,7 +391,7 @@ class App:
         """Add or remove a favorite: a tool (no values), or a tool with everything filled in."""
         if not isinstance(values, dict) or not isinstance(on, bool) or command not in [c["name"] for c in self.commands["commands"]]:
             raise UserError("bad request")
-        values = without_secrets(command, values)
+        given, values = values, without_secrets(command, values)
         with self.lock:
             new = [f for f in self.favorites if (f["command"], f["values"]) != (command, values)]
             if on:
@@ -299,8 +399,8 @@ class App:
                     raise UserError("there are already %d favorites; remove one first" % MAX_FAVORITES)
                 title = command
                 if values:
-                    argv, _, saved = build_argv(command, values, self.folder)
-                    title = title_of(command, argv, saved, self.folder)
+                    argv, _, saved = build_argv(command, {k: v for k, v in given.items() if k in values}, self.folder)
+                    title = safe_text(title_of(command, argv, saved, self.folder))
                 new.append({"command": command, "values": values, "title": title})
             path = os.path.join(self.data, "favorites.json")
             try:
@@ -312,54 +412,147 @@ class App:
             self.favorites = new
             return new
 
-    def login(self, password, address):
-        """A session token, None for a wrong password, or the seconds to wait after too many tries."""
+    def login(self, password, address, name=""):
+        """A session token, None for a wrong password, or the seconds to wait after too many tries. No name: the main password."""
         now = time.time()
         with self.lock:
             recent = [t for t in self.failures.get(address, []) if now - t < 900]
             if len(recent) >= 5 and now - recent[-1] < min(900, 30 * 2 ** (len(recent) - 5)):
                 return int(min(900, 30 * 2 ** (len(recent) - 5)) - (now - recent[-1])) + 1
-            if not hmac.compare_digest(hashlib.sha256(password.encode("utf-8", "replace")).digest(), self.password):
-                if len(self.failures) > 5000:
-                    self.failures.clear()
-                self.failures[address] = recent + [now]
+            self.failures[address] = recent + [now]    # counted before the slow check, so that parallel guesses count too
+        name = name.strip()
+        if name.lower() in ("", MAIN):
+            user = MAIN if hmac.compare_digest(hashlib.sha256(password.encode("utf-8", "replace")).digest(), self.password) else None
+        else:
+            account = self.accounts.check(name, password)
+            user = account and account["name"]
+        with self.lock:
+            if len(self.failures) > 5000:
+                self.failures = {address: self.failures.get(address, [])}
+            if not user:
                 return None
             self.failures.pop(address, None)
-            self.sessions = {k: t for k, t in self.sessions.items() if t > now}
+            self.sessions = {k: x for k, x in self.sessions.items() if x["until"] > now}
             token = secrets.token_urlsafe(32)
-            self.sessions[hashlib.sha256(token.encode()).hexdigest()] = now + 12 * 3600
+            self.sessions[hashlib.sha256(token.encode()).hexdigest()] = {"until": now + 12 * 3600, "name": user, "main": user == MAIN}
             return token
 
-    def valid(self, token):
+    def who(self, token, touch=True):
+        """{"name", "role"} of a session, or None. The role is looked up each time, so a change applies at once."""
         key = hashlib.sha256(token.encode("utf-8", "replace")).hexdigest()
         with self.lock:
-            if self.sessions.get(key, 0) < time.time():
-                return False
-            self.sessions[key] = time.time() + 12 * 3600
-            return True
+            session = self.sessions.get(key)
+            if not session or session["until"] < time.time():
+                return None
+            role = ADMINISTRATOR if session["main"] else self.accounts.role(session["name"])
+            if not role:
+                del self.sessions[key]
+                return None
+            if touch:
+                session["until"] = time.time() + 12 * 3600
+            return {"name": session["name"], "role": role}
+
+    def end_sessions(self, name):
+        with self.lock:
+            self.sessions = {k: x for k, x in self.sessions.items() if x["main"] or x["name"].lower() != name.lower()}
 
     def logout(self, token):
         with self.lock:
             self.sessions.pop(hashlib.sha256(token.encode()).hexdigest(), None)
 
-    def start(self, command, values):
-        argv, env, saved = build_argv(command, values, self.folder)
+    def _launch(self, who, again=None, **job):
         with self.lock:
-            if sum(j.ended is None for j in self.jobs.values()) >= MAX_JOBS:
+            running = [j for j in self.jobs.values() if j.ended is None]
+            if len(running) >= MAX_JOBS:
                 raise UserError("%d commands are already running; stop one first" % MAX_JOBS)
-            job = Job(command, argv, env, saved, self.folder, without_secrets(command, values))
-            self.jobs[job.id] = job
-            done = [j for j in self.jobs.values() if j.ended]
-            for old in sorted(done, key=lambda j: j.started)[:max(0, len(self.jobs) - KEEP_JOBS)]:
-                del self.jobs[old.id]
-        return job
+            if who["role"] == STANDARD and sum(j.owner == who["name"] for j in running) >= MAX_PER_USER:
+                raise UserError("%d of your tests are already running; stop one first" % MAX_PER_USER)
+            new = Job.new(owner=who["name"], network=self.network(), on_end=self.finished, **job)
+            new.original = again
+            self.jobs[new.id] = new
+        self.history.begin(new.record())
+        new.follow()
+        return new
+
+    def start(self, who, command, values):
+        argv, env, saved = build_argv(command, values, self.folder)
+        return self._launch(who, ("tool", command, dict(values)), command=command, argv=argv, env=env, saved=saved, folder=self.folder, values=without_secrets(command, values))
+
+    def solve(self, who, request):
+        """Start a guided test. Standard users get the restricted form, whatever they send."""
+        problem, target, service, minutes, note = (request.get(k) for k in ("problem", "target", "service", "minutes", "note"))
+        w = workflows.BY_ID.get(problem) if isinstance(problem, str) else None
+        if not w or set(request) - {"problem", "target", "service", "minutes", "note"}:
+            raise UserError("unknown test")
+        note = note or ""
+        if not isinstance(note, str) or len(note) > 1000:
+            raise UserError("the description is too long")
+        argv, label = ["solve", problem], None
+        if service:
+            saved = self.services().get(service) if isinstance(service, str) else None
+            if not saved:
+                raise UserError("that service no longer exists")
+            if saved["type"] not in w["types"] and problem != "drops":
+                raise UserError("that service does not fit this test")
+            argv += ["--service=" + saved["id"]]
+            label = saved["name"]
+        elif target:
+            if not isinstance(target, str) or len(target) > 2000 or re.search(r"[\x00-\x1f\x7f]", target) or not (w["input"] or problem in ("drops", "calls")):
+                raise UserError("that is not a valid address")
+            target = target.strip()
+            if HIDDEN in target:
+                raise UserError("The address contained a password or token, which is never stored. Type it again.")
+            if target.startswith("-") or " " in target:
+                raise UserError("that is not a valid address")
+            label = display_target(target)
+        elif w["input"]:
+            raise UserError("enter an address, or choose a saved service")
+        limit = SOLVE_SECONDS
+        if w.get("minutes"):
+            minutes = settings.current()["duration"] // 60 if minutes is None else minutes
+            if isinstance(minutes, bool) or minutes not in w["minutes"]:
+                raise UserError("choose %s minutes" % ", ".join(map(str, w["minutes"])))
+            argv.append("--minutes=%d" % minutes)
+            limit = minutes * 60 + 60
+        if target and not service:
+            argv += ["--", problem, target]
+            del argv[1]
+        env = {"NETMEDIC_RESTRICTED": "" if allowed(who["role"], "tools") else "1"}
+        values = {k: v for k, v in (("service", service), ("target", display_target(target) if target and not service else None), ("minutes", minutes if w.get("minutes") else None)) if v}
+        return self._launch(who, ("solve", dict(request)), command="solve", argv=argv, env=env, saved=None, folder=self.folder, values=values, title=w["title"] + (": " + label if label else ""),
+                            problem=problem, note=safe_text(note.strip()), limit=limit)
+
+    def again(self, who, job):
+        """Run the same thing once more: with the original values if this server still knows them, else with the stored ones."""
+        if job.original:
+            kind, *what = job.original
+        elif job.problem:
+            kind, what = "solve", [dict({k: v for k, v in job.values.items() if k in ("service", "target", "minutes")}, problem=job.problem, note=job.note)]
+        else:
+            kind, what = "tool", [job.command, job.values]
+        if kind == "solve":
+            return self.solve(who, what[0])
+        if not allowed(who["role"], "tools"):
+            raise Reply(403, {"error": "Your account may not do this."})
+        return self.start(who, *what)
+
+    def services(self):
+        return profiles.load(self.data)
+
+    def names(self):
+        """Host names of saved services: hidden from standard users and in their reports."""
+        return [workflows.split_target(s["address"])[0] for s in self.services().values()]
 
     def tidy(self):
         while True:
-            time.sleep(30)
+            time.sleep(5)
+            now = time.time()
             for j in list(self.jobs.values()):
-                if not j.ended and time.time() - j.started > MAX_SECONDS:
-                    j.stop()
+                if not j.ended and now - j.started > j.limit:
+                    j.stop(timed_out=True)
+            if now - getattr(self, "cleaned", 0) > 600:
+                self.cleaned = now
+                self.clean_up()
 
     def files(self):
         out = []
@@ -375,6 +568,109 @@ class App:
             return sorted(n[:-5] for n in os.listdir(os.path.join(self.data, "netmedic")) if n.endswith(".json"))
         except OSError:
             return []
+
+    def network(self):
+        """What the network of this server looks like now: kept with each run, and compared later to see whether a result is still true."""
+        o = self.overview()
+        return {"gateway": o["gateway"], "gateway_iface": o["gateway_iface"], "dns": o["dns"],
+                "links": [{k: l[k] for k in ("name", "up", "addresses")} for l in o["links"] if not l["loopback"] and not l["member"]][:40]}
+
+    def status(self, who):
+        """The home page: what is known now, from recent runs. Without a recent test a part is untested; nothing is made up."""
+        s, now, net = settings.current(), time.time(), self.network()
+        done = sorted((j for j in self.jobs.values() if j.ended and j.result), key=lambda j: -j.ended)
+        same = lambda j: j.network and (j.network.get("gateway"), j.network.get("dns")) == (net["gateway"], net["dns"])
+        fresh = [j for j in done if now - j.ended < s["fresh_minutes"] * 60 and same(j)]
+        mine = lambda j: j.id if allowed(who["role"], "all runs") or j.owner == who["name"] else None
+        names, technical = self.names(), allowed(who["role"], "technical details")
+
+        def card(name, label, find):
+            for j in fresh:
+                got = find(j.result)
+                if got:
+                    return {"id": name, "label": label, "status": got[0], "value": got[1], "time": j.ended, "run": mine(j)}
+            return {"id": name, "label": label, "status": "untested", "value": None, "time": None, "run": None}
+
+        def stage(name, kinds=None):
+            def find(r):
+                x = next((x for x in r["stages"] if x["id"] == name and x["status"] != "untested"), None)
+                return x and (not kinds or r["kind"] in kinds) and (x["status"], x["summary"])
+            return find
+
+        def grade(value, good, bad):
+            return "healthy" if value <= good else "attention" if value <= bad else "problem"
+
+        def latency(r):
+            m = r["measurements"]
+            if m.get("internet_ms") is not None:
+                v = m["internet_ms"]
+                return "healthy" if v <= s["latency_warn_ms"] else "attention", "%.0f ms to the internet" % v
+            if s["offline"] and m.get("gateway_ms") is not None:
+                return "healthy" if m["gateway_ms"] <= s["gateway_warn_ms"] else "attention", "%.1f ms to the router" % m["gateway_ms"]
+
+        def loss(r):
+            m = r["measurements"]
+            v = [m[k] for k in ("internet_loss", "gateway_loss") if m.get(k) is not None]
+            return v and (grade(max(v), 0, s["loss_bad_percent"] - 0.001), "%.1f%% lost" % max(v) if max(v) else "Nothing lost")
+
+        def stability(r):
+            w = r.get("watched")
+            if w and w["targets"]:
+                gaps = sum(t["interruptions"] for t in w["targets"])
+                failed = sum(t["failed"] for t in w["targets"])
+                minutes = "%d s" % w["seconds"] if w["seconds"] < 100 else "%d min" % round(w["seconds"] / 60.0)
+                return "problem" if gaps else "attention" if failed else "healthy", "%s in %s" % ("%d interruption%s" % (gaps, "s" if gaps > 1 else "") if gaps else "%d single failures" % failed if failed else "No interruption", minutes)
+        whole = ("doctor", "health", "internet", "slow")
+        cards = [card("network", "Network Connection", stage("local")), card("internet", "Internet Access", stage("internet")), card("dns", "DNS", stage("dns")), card("gateway", "Gateway", stage("gateway")),
+                 card("latency", "Latency", latency), card("loss", "Packet Loss", loss), card("stability", "Connection Stability", stability), card("website", "Website Connectivity", stage("destination", whole))]
+        if s["offline"]:
+            for c in cards:
+                if c["id"] in ("internet", "website") and c["status"] == "untested":
+                    c["value"] = "Offline mode"
+        server = card("host", "NetMedic server", stage("host", whole))       # no card of its own, but its warnings must not get lost
+        server = server if server["status"] in ("attention", "problem") else None
+        known = [c["status"] for c in cards] + ([server["status"]] if server else [])
+        overall = next((x for x in ("problem", "attention", "healthy") if x in known), "untested")
+        scored = next((j for j in fresh if (j.result.get("health") or {}).get("score") is not None), None)
+        last = next((j for j in done if j.status in (results.HEALTHY, results.ATTENTION, results.PROBLEM)), None)
+        health = scored and (scored.result if technical else reports.public_result(scored.result, names))["health"]
+        out = {"now": now, "host": socket.gethostname(), "overall": overall, "overall_text": results.STATUS.get(overall, "Not Tested"), "problems": known.count("problem"), "warnings": known.count("attention"), "cards": cards, "server": server,
+               "last": last and {"time": last.ended, "run": mine(last), "status": last.status, "headline": last.result["headline"] if mine(last) else None}, "health": health and dict(health, time=scored.ended, run=mine(scored)),
+               "running": [j.summary(technical) for j in self.jobs.values() if not j.ended and mine(j)], "offline": s["offline"]}
+        return out if technical else safe_values(out)
+
+    def about(self, who):
+        """What the page needs to know once after signing in."""
+        s = settings.current()
+        return {"name": who["name"], "role": who["role"], "role_text": next(r[1] for r in permissions.ROLES if r[0] == who["role"]), "can": [k for k in permissions.NEEDS if allowed(who["role"], k)], "version": VERSION,
+                "host": socket.gethostname(), "settings": {k: s[k] for k in ("mode", "theme", "timezone", "time_format", "duration", "offline", "website_access", "redact_reports", "score")},
+                "workflows": workflows.WORKFLOWS, "services": sorted((profiles.public(x) for x in self.services().values()), key=lambda x: (x["category"].lower(), x["name"].lower())), "statuses": results.STATUS}
+
+    def report(self, who, job, query):
+        """(content type, body, file name or None, extra headers) of a report in the wanted form."""
+        get = lambda k, d="": query.get(k, [d])[0]
+        technical = allowed(who["role"], "technical details")
+        kind, form = get("type", "user"), get("format", "json")
+        if not job.ended:
+            raise UserError("the test is still running")
+        if kind == "technician" and not technical:
+            raise Reply(403, {"error": "Your account may not do this."})
+        if kind not in ("user", "technician") or form not in ("json", "text", "html", "copy"):
+            raise UserError("bad request")
+        hide = not technical or get("hide", "1" if settings.current()["redact_reports"] else "0") != "0"
+        names, run = self.names(), job.record()
+        if hide and kind == "user" and run["result"]:
+            run["result"] = dict(reports.public_result(run["result"], names), root_cause=None)
+        output = self.output_of(job) if get("output") == "1" and technical else None
+        report = reports.build(run, kind, hide, bool(output), names, output)
+        name = "%s%s" % (report["id"], "-technician" if kind == "technician" else "")
+        if form == "copy":
+            return "text/plain; charset=utf-8", reports.for_it(run, run["result"], report), None, ()
+        if form == "text":
+            return "text/plain; charset=utf-8", reports.as_text(report), name + ".txt", ()
+        if form == "html":
+            return "text/html; charset=utf-8", reports.as_html(report), name + ".html" if get("download") == "1" else None, (("Content-Security-Policy", reports.CSP),)
+        return "application/json", json.dumps(report, indent=2, default=str), name + ".json" if get("download") == "1" else None, ()
 
     def overview(self):
         links = kernel.links()
@@ -407,8 +703,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _head(self, code, kind, length=None, extra=()):
         self.send_response(code)
         self.send_header("Content-Type", kind)
-        for k, v in (("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"), ("Content-Security-Policy", CSP),
-                     ("Cache-Control", "no-store"), ("X-Frame-Options", "DENY")) + tuple(extra):
+        headers = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": CSP, "Cache-Control": "no-store", "X-Frame-Options": "DENY"}
+        for k, v in dict(headers, **dict(extra)).items():
             self.send_header(k, v)
         if length is None:
             self.close_connection = True
@@ -472,47 +768,94 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if get and path == "/healthz":
             return self._json({"ok": True})
         if self.command == "POST" and path == "/api/login":
-            result = app.login(str(self._request_json().get("password", "")), self.client_address[0])
+            r = self._request_json()
+            result = app.login(str(r.get("password", "")), self.client_address[0], str(r.get("name") or ""))
             if result is None:
                 time.sleep(0.5)
-                raise Reply(401, {"error": "Wrong password"})
+                raise Reply(401, {"error": "Wrong name or password" if app.accounts.all else "Wrong password"})
             if isinstance(result, int):
                 raise Reply(429, {"error": "Too many attempts. Try again in %d seconds." % result})
             cookie = "netmedic_session=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d%s" % (result, 7 * 86400, "; Secure" if app.secure else "")
             return self._json({"ok": True}, extra=(("Set-Cookie", cookie),))
-        if not app.valid(self._token()):
+        who = app.who(self._token())
+        if get and path == "/api/session":                 # the only thing told to strangers: is a name needed to sign in?
+            return self._json(app.about(who) if who else {"accounts": bool(app.accounts.all)})
+        if not who:
             raise Reply(401, {"error": "Please sign in"})
-        if self.command == "POST" and path == "/api/logout":
+
+        def need(what):
+            if not allowed(who["role"], what):
+                raise Reply(403, {"error": "Your account may not do this."})
+        post = self.command == "POST"
+        if post and path == "/api/logout":
             self._request_json()
             app.logout(self._token())
             return self._json({"ok": True}, extra=(("Set-Cookie", "netmedic_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"),))
+        if get and path == "/api/status":
+            return self._json(app.status(who))
+        if get and path == "/api/help":
+            return self._json(guide.describe_help(allowed(who["role"], "tools")))
+        technical, everything = allowed(who["role"], "technical details"), allowed(who["role"], "all runs")
+        if post and path == "/api/solve":
+            return self._json(app.solve(who, self._request_json()).summary(technical), 201)
+        if get and path == "/api/jobs":
+            return self._json([j.summary(technical) for j in sorted(app.jobs.values(), key=lambda j: -j.started) if everything or j.owner == who["name"]])
+        m = re.match(r"^/api/jobs/([0-9a-f]{16})(/events|/stop|/again|/report|/result|/note)?$", path)
+        if m:
+            job = app.jobs.get(m.group(1))
+            if not job or not everything and job.owner != who["name"]:
+                raise Reply(404, {"error": "That run is no longer available"})
+            if get and m.group(2) == "/events":
+                return self._stream(job, query, who)
+            if get and m.group(2) == "/result":
+                r = job.result if technical else reports.public_result(job.result, app.names())
+                return self._json({"run": job.summary(technical), "result": r, "network": job.network if technical else None})
+            if get and m.group(2) == "/report":
+                kind, body, name, extra = app.report(who, job, query)
+                body = body.encode()
+                self._head(200, kind, len(body), extra + ((("Content-Disposition", 'attachment; filename="%s"' % name),) if name else ()))
+                return self.wfile.write(body) if self.command != "HEAD" else None
+            if post and m.group(2) == "/stop":
+                self._request_json()
+                job.stop()
+                return self._json({"ok": True})
+            if post and m.group(2) == "/again":
+                self._request_json()
+                return self._json(app.again(who, job).summary(technical), 201)
+            if post and m.group(2) == "/note":
+                note = self._request_json().get("note")
+                if not isinstance(note, str) or len(note) > 1000:
+                    raise UserError("the description is too long")
+                job.note = safe_text(note.strip())
+                if job.ended:
+                    app.history.change(job.id, note=job.note)
+                return self._json(job.summary(technical))
+            if self.command == "DELETE" and not m.group(2):
+                app.forget(job)
+                return self._json({"ok": True})
+            if get and not m.group(2):
+                return self._json(job.summary(technical))
+        if path.startswith(("/api/commands", "/api/overview", "/api/jobs")):
+            need("tools")
+        if path == "/api/favorites":
+            need("favorites")
+        if path.startswith("/api/files"):
+            need("files")
         if get and path == "/api/commands":
             return self._json(app.commands)
         if get and path == "/api/favorites":
             return self._json(app.favorites)
-        if self.command == "POST" and path == "/api/favorites":
+        if post and path == "/api/favorites":
             r = self._request_json()
             return self._json(app.star(r.get("command"), r.get("values", {}), r.get("on")))
         if get and path == "/api/overview":
             return self._json(app.overview())
-        if get and path == "/api/jobs":
-            return self._json([j.summary() for j in sorted(app.jobs.values(), key=lambda j: -j.started)])
-        if self.command == "POST" and path == "/api/jobs":
+        if post and path == "/api/jobs":
             r = self._request_json()
-            return self._json(app.start(r.get("command"), r.get("values", {})).summary(), 201)
-        m = re.match(r"^/api/jobs/([0-9a-f]{16})(/events|/stop)?$", path)
-        if m:
-            job = app.jobs.get(m.group(1))
-            if not job:
-                raise Reply(404, {"error": "That run is no longer available"})
-            if get and m.group(2) == "/events":
-                return self._stream(job, query)
-            if self.command == "POST" and m.group(2) == "/stop":
-                self._request_json()
-                job.stop()
-                return self._json({"ok": True})
-            if get and not m.group(2):
-                return self._json(job.summary())
+            return self._json(app.start(who, r.get("command"), r.get("values", {})).summary(), 201)
+        if path.startswith(("/api/settings", "/api/services", "/api/accounts", "/api/history")):
+            need(path.split("/")[2])
+            return self._administer(path, get, post)
         if get and path == "/api/files":
             return self._json({"files": app.files(), "snapshots": app.snapshots()})
         m = re.match(r"^/api/files/([^/]+)$", path)
@@ -521,6 +864,45 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not FILE_NAME.match(name):
                 raise Reply(400, {"error": "File names may only contain letters, digits, dot, dash and underscore"})
             return self._file(name)
+        raise Reply(404, {"error": "not found"})
+
+    def _administer(self, path, get, post):
+        """Settings, saved services, accounts and stored runs. The caller has checked the role."""
+        app, m = self.app, re.match(r"^/api/(services|accounts)/([^/]+)$", path)
+        if path == "/api/settings":
+            if get:
+                return self._json(dict(settings.describe(), values=settings.current()))
+            if post:
+                values = settings.save(os.path.join(app.data, "settings.json"), self._request_json())
+                app.commands = describe_commands()         # the defaults of the tools follow the settings
+                app.clean_up()
+                return self._json({"values": values})
+        if path == "/api/services":
+            if get:
+                return self._json(dict(profiles.describe(), services=list(app.services().values())))
+            if post:
+                return self._json(profiles.save(app.data, self._request_json()))
+        if path == "/api/accounts":
+            if get:
+                return self._json({"accounts": app.accounts.list(), "damaged": app.accounts.damaged, "roles": [{"id": i, "label": l, "help": h} for i, l, h in permissions.ROLES]})
+            if post:
+                r = self._request_json()
+                app.accounts.save(r.get("name"), r.get("role"), r.get("password"))
+                app.end_sessions(r["name"])                # a new role or password: sign in again
+                return self._json({"accounts": app.accounts.list()})
+        if self.command == "DELETE" and m:
+            name = unquote(m.group(2))
+            if m.group(1) == "services":
+                profiles.delete(app.data, name)
+            else:
+                app.accounts.delete(name)
+                app.end_sessions(name)
+            return self._json({"ok": True})
+        if self.command == "DELETE" and path == "/api/history":
+            done = [j for j in list(app.jobs.values()) if j.ended]
+            for j in done:
+                app.forget(j)
+            return self._json({"deleted": len(done)})
         raise Reply(404, {"error": "not found"})
 
     def _file(self, name):
@@ -556,22 +938,36 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except FileNotFoundError:
             raise Reply(404, {"error": "That file no longer exists"})
 
-    def _stream(self, job, query):
+    def _stream(self, job, query, who):
         """Server-sent events: everything so far, then live output until the command ends."""
+        technical, names = allowed(who["role"], "technical details"), self.app.names()
         start = self.headers.get("Last-Event-ID") or query.get("from", ["0"])[0]
         n = int(start) if start.isdigit() else 0
+        events = self.app.output_of(job) if job.ended else job.events
+        if events is None:                                 # only the result was kept
+            events = ([{"t": "result", "data": job.result}] if job.result else []) + [{"t": "done", "code": job.code, "stopped": job.stopped, "timed_out": job.timed_out, "file": job.file, "status": job.status,
+                                                                                       "status_text": results.STATUS[job.status], "no_output": True}]
         self._head(200, "text/event-stream", extra=(("X-Accel-Buffering", "no"),))
         while True:
             with job.changed:
-                if len(job.events) <= n and not job.ended:
+                if len(events) <= n and not job.ended:
                     job.changed.wait(15)
-                batch = job.events[n:n + 500]
-            if not batch and job.ended and n >= len(job.events):
+                batch = events[n:n + 500]
+            if not batch and job.ended and n >= len(events):
                 return
             if not batch:
                 self.wfile.write(b": still running\n\n")
+            if not self.app.who(self._token(), touch=False):            # signed out, or the account was removed
+                return
             for e in batch:
                 n += 1
+                if not technical:                          # plain progress and the plain result; commands and output stay here
+                    if e["t"] not in ("plan", "step", "progress", "sample", "result", "done"):
+                        continue
+                    if e["t"] == "result":
+                        e = {"t": "result", "data": reports.public_result(e["data"], names)}
+                    elif e["t"] == "done":
+                        e = {k: v for k, v in e.items() if k not in ("code", "file")}
                 self.wfile.write(b"id: %d\ndata: %s\n\n" % (n, json.dumps(e).encode()))
             self.wfile.flush()
             if batch and batch[-1]["t"] == "done":
@@ -675,7 +1071,7 @@ def cmd_web(args):
     except KeyboardInterrupt:
         pass
     for j in Handler.app.jobs.values():
-        if not j.ended:
+        if not j.ended and j.process:
             try:
                 os.killpg(j.process.pid, signal.SIGKILL)
             except OSError:

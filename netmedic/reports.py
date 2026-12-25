@@ -18,7 +18,7 @@ h1{font-size:22px;margin:0}h2{font-size:16px;margin:24px 0 8px}header p{margin:2
 .status{border-left:5px solid #7a8696;background:#f4f6f9;padding:12px 16px;border-radius:0 8px 8px 0}.status b{display:block;font-size:17px}
 .healthy{border-color:#1a7f43}.attention{border-color:#b26a00}.problem{border-color:#c22f2f}
 table{border-collapse:collapse;width:100%;font-size:13.5px}th,td{text-align:left;padding:6px 10px 6px 0;border-bottom:1px solid #e3e7ec;vertical-align:top;overflow-wrap:anywhere}
-th{color:#566274;font-weight:600}.pairs th{width:200px}ul,ol{margin:0;padding-left:22px}li{margin:4px 0}
+td{min-width:88px}td:first-child{min-width:150px}th{color:#566274;font-weight:600}.pairs th{width:200px}ul,ol{margin:0;padding-left:22px}li{margin:4px 0}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.45 ui-monospace,Consolas,monospace;background:#f4f6f9;padding:12px;border-radius:8px}
 footer{margin-top:28px;color:#566274;font-size:13px}button{font:inherit;padding:8px 16px;border:0;border-radius:8px;background:#1f5fbf;color:#fff;cursor:pointer}
 button:focus-visible{outline:3px solid #9cc0ff;outline-offset:2px}
