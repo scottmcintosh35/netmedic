@@ -106,7 +106,7 @@ const TESTS = {
     await p.fill("#password", "not the password"); await p.click("#login button");
     await p.until('$("#login-error").textContent.length > 5', "an error");
     must(await p.js('return $("#shell").hidden'), "the page opened with a wrong password");
-    await p.signIn(null, PASSWORD); await p.until('$(".problemcard")', "the problem cards");
+    await p.signIn(null, PASSWORD); await p.until('$(".problemcard") && $(".problemcard").getClientRects().length', "the problem cards");
     has(await p.text(), "What problem are you experiencing?", "Status of each part");
     await p.click("#logout"); await p.until('!$("#login").hidden', "the sign-in page again");
     return p;
