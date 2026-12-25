@@ -339,6 +339,9 @@ class Messages(Base):
         for n in range(2):
             m.finished(m.targets["internet"], BAD, START + 80 + n * 15)
         self.tick(START + 100)
+        self.assertEqual(self.sent(), [])                                                    # and the router, before the internet is blamed
+        m.finished(m.targets["gateway"], GOOD, START + 102, START + 101)
+        self.tick(START + 105)
         self.assertEqual(self.sent(), [("problem", "The internet cannot be reached")])
 
     def test_several_problems_in_one_message(self):
