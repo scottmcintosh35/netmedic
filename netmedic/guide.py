@@ -18,6 +18,13 @@ GUIDE = {
         "examples": [("doctor", "Test everything, including the internet"),
                      ("doctor --offline", "An isolated network: test only the local part and contact nothing outside"),
                      ("doctor --name intranet.example.com", "Test DNS and HTTPS with your own site instead of www.google.com")]},
+    "solve": {
+        "about": "Guided tests for people who know the problem, but not the network: no internet, a slow connection, a website, printer, shared folder, VPN or application that does not open, "
+                 "calls that break up, a connection that keeps dropping. The browser interface offers the same tests as large buttons. Without a problem it lists them.",
+        "when": ["You want an answer in plain English", "You do not know which of the other commands fits"],
+        "read": [("START HERE", "the main finding; the lines above it show how it was found"), ("health score", "100 minus an explained deduction for everything that is not right")],
+        "examples": [("solve", "List the problems"), ("solve internet", "The internet does not work: where does it stop?"), ("solve website https://example.com/login", "One page does not open"),
+                     ("solve printer 192.168.1.50", "Is the printer there, and does it accept print jobs?"), ("solve drops --minutes 5", "Watch the connection for five minutes and record every interruption")]},
     "check": {
         "about": "Finds out why one host, port or website cannot be reached. It follows the same steps a connection takes: look up the name, choose a route, "
                  "reach the host, open the port, then TLS and HTTP. It stops at the step that fails and tells you what to do.",
@@ -249,6 +256,95 @@ OPTIONS = {
     "whois.query": "for example example.com, 8.8.8.8 or AS15169", "whois.full": "do not shorten the answer", "capture.count": "stop after this many packets", "pcap.file": "capture file in pcap or pcapng format",
     "pcap.top": "how many conversations to list", "snapshot.name": "letters, digits, dot, dash and underscore", "diff.old": "the earlier snapshot", "report.output": "file to write",
 }
+
+
+# --- the help page -------------------------------------------------------------------------------------
+
+# word: (short explanation, longer explanation, what it means when something is wrong)
+GLOSSARY = {
+    "IP Address": ("The number by which a device is found on a network, like a phone number.",
+                   "An older one looks like 192.168.1.20, a newer one like 2001:db8::20. Inside a company or home, addresses usually begin with 192.168., 10. or 172.16. to 172.31.; they are not visible from the internet.",
+                   "Without an address, a device cannot talk to anybody. If two devices have the same one, both work only sometimes."),
+    "DNS": ("The phone book of the network: it turns a name such as example.com into an address.",
+            "DNS stands for Domain Name System. Before a website opens, the computer asks a DNS server for its address. Traffic does not pass through that server; it is only asked first.",
+            "Websites do not open although the connection works. Programs that use a number address still work."),
+    "DHCP": ("The service that hands out network addresses automatically.",
+             "DHCP stands for Dynamic Host Configuration Protocol. A device asks for an address when it joins the network, and also learns its router and DNS server this way. Usually the router provides it.",
+             "New devices get no address, or one that begins with 169.254. Nothing works on them until DHCP answers."),
+    "Gateway": ("The device that passes traffic on to other networks, usually the router.",
+                "Everything that is not on the local network is sent to the gateway. It is often the first address of the network, such as 192.168.1.1.",
+                "Local devices such as printers may still work, but the internet and other offices cannot be reached."),
+    "Subnet": ("A group of addresses that can talk to each other directly.",
+               "It is written like 192.168.1.0/24, which covers 192.168.1.1 to 192.168.1.254. Devices in different subnets need a router between them.",
+               "With a wrong subnet setting, some devices can be reached and others cannot."),
+    "Router": ("Connects networks with each other, for example your office with the internet.",
+               "It decides where each piece of data goes next. In a home or small office, one box is often router, switch, Wi-Fi access point and firewall at the same time.",
+               "If it does not answer, nothing beyond your own network can be reached. Restarting it often helps."),
+    "Switch": ("A box with many sockets that connects devices by cable within one network.",
+               "It passes data only to the device that it is meant for. Small lights show which cables have a connection.",
+               "If a switch loses power, every device connected to it is offline. A faulty socket affects only one cable."),
+    "Firewall": ("A guard that decides which connections are allowed.",
+                 "It can be part of the router, a separate device, or a program on a computer. It either refuses a connection or ignores it silently.",
+                 "A device answers in general, but one program does not work. That is a typical sign of a firewall."),
+    "Port": ("A number that says which program on a device is meant.",
+             "The address leads to the device, the port to the program: 443 for secure websites, 445 for shared folders, 9100 for printers.",
+             "An open port accepts connections. Closed means that the program is not running. No answer usually means that a firewall blocks it."),
+    "Latency": ("The delay: how long data takes to go there and back. Also called ping.",
+                "It is measured in thousandths of a second (ms). Below 80 ms feels immediate, above 200 ms feels slow. It has nothing to do with how much data fits through the line.",
+                "Pages start slowly and people talk over each other in calls."),
+    "Jitter": ("How much the delay changes from one moment to the next.",
+               "Calls and video need data at a steady pace. A constant delay is better than one that jumps.",
+               "Voices sound chopped or robotic. Weak Wi-Fi and full lines are the usual reasons."),
+    "Packet Loss": ("The share of data that never arrives and has to be sent again.",
+                    "Data travels in small pieces called packets. On a healthy network almost none are lost; even 1 or 2 percent can be noticed.",
+                    "Pages stall, calls break up, downloads are slow. Typical causes: weak Wi-Fi, a damaged cable or an overloaded line."),
+    "Bandwidth": ("How much data a line could carry at most, like the width of a road.",
+                  "It is given in megabits per second (Mbit/s). The provider's contract names the bandwidth of the internet line.",
+                  "Several people share it. One large download can make everything else slow."),
+    "Throughput": ("How much data really gets through at the moment.",
+                   "It is always somewhat less than the bandwidth, and much less when data is lost or the delay is long.",
+                   "If it is far below the bandwidth, look for loss, a slow cable connection or a busy line."),
+    "MTU": ("The size of the largest piece of data that fits through a connection.",
+            "MTU stands for Maximum Transmission Unit. It is usually 1500 bytes, and less inside a VPN. Larger pieces have to be divided.",
+            "If it is set wrong, small things work, but large pages, uploads or file transfers stop halfway."),
+    "TCP": ("The way of sending data that makes sure everything arrives.",
+            "TCP stands for Transmission Control Protocol. It opens a connection first, confirms what arrived and repeats what was lost. Websites, e-mail and file transfers use it.",
+            "NetMedic can tell reliably whether a TCP service answers."),
+    "UDP": ("The way of sending data that is fast, but does not check whether it arrives.",
+            "UDP stands for User Datagram Protocol. Calls, video, DNS and many VPNs use it, because speed matters more than a repeated piece that comes too late.",
+            "Many UDP services never answer a stranger, so a test often cannot say whether they are running."),
+    "TLS": ("The encryption behind the lock symbol and https://.",
+            "TLS stands for Transport Layer Security. A certificate proves that the website is the real one, and nobody on the way can read what is sent.",
+            "An expired or untrusted certificate leads to a warning. Do not enter a password until it is clear why."),
+    "VPN": ("A protected tunnel through the internet into another network, for example into the office.",
+            "VPN stands for Virtual Private Network. With it, a computer at home can use printers, folders and programs of the company.",
+            "First check whether the VPN server can be reached. If it can, the cause is usually the sign-in or the VPN program on your own computer."),
+    "VLAN": ("Several separate networks on the same cables and switches.",
+             "VLAN stands for Virtual Local Area Network. Companies use it to keep guests, phones and servers apart.",
+             "A device in the wrong VLAN is connected, but cannot reach what it needs. IT can move it on the switch."),
+    "MAC Address": ("The serial number of a network connection, given by its maker.",
+                    "It looks like 00:1a:2b:3c:4d:5e and is only used inside the local network. The IP address may change, the MAC address normally stays.",
+                    "IT uses it to find a device or to allow it on the network."),
+}
+TOPICS = [
+    ("What NetMedic tests", "NetMedic runs on a server, and every test starts from that server. It shows whether the network, the internet or a service works from there. Your own computer may be connected in another way, for example over Wi-Fi, "
+                            "so a problem that only you have may not show up here."),
+    ("How to use it", "Choose the card that fits your problem, fill in what is asked and start the test. At the end you see what is wrong, what it means and what you can do. If IT has to help, use \"Copy for IT\" and send them the text."),
+    ("What the results mean", "Healthy: everything that was tested works. Attention Needed: it works, but something is not as it should be. Problem Detected: something does not work. Incomplete: not every part could be tested, so nothing is known about the rest. "
+                              "Stopped: somebody ended the test early. Unable to Run: the test could not start, for example because of a typing mistake. Not Tested: there is no recent result."),
+    ("How sure a result is", "Confirmed: it was measured directly. Likely: the usual reason for what was seen. Possible: one of several reasons. Unknown: the test cannot tell; more information is needed."),
+    ("The health score", "The score starts at 100. Points are taken off for each part that is not right: network connection 15, interface errors 5, router 20, internet 20, name lookup 10, delay 10, packet loss 10, websites and services 10. A warning costs 40 percent of a part, a failure all of it; "
+                         "delay, loss and name lookup cost more the worse they are. Parts that were not tested are left out and named. With any failure the score is at most 49, and at most 20 when the cable, the router or the internet is down. If too little was tested, there is no score."),
+    ("Private information", "Passwords and tokens in web addresses are never stored or shown. Reports for sharing hide public addresses, device numbers and the name of the server. You can read a report before you send it."),
+]
+
+
+def describe_help(tools):
+    """Everything on the help page. The explanations of the single tools are only for those who may use them."""
+    out = {"glossary": [{"word": w, "short": s, "long": l, "wrong": x} for w, (s, l, x) in sorted(GLOSSARY.items(), key=lambda i: i[0].lower())], "topics": [{"title": t, "text": x} for t, x in TOPICS]}
+    if tools:
+        out["tools"] = [{"name": n, "about": g["about"], "when": g["when"]} for n, g in GUIDE.items() if n not in ("web", "completion", "tools", "solve")]
+    return out
 
 
 def explain_options(command, parser):

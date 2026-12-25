@@ -271,5 +271,20 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(kernel.route_get("127.0.0.1")["iface"], "lo")
 
 
+class Modules(unittest.TestCase):
+    def test_no_name_is_used_for_two_things(self):
+        """A constant that replaces an imported name, or a second function of the same name, changes other code without an error."""
+        for path in glob.glob(os.path.join(ROOT, "netmedic", "*.py")):
+            seen = {}
+            with open(path, encoding="utf-8") as f:
+                for node in ast.parse(f.read()).body:
+                    names = [(a.asname or a.name).split(".")[0] for a in node.names] if isinstance(node, (ast.Import, ast.ImportFrom)) else [node.name] if isinstance(node, (ast.FunctionDef, ast.ClassDef)) \
+                        else [n.id for t in node.targets for n in ast.walk(t) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)] if isinstance(node, ast.Assign) else []
+                    for name in names:
+                        kind = "import" if isinstance(node, (ast.Import, ast.ImportFrom)) else type(node).__name__
+                        self.assertTrue(name not in seen or seen[name] == kind == "import", "%s defines %s twice, line %d" % (os.path.basename(path), name, node.lineno))
+                        seen[name] = kind
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -6,7 +6,7 @@ import shlex
 import signal
 import sys
 
-from . import cmd_app, cmd_capture, cmd_history, cmd_link, cmd_path, cmd_transport, diagnose, guide, web
+from . import cmd_app, cmd_capture, cmd_history, cmd_link, cmd_path, cmd_transport, diagnose, guide, web, workflows
 from .core import VERSION, UserError, dump_json, have, is_root, read_file, ui
 
 GROUPS = [("Diagnose", "start here"), ("Link", "cable, switch, ARP, DHCP"), ("Path", "routing, latency, loss, MTU"),
@@ -101,7 +101,7 @@ def build_parser():
         p.set_defaults(func=func)
         commands[name] = {"group": group, "help": text, "parser": p}
         return p
-    for module in (diagnose, cmd_link, cmd_path, cmd_transport, cmd_app, cmd_capture, cmd_history):
+    for module in (diagnose, workflows, cmd_link, cmd_path, cmd_transport, cmd_app, cmd_capture, cmd_history):
         module.register(add)
     p = add("cheat", "Help", "the standard Linux commands for each topic", cmd_cheat)
     p.add_argument("topic", nargs="?", help=" ".join(CHEAT))
@@ -125,7 +125,7 @@ def show_help(commands):
     ui.raw("Not sure where to begin?  netmedic doctor   or   netmedic check HOST:PORT")
 
 
-MENU = [("My network is broken or slow", "doctor", None), ("I can't reach a host, port or URL", "check", "Host, host:port or URL"),
+MENU = [("My network is broken or slow", "doctor", None), ("Guided tests by problem", "solve", None), ("I can't reach a host, port or URL", "check", "Host, host:port or URL"),
         ("Name lookups fail", "dns", "Name to look up"), ("Find where loss or delay starts", "mtr", "Host"),
         ("Is a port open?", "port", "Host:port"), ("Who is on my subnet?", "sweep", None),
         ("Large transfers hang (MTU)", "mtu", "Host"), ("Check a certificate", "tls", "Host"),
@@ -177,7 +177,7 @@ def normalise(argv):
 
 
 def run_command(argv):
-    """Run one command and return (its printed text, exit code). Used by `report`."""
+    """Run one command and return (its printed text, exit code, its data). Used by `report`."""
     parser, commands = build_parser()
     args = guide.parse(parser, argv, commands)
     args.json = False
@@ -185,11 +185,11 @@ def run_command(argv):
     ui.stream, ui.color, ui.quiet = io.StringIO(), False, False
     try:
         try:
-            _, code = args.func(args)
+            data, code = args.func(args)
         except (UserError, OSError) as e:
             ui.line("not available: %s" % e)
-            code = 2
-        return ui.stream.getvalue(), code
+            data, code = None, 2
+        return ui.stream.getvalue(), code, data
     finally:
         ui.stream, ui.color, ui.quiet = saved
 

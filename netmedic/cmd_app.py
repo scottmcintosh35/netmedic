@@ -11,9 +11,11 @@ import tempfile
 import time
 from urllib.parse import urljoin, urlsplit
 
-from . import dns, probe
+from . import dns, probe, settings
 from .cmd_path import _family
 from .core import UserError, clean, human_time, ms, run, ui
+from .privacy import safe_url
+from .results import Problem, classify_response
 
 
 # --- dns -----------------------------------------------------------------------------
@@ -50,31 +52,43 @@ def cmd_dns(args):
         if not servers and not args.compare:
             raise UserError("no nameserver in /etc/resolv.conf; use @SERVER, for example: netmedic dns %s @1.1.1.1" % name)
         if args.compare:
+            servers += [(ip, "internal DNS") for ip in settings.current()["dns_internal"] if ip not in [s for s, _ in servers]]
             servers += [(ip, label) for label, ip in dns.PUBLIC if ip not in [s for s, _ in servers]]
+            refused = [ip for ip, _ in servers if not dns.permitted(ip)]
+            servers = [s for s in servers if s[0] not in refused]
+            if refused:
+                ui.item("info", "not asked, because the DNS policy of netmedic does not allow it: %s" % ", ".join(refused))
+            if not servers:
+                raise UserError("the DNS policy of this netmedic allows none of the servers")
         else:
             servers = servers[:1]
     results = []
     for ip, label in servers:
         try:
             r = dns.query(ip, name, rtype, args.timeout, tcp=args.tcp, tls=args.tls, dnssec=args.dnssec)
+        except dns.PolicyError:
+            raise
         except dns.DnsError as e:
             r = {"server": ip, "status": "FAILED", "error": str(e), "answers": [], "ms": None}
         r["label"] = label
+        r["usable"] = "error" not in r and dns.evaluate(r, rtype)[1]
         results.append(r)
     if args.compare:
         ui.head("%s %s, asked of every resolver" % (name, rtype))
         ui.table(["SERVER", "WHERE", "STATUS", "TIME", "ANSWER"],
-                 [[r["server"], r["label"], (r["status"], "ok" if r["status"] == "NOERROR" else "bad"), ms(r["ms"]),
-                   r.get("error") or ", ".join(sorted(a["data"] for a in r["answers"]))[:100]] for r in results])
-        good = [r for r in results if r["status"] == "NOERROR"]
+                 [[r["server"], r["label"], (r["status"], "ok" if r["usable"] else "warn" if r["status"] == "NOERROR" else "bad"), ms(r["ms"]),
+                   r.get("error") or not r["usable"] and r["status"] == "NOERROR" and "no records of this type" or ", ".join(sorted(a["data"] for a in r["answers"]))[:100]] for r in results])
+        good = [r for r in results if r["usable"]]
         sets = {tuple(sorted(a["data"] for a in r["answers"] if a["type"] == rtype)) for r in good}
-        if len({r["status"] for r in results}) > 1:
+        if len({(r["status"], r["usable"]) for r in results}) > 1:
             ui.item("warn", "the resolvers disagree about whether this name exists or can be reached")
         elif len(sets) > 1:
             ui.item("info", "answers differ: normal for CDNs and load balancing, otherwise stale caches or split DNS",
                     "Clear the local cache: " + dns.flush_hint())
         elif good:
             ui.item("ok", "every resolver gives the same answer")
+        else:
+            ui.item("warn", "no resolver has a record of this type")
         return results, 0 if good else 1
     r = results[0]
     ui.head("%s %s from %s" % (name, rtype, r["server"]))
@@ -195,24 +209,26 @@ def tls_inspect(ip, port, sni, timeout=5.0, versions=False, starttls=None):
 def tls_problems(t):
     out = []
     if t.get("handshake_error"):
-        return [("bad", "TLS handshake failed: %s" % t["handshake_error"], "Is this really a TLS port? Protocol or cipher mismatch?")]
+        return [Problem("bad", "TLS handshake failed: %s" % t["handshake_error"], "Is this really a TLS port? Protocol or cipher mismatch?", "TLS_HANDSHAKE", observed=t["handshake_error"])]
     days = t.get("days_left")
     if days is not None and days < 0:
-        out.append(("bad", "the certificate expired %d days ago" % -days, "Renew it. If it looks valid elsewhere, check this host's clock."))
-    elif days is not None and days < 14:
-        out.append(("warn", "the certificate expires in %d days" % days, "Check that automatic renewal works."))
+        out.append(Problem("bad", "the certificate expired %d days ago" % -days, "Renew it. If it looks valid elsewhere, check this host's clock.", "TLS_EXPIRED",
+                           observed="expired %d days ago" % -days, expected="a valid certificate"))
+    elif days is not None and days < settings.current()["cert_warn_days"]:
+        out.append(Problem("warn", "the certificate expires in %d days" % days, "Check that automatic renewal works.", "TLS_EXPIRES_SOON", observed="%d days left" % days,
+                           expected="%d days or more" % settings.current()["cert_warn_days"]))
     err = t["verify_error"]
-    if err and not (days is not None and days < 0 and "expired" in err):
+    if err and not (days is not None and days < 0 and t.get("verify_code") == 10):
         hint = {18: "Self-signed: clients need this certificate installed as trusted.",
                 19: "A private or TLS-inspecting CA signed this chain; it is not trusted on this host.",
                 20: "The server probably does not send its intermediate certificate, or the CA is private.",
                 21: "The server probably does not send its intermediate certificate.",
                 62: "The certificate is for other names: %s" % ", ".join(t.get("names", [])[:6]),
                 9: "The certificate is not valid yet: check this host's clock."}.get(t.get("verify_code"))
-        out.append(("bad", "not trusted: %s" % err, hint))
+        out.append(Problem("bad", "not trusted: %s" % err, hint, "TLS_UNTRUSTED", observed=err, expected="a trusted certificate"))
     for label in ("TLS 1.0", "TLS 1.1"):
         if t.get("versions", {}).get(label):
-            out.append(("warn", "server still accepts obsolete %s" % label, None))
+            out.append(Problem("warn", "server still accepts obsolete %s" % label, None, "TLS_OLD", observed=label, expected="TLS 1.2 or newer"))
     return out
 
 
@@ -299,17 +315,21 @@ def cmd_http(args):
     url = args.url if "://" in args.url else "https://" + args.url
     steps, code = [], 0
     for _ in range(10):
-        ui.head("%s %s" % (args.method, url))
+        ui.head("%s %s" % (args.method, safe_url(url)))
         try:
             t = http_fetch(url, args.timeout, not args.insecure, args.method, args.family, args.ip if not steps else None)
         except (OSError, http.client.HTTPException) as e:
-            ui.item("bad", http_error(e), "Look closer with: netmedic check %s" % urlsplit(url).netloc)
-            steps.append({"url": url, "error": http_error(e)})
+            ui.item("bad", http_error(e), "Look closer with: netmedic check %s" % urlsplit(url).netloc.rpartition("@")[2])
+            steps.append({"url": safe_url(url), "error": http_error(e), "classification": classify_response(error=e)["kind"]})
             return steps, 1
         t.pop("body")
+        meaning = classify_response(t["status"])
+        t.update(url=safe_url(url), classification=meaning["kind"])
         steps.append(t)
         good = t["status"] < 400
-        ui.item("ok" if good else "bad", "%d %s from %s%s, %d bytes" % (t["status"], t["reason"], t["ip"], ", " + t["tls"] if t.get("tls") else "", t["bytes"]))
+        ui.item("ok" if good else "bad", "%d %s from %s%s, %d bytes%s" % (t["status"], t["reason"], t["ip"], ", " + t["tls"] if t.get("tls") else "", t["bytes"],
+                                                                        "" if meaning["kind"] == "success" else " (%s)" % meaning["label"]),
+                None if good else "The network is fine: the server answered. The cause is the application, the address or your permission.")
         phases = [("DNS", t["dns_ms"]), ("TCP connect", t["connect_ms"]), ("TLS handshake", t["tls_ms"]),
                   ("wait for first byte", t["first_byte_ms"]), ("transfer", t["transfer_ms"])]
         biggest = max(v or 0 for _, v in phases)

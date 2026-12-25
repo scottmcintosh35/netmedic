@@ -1,0 +1,61 @@
+# Quick start
+
+NetMedic finds out why a network connection does not work, and explains it in plain English. It only looks: it never
+changes a setting.
+
+![The home page in Simple mode](simple.jpg)
+
+## 1. Open it
+
+Open the address that your IT department gave you, for example `http://SERVER:8787`, and sign in.
+
+If there is a **Name** field and you got only a password, leave the name empty.
+
+## 2. Choose your problem
+
+| Choose | When |
+|---|---|
+| My Internet Is Not Working | Nothing opens. |
+| My Internet Is Slow | Pages open, but take long. |
+| I Cannot Access a Website | One website fails, others work. |
+| I Cannot Connect to a Printer | Print jobs do not come out. |
+| I Cannot Access a Shared Folder | A network drive or shared folder does not open. |
+| My Connection Keeps Dropping | It works, stops, and works again. |
+| My Phone Calls Are Breaking Up | Calls or video meetings stutter. |
+| I Cannot Connect to My VPN | The VPN program cannot connect. |
+| I Cannot Access an Application | One company program fails. |
+| Run a Complete Health Check | You are not sure, or want to know whether all is well. |
+| Create a Report for IT | Somebody asked you for details. |
+
+Some tests ask what to test. Choose it from the list, or enter its address.
+
+## 3. Wait for the result
+
+You see each step while it runs. Most tests take less than half a minute. **Cancel Test** stops it. You may close the page:
+the test goes on, and you find it under **Runs** (or **My tests**).
+
+## 4. Read the answer
+
+| Result | Meaning |
+|---|---|
+| Healthy | Everything that was tested works. |
+| Attention Needed | It works, but something should be looked at. |
+| Problem Detected | Something does not work. |
+| Incomplete | A part could not be tested, so the answer may be missing something. |
+| Stopped | Somebody canceled the test. |
+| Unable to Run | The test could not start, for example because of a wrong address. |
+
+Below it stand what is wrong, what it means, what you can do, and when to contact IT. The words after it tell how sure
+the answer is: *Confirmed* was measured, *Likely* is the usual reason, *Possible* is one of several, *Unknown* means
+that the tests do not tell.
+
+## 5. Tell IT
+
+**Copy for IT** copies a short summary for an email or a ticket. **Download Report** shows the whole report first, so that
+you can read it before you share it. Private details are replaced, and passwords are never in it.
+
+## Good to know
+
+* **The tests run on the NetMedic server, not on your computer.** If the server is fine and your computer is not, the cause is
+  probably near you: Wi-Fi, cable, or the computer itself.
+* A word you do not know? Press the small **i** next to it, or open **Help**.

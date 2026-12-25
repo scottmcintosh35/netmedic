@@ -8,6 +8,7 @@ import ssl
 import struct
 import time
 
+from . import settings
 from .core import UserError, read_file, run
 
 TYPES = {"A": 1, "NS": 2, "CNAME": 5, "SOA": 6, "PTR": 12, "HINFO": 13, "MX": 15, "TXT": 16, "AAAA": 28,
@@ -19,8 +20,86 @@ ROOTS = ["198.41.0.4", "199.9.14.201", "192.33.4.12", "199.7.91.13", "192.203.23
 PUBLIC = [("Cloudflare", "1.1.1.1"), ("Google", "8.8.8.8"), ("Quad9", "9.9.9.9")]
 
 
+INTERNAL_ENDINGS = (".local", ".lan", ".internal", ".intranet", ".corp", ".home", ".private", ".home.arpa", ".localdomain", ".in-addr.arpa", ".ip6.arpa")
+
+
 class DnsError(Exception):
     pass
+
+
+class PolicyError(UserError, DnsError):
+    """The administrator does not allow asking this server."""
+
+
+# --- which servers may be asked ----------------------------------------------------------------------
+
+def policy():
+    s = settings.current()
+    return "offline" if s["offline"] else s["dns_policy"]
+
+
+def permitted(server, how=None):
+    """May this server be asked at all, under the administrator's policy?"""
+    how = how or policy()
+    s = settings.current()
+    if how in ("ask", "public"):
+        return True
+    try:
+        private = not ipaddress.ip_address(server.split("%")[0]).is_global
+    except ValueError:
+        return False
+    if how == "approved":
+        return server in s["dns_approved"] or server.startswith("127.")
+    if how == "internal":
+        return private or server in s["dns_internal"] or server in [ip for ip, _ in resolvers()]
+    return private
+
+
+def is_internal(name):
+    """Names that must never be sent to a public server without being asked to."""
+    name = name.lower().rstrip(".")
+    domains = settings.current()["internal_domains"] + [d.lower().strip(".") for d in search_domains()]
+    return "." not in name or name.endswith(INTERNAL_ENDINGS) or any(d and (name == d or name.endswith("." + d)) for d in domains)
+
+
+def second_opinions(name):
+    """[(server, label)] to ask automatically when a name does not resolve: configured ones, and public ones only with permission."""
+    s = settings.current()
+    out = resolvers()[:3]
+    if is_internal(name):
+        out += [(ip, "internal DNS") for ip in s["dns_internal"]]
+    elif policy() == "public":
+        out += [(ip, n) for n, ip in PUBLIC[:1]]
+    seen = set()
+    return [(ip, label) for ip, label in out if permitted(ip) and not (ip in seen or seen.add(ip))]
+
+
+def evaluate(reply, rtype="A"):
+    """One meaning of a DNS answer for every tool: (kind, usable, words). `reply` may be a DnsError."""
+    if isinstance(reply, Exception):
+        return "failed", False, str(reply)
+    if reply["status"] == "NXDOMAIN":
+        return "missing", False, "NXDOMAIN"
+    if reply["status"] != "NOERROR":
+        return "failed", False, reply["status"]
+    if not any(a["type"] == rtype or rtype == "ANY" for a in reply["answers"]):
+        return "empty", False, "no address record" if rtype in ("A", "AAAA") else "no records of this type"
+    return "usable", True, "NOERROR"
+
+
+def ask_address(server, name, timeout=2.0, tries=2):
+    """Ask for an IPv4 address and, if there is none, for an IPv6 one. Returns (kind, usable, words, ms)."""
+    ms = 0.0
+    for rtype in ("A", "AAAA"):
+        try:
+            r = query(server, name, rtype, timeout, tries)
+        except DnsError as e:
+            return evaluate(e) + (None,)
+        ms += r["ms"]
+        kind, usable, words = evaluate(r, rtype)
+        if usable or kind != "empty":
+            break
+    return kind, usable, words, ms
 
 
 def encode_name(name):
@@ -152,6 +231,8 @@ def query(server, name, rtype="A", timeout=2.0, tries=2, tcp=False, tls=False, r
     """One query to one server. Adds "ms", "server", "transport" and "size". Raises DnsError."""
     if rtype not in TYPES:
         raise UserError("unknown record type %s (known: %s)" % (rtype, " ".join(TYPES)))
+    if not permitted(server):
+        raise PolicyError("the DNS policy of this netmedic does not allow asking %s" % server)
     qid, msg = build(name, TYPES[rtype], recurse, dnssec)
     fam = socket.AF_INET6 if ":" in server else socket.AF_INET
     port = port or (853 if tls else 53)

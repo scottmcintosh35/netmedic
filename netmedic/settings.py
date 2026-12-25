@@ -1,0 +1,251 @@
+"""Settings that an administrator can change in the browser. One JSON file; without it, the defaults below apply.
+
+The command line reads the same file when NETMEDIC_SETTINGS names it, or when NETMEDIC_DATA has a settings.json.
+"""
+import ipaddress
+import json
+import os
+import re
+from urllib.parse import urlsplit
+
+from .core import UserError
+
+HOST = re.compile(r"^(?=.{1,253}$)(?:[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?\.?$")
+CHECKS = [("internet", "Internet access"), ("ipv6", "IPv6"), ("dns", "Name lookup"), ("transport", "TCP and connection tracking"), ("web", "Websites and captive portal"),
+          ("clock", "Clock"), ("services", "Saved services")]
+
+GROUPS = [("general", "General"), ("diagnostics", "Diagnostics"), ("limits", "Thresholds"), ("privacy", "Privacy")]
+# (group, key, kind, default, label, help, choices or (lowest, highest))
+SCHEMA = [
+    ("general", "mode", "choice", "simple", "Interface for new visitors", "Everybody can switch; the browser remembers it.", [("simple", "Simple"), ("advanced", "Advanced")]),
+    ("general", "theme", "choice", "system", "Theme for new visitors", "", [("system", "Same as the device"), ("light", "Light"), ("dark", "Dark")]),
+    ("general", "timezone", "zone", "", "Time zone", "For example America/Chicago. Empty: each visitor's own time zone; in reports, the server's.", None),
+    ("general", "time_format", "choice", "local", "Date and time format", "", [("local", "Same as the device"), ("24", "2026-12-31 18:30:00"), ("12", "12/31/2026 6:30:00 PM")]),
+    ("general", "timeout", "number", 5, "Time limit of one connection test (seconds)", "Used by guided tests and saved services without their own limit.", (1, 30)),
+    ("general", "duration", "choice", 60, "Connection stability test", "The length that is suggested first.", [(60, "1 minute"), (300, "5 minutes"), (900, "15 minutes"), (1800, "30 minutes")]),
+    ("diagnostics", "offline", "flag", False, "Offline mode", "Test only the local network. Health checks and guided tests contact nothing on the internet, and no public DNS server is asked.", None),
+    ("diagnostics", "dns_policy", "choice", "ask", "Which DNS servers may be asked", "Applies to every tool. Names are never sent to public servers automatically unless you choose \"Allow public DNS comparison\".",
+     [("ask", "Public servers only when a technician asks for them"), ("internal", "Internal DNS only"), ("approved", "Approved DNS servers only"), ("public", "Allow public DNS comparison"), ("offline", "Offline: no public servers at all")]),
+    ("diagnostics", "dns_approved", "addresses", [], "Approved DNS servers", "Addresses. Used with \"Approved DNS servers only\".", None),
+    ("diagnostics", "dns_internal", "addresses", [], "Internal DNS servers", "Asked as well when a name in an internal domain does not resolve.", None),
+    ("diagnostics", "internal_domains", "domains", [], "Internal domains", "For example corp.example.com. Names in them are never sent to public DNS servers.", None),
+    ("diagnostics", "internet_targets", "addresses", ["1.1.1.1", "8.8.8.8"], "Addresses that prove internet access", "On an internal network, enter servers that should always answer.", None),
+    ("diagnostics", "internet_port", "number", 443, "TCP port to try on them", "", (1, 65535)),
+    ("diagnostics", "test_name", "host", "www.google.com", "Website that proves name lookup and HTTPS", "On an internal network, enter an internal site.", None),
+    ("diagnostics", "portal_url", "url", "http://connectivitycheck.gstatic.com/generate_204", "Address that reveals a captive portal", "It must answer with status 204 and no content.", None),
+    ("diagnostics", "ntp", "host", "pool.ntp.org", "Time server", "", None),
+    ("diagnostics", "health_checks", "many", [c[0] for c in CHECKS if c[0] != "services"], "Parts of the complete health check", "Cable, address, routing and gateway are always tested.", CHECKS),
+    ("diagnostics", "score", "flag", True, "Show the network health score", "", None),
+    ("diagnostics", "website_access", "choice", "public", "Websites that standard users may test", "Internal addresses always have to be approved below.", [("public", "Any public website"), ("approved", "Only approved destinations")]),
+    ("diagnostics", "approved", "destinations", [], "Approved test destinations", "Names, *.example.com, addresses or networks such as 10.0.5.0/24 that standard users may enter themselves.", None),
+    ("limits", "latency_good_ms", "number", 80, "Delay to the internet: good up to (ms)", "", (1, 5000)),
+    ("limits", "latency_warn_ms", "number", 200, "Delay to the internet: warn above (ms)", "", (1, 5000)),
+    ("limits", "gateway_warn_ms", "number", 50, "Delay to the router: warn above (ms)", "", (1, 5000)),
+    ("limits", "jitter_warn_ms", "number", 30, "Jitter: warn above (ms)", "", (1, 1000)),
+    ("limits", "loss_bad_percent", "number", 5, "Packet loss: a problem from (%)", "Anything above 0 is a warning.", (1, 100)),
+    ("limits", "dns_good_ms", "number", 100, "Name lookup: good up to (ms)", "", (1, 5000)),
+    ("limits", "dns_warn_ms", "number", 300, "Name lookup: warn above (ms)", "", (1, 5000)),
+    ("limits", "cert_warn_days", "number", 14, "Certificate: warn before it expires (days)", "", (1, 365)),
+    ("limits", "fresh_minutes", "number", 60, "Home page: a result is current for (minutes)", "Older results are shown as \"Not tested\".", (1, 10080)),
+    ("privacy", "redact_reports", "flag", True, "Hide private details in reports", "Public addresses, MAC addresses and the host name. Reports of standard users always hide them.", None),
+    ("privacy", "store_output", "choice", "full", "What is stored about a run", "Passwords, tokens and sensitive parts of web addresses are never stored.", [("full", "Result and technical output"), ("summary", "Result only"), ("none", "Nothing: forget runs at a restart")]),
+    ("privacy", "history_days", "number", 30, "Delete stored runs after (days)", "", (1, 3650)),
+    ("privacy", "history_runs", "number", 200, "Stored runs at most", "", (10, 2000)),
+    ("privacy", "file_days", "number", 0, "Delete captures, logs and report files after (days)", "0 keeps them until somebody deletes them.", (0, 3650)),
+]
+DEFAULTS = {key: default for _, key, _, default, _, _, _ in SCHEMA}
+
+
+def _address(text):
+    try:
+        return str(ipaddress.ip_address(text))
+    except ValueError:
+        raise UserError("%s is not an IP address" % text[:60])
+
+
+def host_name(text, what="host name"):
+    text = text.strip().strip("[]")
+    try:
+        return str(ipaddress.ip_address(text))
+    except ValueError:
+        pass
+    if not text.isascii():
+        try:
+            text = text.encode("idna").decode()
+        except UnicodeError:
+            raise UserError("%s is not a valid %s" % (text[:60], what))
+    if not HOST.match(text) or re.match(r"^[\d.]+$", text):
+        raise UserError("%s is not a valid %s" % (text[:60] or "An empty text", what))
+    return text.rstrip(".").lower()
+
+
+def _destination(text):
+    if "/" in text:
+        try:
+            return str(ipaddress.ip_network(text, strict=False))
+        except ValueError:
+            raise UserError("%s is not a network such as 10.0.5.0/24" % text[:60])
+    if text.startswith("*."):
+        return "*." + host_name(text[2:])
+    return host_name(text)
+
+
+def web_url(text, schemes=("http", "https")):
+    try:
+        u = urlsplit(text)
+        port = u.port
+    except ValueError:
+        raise UserError("%s is not a valid web address" % text[:60])
+    if u.scheme.lower() not in schemes or not u.hostname or port == 0 or u.username or u.password or re.search(r"[\s\x00-\x1f\x7f]", text):
+        raise UserError("%s is not a valid web address (it must start with http:// or https:// and contain no password)" % text[:60])
+    host_name(u.hostname)
+    return text
+
+
+def _clean(kind, value, extra, label):
+    if kind == "flag":
+        if not isinstance(value, bool):
+            raise UserError("%s must be on or off" % label)
+        return value
+    if kind == "choice":
+        for v, _ in extra:
+            if str(v) == str(value) and not isinstance(value, bool):
+                return v
+        raise UserError("bad choice for %s" % label)
+    if kind == "many":
+        if not isinstance(value, list) or any(v not in [c[0] for c in extra] for v in value):
+            raise UserError("bad choice for %s" % label)
+        return [c[0] for c in extra if c[0] in value]
+    if kind == "number":
+        try:
+            number = float(value)
+            if isinstance(value, bool) or number != int(number):
+                raise ValueError
+        except (TypeError, ValueError, OverflowError):
+            raise UserError("%s must be a whole number" % label)
+        if not extra[0] <= number <= extra[1]:
+            raise UserError("%s must be between %d and %d" % (label, extra[0], extra[1]))
+        return int(number)
+    if kind in ("addresses", "domains", "destinations"):
+        if isinstance(value, str):
+            value = re.split(r"[\s,;]+", value.strip())
+        if not isinstance(value, list) or len(value) > 100 or not all(isinstance(v, str) for v in value):
+            raise UserError("%s must be a list" % label)
+        convert = {"addresses": _address, "domains": lambda t: host_name(t.lstrip("*").lstrip("."), "domain"), "destinations": _destination}[kind]
+        try:
+            return list(dict.fromkeys(convert(v.strip()) for v in value if v.strip()))
+        except UserError as e:
+            raise UserError("%s: %s" % (label, e))
+    if not isinstance(value, str) or len(value) > 500:
+        raise UserError("%s must be text" % label)
+    value = value.strip()
+    if kind == "zone":
+        if value and not re.match(r"^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$", value):
+            raise UserError("%s: use a name such as Europe/Berlin" % label)
+        return value
+    try:
+        return web_url(value) if kind == "url" else host_name(value)
+    except UserError as e:
+        raise UserError("%s: %s" % (label, e))
+
+
+def validate(changes, base=None):
+    """Apply `changes` to `base` (default: the defaults). Raises UserError and changes nothing if anything is wrong."""
+    if not isinstance(changes, dict):
+        raise UserError("bad request")
+    out = dict(DEFAULTS if base is None else base)
+    known = {row[1]: row for row in SCHEMA}
+    for key, value in changes.items():
+        if key not in known:
+            raise UserError("unknown setting: %s" % str(key)[:60])
+        _, _, kind, _, label, _, extra = known[key]
+        out[key] = _clean(kind, value, extra, label)
+    for low, high, what in (("latency_good_ms", "latency_warn_ms", "delay"), ("dns_good_ms", "dns_warn_ms", "name lookup")):
+        if out[low] >= out[high]:
+            raise UserError("the \"good\" limit for %s must be below the \"warn\" limit" % what)
+    if not out["internet_targets"]:
+        raise UserError("enter at least one address that proves internet access")
+    if out["dns_policy"] == "approved" and not out["dns_approved"]:
+        raise UserError("enter at least one approved DNS server, or choose another DNS policy")
+    return out
+
+
+def path():
+    explicit = os.environ.get("NETMEDIC_SETTINGS")
+    return explicit or (os.path.join(os.environ["NETMEDIC_DATA"], "settings.json") if os.environ.get("NETMEDIC_DATA") else None)
+
+
+_cache = (None, None, None)
+
+
+def current():
+    """The settings in force. A damaged value falls back to its default instead of stopping every command."""
+    global _cache
+    where = path()
+    try:
+        st = os.stat(where) if where else None
+    except OSError:
+        st = None
+    if not st:
+        return dict(DEFAULTS)
+    stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+    if _cache[:2] == (where, stamp):
+        return dict(_cache[2])
+    out = dict(DEFAULTS)
+    try:
+        with open(where, encoding="utf-8") as f:
+            stored = json.load(f)
+        for key, value in stored.items() if isinstance(stored, dict) else ():
+            try:
+                out = validate({key: value}, out)
+            except UserError:
+                if key in ("dns_policy", "latency_good_ms", "latency_warn_ms", "dns_good_ms", "dns_warn_ms"):
+                    try:                               # these depend on one another: try them together
+                        out = validate({k: v for k, v in stored.items() if k in DEFAULTS}, out)
+                    except UserError:
+                        pass
+    except (OSError, ValueError):
+        pass
+    _cache = (where, stamp, out)
+    return dict(out)
+
+
+def write_json(where, data):
+    """Replace a file in one step, readable only for its owner."""
+    part = "%s.%d.part" % (where, os.getpid())
+    try:
+        with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=1)
+        os.replace(part, where)
+    except OSError as e:
+        raise UserError("cannot save %s: %s" % (os.path.basename(where), e.strerror))
+
+
+def save(where, changes):
+    out = validate(changes, current())
+    write_json(where, {k: v for k, v in out.items() if v != DEFAULTS[k]})
+    return out
+
+
+def describe():
+    """The settings page: everything but the values."""
+    return {"groups": [{"name": g, "label": l} for g, l in GROUPS],
+            "fields": [{"group": g, "key": k, "kind": kind, "default": d, "label": l, "help": h, "choices": [list(c) for c in x] if kind in ("choice", "many") else None,
+                        "range": list(x) if kind == "number" else None} for g, k, kind, d, l, h, x in SCHEMA]}
+
+
+def approved(host, ips=(), rules=None):
+    """Is this destination on the administrator's list? All its addresses have to be, if the name itself is not."""
+    rules = current()["approved"] if rules is None else rules
+    host = host.lower().rstrip(".").strip("[]")
+    nets = []
+    for r in rules:
+        if "/" in r:
+            nets.append(ipaddress.ip_network(r))
+        elif host == r or r.startswith("*.") and host.endswith(r[1:]):
+            return True
+    try:
+        ips = [str(ipaddress.ip_address(host))]
+    except ValueError:
+        pass
+    return bool(ips) and all(any(ipaddress.ip_address(ip.split("%")[0]) in n for n in nets) or ip in rules for ip in ips)
