@@ -194,6 +194,25 @@ class History(Base):
         self.assertEqual(m.cards(now + 3600), {})                                          # too old to say anything
 
 
+class Offline(Base):
+    config = {"offline": True, "monitor_parts": ["gateway", "internet", "dns", "services"]}
+
+    def test_nothing_outside_is_contacted(self):
+        cloud = profiles.save(self.dir, {"name": "Cloud", "type": "tcp", "address": "9.9.9.9", "port": 443})
+        files = profiles.save(self.dir, {"name": "Files", "type": "tcp", "address": "127.0.0.1", "port": 1})
+        m = self.monitor()
+        self.assertEqual(set(m.targets), {"gateway", "service:" + cloud["id"], "service:" + files["id"]})
+        with mock.patch.object(monitoring.workflows, "measure_service", return_value=dict(GOOD, ok=False)) as measured:
+            r = monitoring.check_service(m.targets["service:" + cloud["id"]].service)
+            self.assertEqual((r["ok"], r["skip"], measured.called), (None, True, False))
+            self.assertFalse(monitoring.check_service(m.targets["service:" + files["id"]].service)["skip"])
+            self.assertTrue(measured.called)
+        for n in range(6):
+            m.finished(m.targets["service:" + cloud["id"]], r, START + n * 60)
+        row = next(t for t in m.view("1h", False, START + 400)["targets"] if t["name"] == "Cloud")
+        self.assertEqual((row["status"], row["uptime"], row["outages"], self.incidents(m)), ("untested", None, 0, []))
+
+
 class File(Base):
     def test_only_the_owner_can_read_it(self):
         store.Store(self.dir).close()
