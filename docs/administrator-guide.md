@@ -6,6 +6,9 @@ For whoever installs NetMedic and looks after it. Installation itself is in the 
 * [First steps](#first-steps)
 * [Accounts and permissions](#accounts-and-permissions)
 * [Saved services](#saved-services)
+* [Monitoring](#monitoring)
+* [Baselines and What Changed?](#baselines-and-what-changed)
+* [Alerts](#alerts)
 * [Settings](#settings)
 * [DNS policy](#dns-policy)
 * [Isolated networks](#isolated-networks)
@@ -24,6 +27,7 @@ For whoever installs NetMedic and looks after it. Installation itself is in the 
 2. **Settings → Saved services**: add the website, printer, file server and VPN that people ask about most.
 3. **Settings → Accounts**: add an account for everybody else, usually as **Standard user**.
 4. **Settings → Server**: on a network without internet access, see [Isolated networks](#isolated-networks).
+5. Optional: turn on [monitoring](#monitoring), save a [baseline](#baselines-and-what-changed) while everything works, and set up [alerts](#alerts).
 
 ## Accounts and permissions
 
@@ -35,8 +39,10 @@ For whoever installs NetMedic and looks after it. Installation itself is in the 
 | Runs | their own | everybody's | everybody's |
 | Addresses of saved services, technical details | no | yes | yes |
 | Reports | standard, private details always hidden | both kinds | both kinds |
+| Monitoring page, health reports, What Changed? | yes, without addresses | yes | yes |
+| Saving and deleting baselines | no | yes | yes |
 | All tools, captures, files, snapshots, favorites | no | yes | yes |
-| Settings, saved services, accounts, deleting the history | no | no | yes |
+| Settings, monitoring, alerts, saved services, accounts, deleting the history | no | no | yes |
 
 The server checks this for every request. Simple and Advanced mode only change what is shown; they are not a permission.
 
@@ -74,9 +80,127 @@ Saved services are kept in `services.json` in the data folder. An entry looks li
  "timeout": 5, "instructions": "Call the help desk if it is down."}
 ```
 
+## Monitoring
+
+**Settings → Monitoring → Watch the network all the time.** From then on NetMedic tests by itself, and the **Monitoring** page shows the
+result to everybody who may sign in. Standard users see names and times, but no addresses.
+
+![Monitoring: uptime, and a timeline of the interruptions](monitoring.jpg)
+
+* **What is tested.** The router (10 pings), the first internet address that answers (10 pings, or a TCP connection where ping is blocked), one name lookup, and
+  the saved services. In offline mode the internet and public names are left out.
+* **When something is down.** After 3 failed tests in a row. The interruption then counts from the first of them, and ends with the first
+  good test of at least 2 in a row. After a failure NetMedic looks again after 15 seconds instead of a full minute.
+* **When something is slow.** When the average of the last 5 tests is above a [threshold](#thresholds) for delay, jitter or packet loss.
+* **Uptime** is the share of the watched time without an interruption. Time in which NetMedic did not run is a gap; it counts neither
+  as up nor as down. Interruptions during [maintenance](#alerts) are shown, but do not lower the uptime.
+* **Resources.** Measured in the container with 13 watched parts and a test every minute: 0.03 seconds of processor time per minute, no additional memory, and about 5 KB
+  of traffic per minute, plus what the services themselves need. The history of 6 parts over 90 days takes about 4 MB.
+* **From where.** Everything is measured from the NetMedic server. "Uptime" is what this server could reach.
+
+An interruption shorter than the time between two tests is not seen. To look for very short ones, use the guided test **My Connection
+Keeps Dropping**, which tests every second, or `netmedic monitor`, which tests every 2 seconds.
+
+Only one NetMedic may record into a data folder. A second one says so on its Monitoring page and records nothing.
+
+In a terminal, `netmedic history --data FOLDER` prints the same numbers: `--period 7d`, `--report month --back 1`, `--json`.
+In the container: `docker exec netmedic netmedic history`.
+
+### Health reports
+
+The week (from Monday) and the month are summarized as soon as they are over, and stay even when the detailed history is deleted. The report of the
+running week and month can be opened at any time on the Monitoring page: as a page, as text, as JSON, or printed. They can be sent by email, see
+[Alerts](#alerts).
+
+### Settings of the monitoring
+
+| Setting | Key | Default | |
+|---|---|---|---|
+| Watch the network all the time | `monitor` | off | NetMedic then tests by itself and records the results. It needs very little processor time and traffic. |
+| Test every | `monitor_interval` | 1 minute | After a failure, NetMedic looks again sooner. Choices: `30`, `60`, `300`, `900`. |
+| What is watched | `monitor_parts` | all | In offline mode, the internet and public names are left out. Choices: `gateway`, `internet`, `dns`, `services`. |
+| Saved services that are not watched | `monitor_skip` | none |  |
+| Down after this many failed tests in a row | `monitor_fail_after` | `3` | A higher number ignores short hiccups. 1 to 20. |
+| Working again after this many good tests in a row | `monitor_recover_after` | `2` | 1 to 20. |
+| Judge slowness over this many tests | `monitor_slow_after` | `5` | Delay, jitter and packet loss are averaged over them and compared with the thresholds of the server settings. 2 to 60. |
+
+| Setting | Key | Default | |
+|---|---|---|---|
+| Keep the history for (days) | `monitor_days` | `90` | Every single test is kept for 2 days, and quarter-hour values after that. 7 to 1100. |
+| Size of the history at most (MB) | `monitor_max_mb` | `200` | If it grows larger, the oldest part is deleted. 10 to 5000. |
+| Keep weekly and monthly reports for (months) | `report_months` | `24` | 1 to 120. |
+
+NetMedic cleans up once an hour. **Settings → Monitoring** also shows the size of the history, and deletes it with its reports on request; baselines and settings are kept.
+
+## Baselines and What Changed?
+
+A known good baseline holds the network configuration of the server (addresses, routes, DNS servers, MAC address of the router, firewall, open ports), a few measured
+values, and which saved services answered. Technicians and administrators save one on the page **What Changed?** while everything works. If something does not
+work at that moment, NetMedic says so and asks before it saves; such a baseline is not used automatically.
+
+The comparison takes a few seconds and lists what is different, the most important first, each with what it means and what to do. Changes that are
+normal (container interfaces, a new address from DHCP in the same network, small differences in speed) are left out or shown as information.
+Standard users see the result without addresses.
+
+Save a new baseline after every planned change. Up to 30 are kept. A baseline shows what is different, not who changed it, and it does not
+restore anything.
+
+## Alerts
+
+**Settings → Alerts.** Alerts need monitoring to be on. Enter a channel, press **Save**, then **Send a test message**.
+
+**Email.** A mail server with STARTTLS (port 587) or TLS (port 465). Without encryption no password is accepted. Changing the server or the user
+name asks for the password again.
+
+**Webhook.** Choose what the receiver understands:
+
+| Format | What is sent |
+|---|---|
+| Slack, Mattermost or Google Chat | `{"text": "..."}` |
+| Discord | `{"content": "..."}`; mentions are switched off |
+| Microsoft Teams (workflow) | a message with an adaptive card, for the workflow "Post to a channel when a webhook request is received" |
+| Plain text | the text, and the title in the header `Title`, as ntfy understands it |
+| JSON | see below |
+
+```json
+{"source": "netmedic", "version": "1.4.0", "host": "server1", "time": 1798761600.0, "title": "NetMedic: The router does not answer", "text": "...",
+ "events": [{"event": "problem", "kind": "down", "target": "Router", "part": "gateway", "start": 1798761540.0, "end": null, "also_affected": ["Internet"]}]}
+```
+
+`event` is `problem`, `reminder` or `recovered`; `kind` is `down` or `slow`; times are seconds since 1970. With a **secret**, the header
+`X-Netmedic-Signature` is `sha256=` and the HMAC-SHA256 of the body in hexadecimal. The receiver has to answer with a 2xx status; redirects are not followed.
+
+**What keeps the number of messages low**
+
+* **One cause, one message.** If the router fails, the internet and every service behind it fail too. You get one message about the router, which names the
+  rest. Before a service is blamed, NetMedic tests the router, the internet and the name lookup again.
+* Problems that begin within a few seconds of each other are one message.
+* **At most 4 messages per hour about the same part.** The last one says that further ones are held back.
+* **Wait before the first message** ignores problems that end by themselves sooner.
+* **Maintenance windows**: once, daily or weekly, for everything or for some parts; or **Start maintenance now**. Tests go on, messages do not. A
+  problem that is still there when the window ends is reported then.
+* A recovery is only reported for a problem that was reported.
+
+If a message cannot be delivered, because the internet itself is down for example, NetMedic tries again for a day, at growing intervals up to an hour. The list **Recent
+messages** shows what was sent, what waits, and why.
+
+| Setting | Key | Default | |
+|---|---|---|---|
+| When something stops working | `alert_down` | on |  |
+| When a connection is slow or loses data | `alert_slow` | off |  |
+| When it works again | `alert_recovery` | on | Only for problems that a message was sent about. |
+| Wait before the first message (minutes) | `alert_after` | `0` | Problems that end sooner are recorded, but no message is sent. 0 to 1440. |
+| Messages about the same part per hour at most | `alert_max` | `4` | Keeps an unstable connection from filling your inbox. 1 to 60. |
+| Remind while a problem lasts, every (hours) | `alert_remind` | `0` | 0 sends no reminders. 0 to 168. |
+| Send the weekly report by email | `alert_weekly` | off |  |
+| Send the monthly report by email | `alert_monthly` | off |  |
+
+Channels and maintenance windows are kept in `alerts.json`, which only the user that runs NetMedic can read. It contains the password of the mailbox, because NetMedic has to sign in with it:
+use an account that can do nothing but send. The settings page never shows the password, the secret or the webhook address again, only whether they are set, and the host of the webhook.
+
 ## Settings
 
-**Settings → Server.** They are kept in `settings.json` in the data folder, where only changed ones are written, with the keys below.
+**Settings → Server.** The settings of [monitoring](#settings-of-the-monitoring) and [alerts](#alerts) have pages of their own. All are kept in `settings.json` in the data folder, where only changed ones are written, with the keys below.
 The server checks each value; a damaged one falls back to its default.
 
 ### General
@@ -269,28 +393,35 @@ Everything is in the data folder: `/data` in the container (the `data` volume), 
 | `favorites.json` | favorites |
 | `password` | the main password, only if NetMedic made it up |
 | `history/` | stored runs |
+| `monitor.db` | the monitoring history, its reports, and the messages (SQLite). `monitor.lock` next to it is empty. |
+| `baselines/` | known good baselines |
+| `alerts.json` | mail server, webhook and maintenance windows, **with their password and secret** |
 | `files/` | captures, logs and report files |
 | `netmedic/snapshots/` | snapshots |
 
-To back it up, copy the folder. The files are readable only for the user that runs NetMedic.
+To back it up, stop NetMedic and copy the folder, or leave out `monitor.db` while it runs. The files are readable only for the user that runs NetMedic.
+
+In Docker the folder is a volume, so it survives restarts, updates and a new container. `docker compose down -v`, or removing the volume in Portainer,
+deletes it. If `monitor.db` is ever damaged, NetMedic keeps it under another name, begins a new one, and everything else goes on.
 
 ## Upgrading
 
-From 1.2.0 or 1.1.0, nothing has to be converted. Password, favorites, files and snapshots stay where they are.
+From 1.3.0, 1.2.0 or 1.1.0, nothing has to be converted. Everything that is stored stays where it is.
 
 1. **Portainer**: open the stack, **Pull and redeploy**, turn on **Re-pull image and redeploy**, then **Update**.
    **Compose**: `docker compose pull && docker compose up -d`.
    **Single file**: replace the file, or run `sudo sh install.sh` from the new version, and restart `netmedic web`.
 2. Reload the page in the browser and sign in with the same password as before.
-3. Optional: add accounts, services and settings.
+3. Optional: add accounts, services and settings, and turn on monitoring. It is off after the upgrade.
 
-What you may notice:
+What you may notice, coming from 1.2.0 or earlier:
 
 * The home page starts in Simple mode. Press **Advanced** at the top, or change the start for everybody in the settings.
 * `netmedic check URL` now tests exactly that page. It ends with exit code 1 when the page is missing or the server reports an error.
 * Runs that an older version showed are not taken over, because it kept them only in memory.
 
-To go back, deploy the old version again: set `NETMEDIC_VERSION` to `1.2.0`. It ignores the new files. Accounts do not exist there, only the main password.
+To go back, deploy the old version again: set `NETMEDIC_VERSION` to `1.3.0`. It ignores the files of the monitoring, and they are still there when you return
+to 1.4.0. If you save settings in 1.3.0, those of the monitoring are lost and it is off afterwards; the history is not touched. In 1.2.0 accounts do not exist either, only the main password.
 
 ## Troubleshooting
 
@@ -302,6 +433,11 @@ To go back, deploy the old version again: set `NETMEDIC_VERSION` to `1.2.0`. It 
 | "... is not an approved destination" for a standard user | Save it as a service, or add it to **Approved test destinations**. |
 | A test is "Incomplete" | The result names what is missing. Often it is a privilege: the container needs `NET_RAW` and `NET_ADMIN`. |
 | "Not Tested" on the home page | No current result. Run the health check. Results count as current for 60 minutes, and only while the router and DNS servers stay the same. |
+| Monitoring has gaps | NetMedic was not running or was stopped then. A gap counts neither as up nor as down. |
+| "Another NetMedic already watches with this data folder" | Two of them use the same folder. Stop one, or give it a folder of its own. |
+| An interruption, but no message | Open **Settings → Alerts → Recent messages**. Otherwise it was maintenance, had a reported cause, was over before the waiting time, or the limit per hour was reached. |
+| Many short interruptions of one service | Raise **Down after this many failed tests in a row**, or the time limit of that service. |
+| Everything changed in "What Changed?" | The baseline is from another server or from before a planned change. Save a new one. |
 | Healthy here, but a user has a problem | NetMedic tests from its server. Check the Wi-Fi, cable, VPN program and browser of that user. |
 | Everything on Docker Desktop looks odd | There NetMedic sees Docker's virtual machine. Use a Linux server. |
 | The page looks broken after an upgrade | Reload it without the cache (Ctrl+Shift+R). |
@@ -319,8 +455,11 @@ Python 3.8 or later and the standard library, nothing else. The browser part is 
 | `workflows.py` | guided tests |
 | `health.py` | the score |
 | `profiles.py`, `settings.py`, `permissions.py` | services, settings, accounts |
+| `monitoring.py`, `store.py` | testing at intervals, deciding what is down, the SQLite file |
+| `alerts.py` | what is worth a message, maintenance, email and webhook |
+| `summaries.py`, `baselines.py`, `localtime.py` | health reports, What Changed?, time zones |
 | `privacy.py`, `reports.py`, `history.py` | removing secrets, reports, stored runs |
 | `web.py` | the server; it runs every test as a separate process |
-| `webui/` | the page: `dashboard.js`, `simple.js`, `advanced.js`, `results.js`, `reports.js`, `settings.js`, `help.js` and shared parts |
+| `webui/` | the page: `dashboard.js`, `simple.js`, `advanced.js`, `results.js`, `reports.js`, `settings.js`, `monitor.js`, `changes.js`, `watching.js`, `help.js` and shared parts |
 
 To add an explanation, add its code to `explanations.py`; a test fails for a code without one.

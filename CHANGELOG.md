@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.4.0
+
+NetMedic can now watch the network by itself, remember what happened, and tell you. All of it is optional: until an administrator
+turns monitoring on, nothing is tested in the background and nothing is recorded.
+
+### Added
+
+* **Monitoring** of the router, the internet, name lookup and the saved services, every 30 seconds to 15 minutes. The history is
+  kept in a small SQLite file and survives restarts and updates.
+* **A page for everybody** that says in one sentence whether the network works, with uptime, number and length of the interruptions, and a
+  **timeline** that shows when each problem began and ended. Periods: 1 hour, 24 hours, 7, 30 and 90 days.
+* **Graphs** of delay, packet loss, jitter, DNS response time and availability, each with a table of its values.
+* **Known good baselines**: save how the network looks while it works. **What Changed?** compares it with the network of now, and explains
+  every difference in plain English, the most important first. In a terminal: `netmedic diff --explain`.
+* **Messages** by email or webhook (Slack, Mattermost, Google Chat, Discord, Teams, ntfy, or JSON with a signature) when something fails and when
+  it works again. One cause makes one message; unstable connections are held back; **maintenance windows** keep planned work quiet.
+* **Weekly and monthly health reports**, in the browser, as a file, or by email.
+* **Settings** for all of it: what is watched, when something counts as down, how long the history is kept, and how large it may become.
+* `netmedic history` prints uptime, interruptions and reports in a terminal.
+* Tests in a real browser: every page at five widths, in both modes, light and dark.
+
+### Corrected
+
+* A router that was just switched off is no longer mistaken for one that only ignores ping. The system's address table still lists it
+  for up to a minute, so `doctor`, the guided tests and `monitor` now ask for the router itself.
+* A printer that does not answer is recognized in about 3 seconds instead of 12, because its ports are tested at the same time.
+* On the home page nothing moves any more just when you are about to press something.
+
 ## 1.3.0
 
 A new browser interface for people who are not network engineers, and more careful diagnoses. The command line keeps

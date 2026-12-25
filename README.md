@@ -1,7 +1,8 @@
 # netmedic
 
 Network troubleshooting for a Linux server, in the browser or on the command line. Choose a problem, run the test, and read
-in plain English what is wrong and what to do. Network engineers get 34 tools behind the same page.
+in plain English what is wrong and what to do. If you want, NetMedic also watches the network all the time and tells you when
+something fails. Network engineers get 34 tools behind the same page.
 
 ![The home page in Simple mode](docs/simple.jpg)
 
@@ -11,8 +12,8 @@ It needs Python 3.8+ and nothing else: no packages and no internet access. It ta
 and the wire directly, so it works on minimal servers where `dig`, `mtr`, `tcpdump` and `nmap` are missing.
 
 * **[Quick start](docs/quick-start.md)**: for everybody who has a problem and no networking knowledge.
-* **[Administrator guide](docs/administrator-guide.md)**: accounts, saved services, settings, health score, upgrading, troubleshooting.
-* **[Changelog](CHANGELOG.md)**: what is new in 1.3.0.
+* **[Administrator guide](docs/administrator-guide.md)**: accounts, saved services, monitoring, alerts, settings, upgrading, troubleshooting.
+* **[Changelog](CHANGELOG.md)**: what is new in 1.4.0.
 
 ## Install with Portainer
 
@@ -58,7 +59,7 @@ the source can stay.
 To update, open the stack, choose **Pull and redeploy**, turn on **Re-pull image and redeploy**, then **Update**. Without
 the re-pull the old version can stay. A stack from the web editor has **Update the stack** on its **Editor** tab instead.
 
-Captures, reports and snapshots are kept in the `data` volume. Without Portainer: `docker compose up -d`.
+Everything that NetMedic stores, including the monitoring history, is in the `data` volume and stays there when the container is replaced. Without Portainer: `docker compose up -d`.
 The command line is there too: `docker exec -it netmedic netmedic doctor`.
 
 ### In the browser
@@ -69,9 +70,13 @@ The command line is there too: `docker exec -it netmedic netmedic doctor`.
   a technician gets the tools; an administrator also changes the settings.
 * Save your website, printer or VPN as a **service**, and people test it by name.
 * Press ☆ to keep a tool in your favorites, or after a run to keep it with everything filled in.
+* **Monitoring** is off until an administrator turns it on. Then one page shows what worked and what did not, for the last hour up to the last 90 days,
+  and NetMedic can send an email or a chat message when something fails.
+* **What Changed?** compares the network with a baseline that you saved while everything worked.
 
-Upgrading from 1.2.0 keeps the password, favorites, files and snapshots:
-see [Upgrading](docs/administrator-guide.md#upgrading).
+![Monitoring: uptime, and a timeline of the interruptions](docs/monitoring.jpg)
+
+Upgrading from 1.3.0 or 1.2.0 keeps everything that is stored: see [Upgrading](docs/administrator-guide.md#upgrading).
 
 ### Keep it private
 
@@ -128,7 +133,8 @@ failure is usually the cause of the later ones, so that is the one it tells you 
 | Website is slow: network or server? | `netmedic http URL` |
 | Certificate problems | `netmedic tls HOST` |
 | It only fails sometimes | `netmedic monitor GATEWAY 1.1.1.1 HOST:PORT -l log.csv` |
-| It worked yesterday | `netmedic snapshot` while it works, `netmedic diff` when it does not |
+| It worked yesterday | `netmedic snapshot` while it works, `netmedic diff --explain` when it does not |
+| When was it down? | `netmedic history --period 7d`, if monitoring is on in the browser interface |
 | Somebody sent a capture | `netmedic pcap FILE` |
 | Open a ticket | `sudo netmedic report --redact` |
 
@@ -143,7 +149,8 @@ Also included: `links` `watch` `neigh` `route` `trace` `subnet` `sockets` `tcp` 
 * **Containers and VRFs.** `sudo netmedic --netns NAME COMMAND` runs any command inside a network namespace.
 * **What it contacts.** `doctor` uses 1.1.1.1, 8.8.8.8, www.google.com, Google's captive portal check and pool.ntp.org.
   Change them with options or in the settings, or use `--offline` on isolated networks. `--asn` asks Team Cymru; `--compare` asks
-  public resolvers. Nothing else sends names to public DNS servers, unless an administrator allows it.
+  public resolvers. Nothing else sends names to public DNS servers, unless an administrator allows it. Monitoring, once it is on, tests the same
+  internet addresses and your saved services; messages go only to the mail server and the webhook that you enter.
 * **Secrets.** Passwords and tokens in web addresses are used for the test, but never shown, stored or reported.
 * **It changes nothing.** No command alters the configuration of this host. `dhcp` never takes a lease.
 * **Permission.** Use `sweep`, `port` and `capture` only on networks you are responsible for.
@@ -162,6 +169,8 @@ Also included: `links` `watch` `neigh` `route` `trace` `subnet` `sockets` `tcp` 
 ```sh
 sh build.sh                 # makes dist/netmedic
 python3 tests/run.py        # everything, in parallel; or: python3 tests/run.py Doctor
+node tests/browser.mjs      # every page in a real browser; needs Node 22 and Chrome, Chromium or Edge
+sh tests/persistence.sh IMAGE   # what is stored survives a new container, an update and a step back; needs Docker
 python3 tests/make_samples.py   # record the sample results again, after changing what a tool prints
 ```
 
