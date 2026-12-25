@@ -13,15 +13,33 @@ and the wire directly, so it works on minimal servers where `dig`, `mtr`, `tcpdu
 Netmedic diagnoses the machine it runs on, so deploy it on the **Linux** server whose network you want to test
 (Docker Standalone, x86-64 or ARM64). On Docker Desktop it would only see Docker's own virtual machine.
 
-1. In Portainer choose the environment, then **Stacks → Add stack**, and name it `netmedic`.
-2. Choose **Repository** and enter:
-   * Repository URL: `https://github.com/scottmcintosh35/netmedic`
-   * Repository reference: `refs/heads/main`
-   * Compose path: `compose.yaml`
+These steps are for Portainer 2.45, which saves the repository as a *source* first.
 
-   Or choose **Web editor** and paste the contents of [compose.yaml](compose.yaml).
+**1. Add the source**
+
+1. In the left menu, under **App Delivery**, choose **Sources**, then **Add new**.
+2. Enter:
+   * Source Name: `netmedic`
+   * Repository URL: `https://github.com/scottmcintosh35/netmedic`
+3. Turn **Authentication** off, because the repository is public. Leave the other switches off too.
+4. **Continue**, choose who may use the source, then **Create**.
+
+**2. Deploy the stack**
+
+1. Choose the environment, then **Stacks → Add stack**, and name it `netmedic`.
+2. Choose **Git Repository** and enter:
+   * Source: `netmedic`
+   * Repository reference: `refs/heads/main`
+   * Compose path: `compose.yaml` (not `compose.yml` or `docker-compose.yml`)
 3. Under **Environment variables** add `NETMEDIC_PASSWORD` with a password of at least 10 characters.
 4. **Deploy the stack**, then open `http://SERVER:8787` and sign in.
+
+**Older Portainer** without **Sources** in the menu: skip part 1, and enter the repository URL in the stack form instead
+of the source. **Without Git**, in any version: choose **Web editor** and paste the contents of
+[compose.yaml](compose.yaml).
+
+If the deployment fails with `no such file or directory`, the compose path is wrong. Delete the stack and add it again;
+the source can stay.
 
 | Variable | Default | |
 |---|---|---|
@@ -31,7 +49,9 @@ Netmedic diagnoses the machine it runs on, so deploy it on the **Linux** server 
 | `NETMEDIC_VERSION` | `latest` | For example `1.2.0`, to stay on one version. |
 | `TZ` | `UTC` | Time zone of the times in the output, for example `America/Chicago`. |
 
-To update, open the stack and choose **Pull and redeploy** (or **Update the stack** with **Re-pull image**).
+To update, open the stack, choose **Pull and redeploy**, turn on **Re-pull image and redeploy**, then **Update**. Without
+the re-pull the old version can stay. A stack from the web editor has **Update the stack** on its **Editor** tab instead.
+
 Captures, reports and snapshots are kept in the `data` volume. Without Portainer: `docker compose up -d`.
 The command line is there too: `docker exec -it netmedic netmedic doctor`.
 
