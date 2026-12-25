@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>netmedic</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<form id="login" hidden>
+  <img src="/icon.svg" alt="" width="44" height="44">
+  <h1>netmedic</h1>
+  <input type="text" name="username" value="netmedic" autocomplete="username" hidden>
+  <label for="password">Password</label>
+  <input id="password" name="password" type="password" autocomplete="current-password" required>
+  <button class="primary">Sign in</button>
+  <p id="login-error" role="alert"></p>
+  <p class="dim">No password set? The first start printed one in the container log.</p>
+</form>
+<div id="shell" hidden>
+  <header id="top">
+    <button id="menu" aria-expanded="false" aria-controls="side">Menu</button>
+    <a href="#/" class="brand"><img src="/icon.svg" alt="" width="24" height="24">netmedic</a>
+    <span id="host" class="dim"></span>
+    <button id="theme" class="quiet"></button>
+    <button id="logout" class="quiet">Sign out</button>
+  </header>
+  <nav id="side" aria-label="Tools">
+    <input id="search" type="search" placeholder="Find a tool" aria-label="Find a tool">
+    <div id="nav"></div>
+  </nav>
+  <main id="main" tabindex="-1"></main>
+</div>
+<noscript>netmedic needs JavaScript.</noscript>
+</body>
+</html>

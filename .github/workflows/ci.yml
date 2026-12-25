@@ -1,0 +1,83 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the single file
+        run: sh build.sh && dist/netmedic --version
+      - name: Break private test networks and require the right diagnosis
+        run: sudo env PYTHONDONTWRITEBYTECODE=1 python3 tests/run.py
+  image:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the stack exactly as Portainer would
+        run: |
+          set -eu
+          docker build -q -t ghcr.io/scottmcintosh35/netmedic:latest .
+          NETMEDIC_PASSWORD=$(openssl rand -hex 16) docker compose up -d --pull never
+          for i in $(seq 30); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' netmedic)" = healthy ] && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8787/healthz
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/api/overview)" = 401
+          docker exec netmedic netmedic firewall
+          docker exec netmedic netmedic arp "$(ip route show default | awk '{print $3; exit}')"
+          docker compose down -v
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish the single file
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sh build.sh
+          test "$(dist/netmedic --version)" = "netmedic ${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" dist/netmedic --generate-notes --title "netmedic ${GITHUB_REF_NAME#v}"

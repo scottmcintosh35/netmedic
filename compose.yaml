@@ -1,0 +1,30 @@
+# netmedic with its browser interface. Works as a Portainer stack or with `docker compose up -d`.
+# Then open http://SERVER:8787
+services:
+  netmedic:
+    image: ghcr.io/scottmcintosh35/netmedic:${NETMEDIC_VERSION:-latest}
+    container_name: netmedic
+    restart: unless-stopped
+    init: true
+    # The host's own network is what netmedic has to diagnose, so it does not get a private one.
+    network_mode: host
+    environment:
+      # At least 10 characters. Left empty, a password is made up and printed in the container log.
+      NETMEDIC_PASSWORD: ${NETMEDIC_PASSWORD:-}
+      NETMEDIC_PORT: ${NETMEDIC_PORT:-8787}
+      # Set this to one address of the server to listen only there.
+      NETMEDIC_BIND: ${NETMEDIC_BIND:-0.0.0.0}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - data:/data
+    # Only what packet capture and reading the firewall need, and a read-only system.
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, NET_ADMIN]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp, /run]
+    logging:
+      options: {max-size: "5m", max-file: "2"}
+
+volumes:
+  data:

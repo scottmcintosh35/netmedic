@@ -1,0 +1,127 @@
+# netmedic
+
+Linux network troubleshooting in one file, on the command line or in the browser. It finds the fault, names the likely
+cause and suggests the fix.
+
+![The browser interface after a full diagnosis](docs/doctor.jpg)
+
+It needs Python 3.8+ and nothing else: no packages and no internet access. It talks to the kernel
+and the wire directly, so it works on minimal servers where `dig`, `mtr`, `tcpdump` and `nmap` are missing.
+
+## Install with Portainer
+
+Netmedic diagnoses the machine it runs on, so deploy it on the **Linux** server whose network you want to test
+(Docker Standalone, x86-64 or ARM64). On Docker Desktop it would only see Docker's own virtual machine.
+
+1. In Portainer choose the environment, then **Stacks → Add stack**, and name it `netmedic`.
+2. Choose **Repository** and enter:
+   * Repository URL: `https://github.com/scottmcintosh35/netmedic`
+   * Repository reference: `refs/heads/main`
+   * Compose path: `compose.yaml`
+
+   Or choose **Web editor** and paste the contents of [compose.yaml](compose.yaml).
+3. Under **Environment variables** add `NETMEDIC_PASSWORD` with a password of at least 10 characters.
+4. **Deploy the stack**, then open `http://SERVER:8787` and sign in.
+
+| Variable | Default | |
+|---|---|---|
+| `NETMEDIC_PASSWORD` | made up | Left empty, a password is made up at the first start and printed in the container log. |
+| `NETMEDIC_PORT` | `8787` | Choose another one if this port is taken. |
+| `NETMEDIC_BIND` | `0.0.0.0` | One address of the server, to listen only there. |
+| `NETMEDIC_VERSION` | `latest` | For example `1.1.0`, to stay on one version. |
+| `TZ` | `UTC` | Time zone of the times in the output, for example `America/Chicago`. |
+
+To update, open the stack and choose **Pull and redeploy** (or **Update the stack** with **Re-pull image**).
+Captures, reports and snapshots are kept in the `data` volume. Without Portainer: `docker compose up -d`.
+The command line is there too: `docker exec -it netmedic netmedic doctor`.
+
+### Keep it private
+
+Whoever signs in can scan and capture traffic from that server. Use it on a trusted network, and do not forward its
+port from the internet. The connection is plain HTTP; for HTTPS put it behind your reverse proxy and set
+`NETMEDIC_BIND` to `127.0.0.1`, or mount a certificate and set `NETMEDIC_CERT` and `NETMEDIC_KEY` to its paths.
+
+The container uses the server's network directly (`network_mode: host`), because that is what it tests. It gets two
+privileges, `NET_RAW` and `NET_ADMIN` (packets, and reading the firewall), a read-only system, and no access to Docker.
+In a container, `sockets` cannot name the programs behind connections, because it does not see the host's processes.
+
+## Install without Docker
+
+Download [the single file](https://github.com/scottmcintosh35/netmedic/releases/latest/download/netmedic), make it
+executable and run it. Or from a copy of this repository:
+
+```sh
+sudo sh install.sh                      # for everyone, with bash completion
+PREFIX=~/.local sh install.sh           # only for you, no root
+sudo sh install.sh --uninstall
+```
+
+`sudo netmedic web` starts the browser interface on http://127.0.0.1:8787; add `--bind 0.0.0.0` to reach it from
+other computers.
+
+## Start here
+
+```sh
+netmedic doctor                         # what is wrong with my network?
+netmedic check web.example.com:443      # why can't I reach this?
+netmedic                                # a menu of common problems
+```
+
+`doctor` tests cable, address, routing, gateway, internet, MTU, DNS, TCP and web in that order. The first
+failure is usually the cause of the later ones, so that is the one it tells you to fix.
+
+## Symptom to command
+
+| Symptom | Command |
+|---|---|
+| Nothing works | `netmedic doctor` |
+| One site or server is unreachable | `netmedic check HOST:PORT` |
+| Slow, or calls break up | `netmedic mtr HOST`, `netmedic ping HOST -c 100` |
+| Small requests work, large transfers hang | `netmedic mtu HOST` |
+| Names do not resolve, or resolve differently | `netmedic dns NAME --compare`, `--trace` |
+| Is it the firewall? | `sudo netmedic firewall`; `netmedic listen 8443` on the server, `netmedic port SERVER:8443` on the client |
+| Two devices with one IP | `sudo netmedic arp IP` |
+| No address from DHCP, or a wrong one | `sudo netmedic dhcp` |
+| Which switch port is this? | `sudo netmedic lldp` |
+| Who is on this subnet? | `netmedic sweep` |
+| Errors on a switch port | `netmedic snmp SWITCH -c COMMUNITY` |
+| Slow link, bufferbloat | `netmedic perf -s` on one host, `netmedic perf HOST` on the other |
+| Website is slow: network or server? | `netmedic http URL` |
+| Certificate problems | `netmedic tls HOST` |
+| It only fails sometimes | `netmedic monitor GATEWAY 1.1.1.1 HOST:PORT -l log.csv` |
+| It worked yesterday | `netmedic snapshot` while it works, `netmedic diff` when it does not |
+| Somebody sent a capture | `netmedic pcap FILE` |
+| Open a ticket | `sudo netmedic report --redact` |
+
+`netmedic` with `-h` lists every command, and `netmedic COMMAND -h` its options.
+Also included: `links` `watch` `neigh` `route` `trace` `subnet` `sockets` `tcp` `ntp` `whois` `capture` `cheat` `tools` `web`.
+
+## Good to know
+
+* **Root.** Most commands do not need it. `arp`, `lldp`, `dhcp`, `capture` and reading firewall rules do.
+* **Scripts.** Every command takes `--json`. Exit codes: 0 fine, 1 problem found, 2 could not run.
+* **Containers and VRFs.** `sudo netmedic --netns NAME COMMAND` runs any command inside a network namespace.
+* **What it contacts.** `doctor` uses 1.1.1.1, 8.8.8.8, www.google.com, Google's captive portal check and pool.ntp.org.
+  Change them with options, or use `--offline` on isolated networks. `--asn` asks Team Cymru; `--compare` asks public resolvers.
+* **It changes nothing.** No command alters the configuration of this host. `dhcp` never takes a lease.
+* **Permission.** Use `sweep`, `port` and `capture` only on networks you are responsible for.
+
+## Limits
+
+* SNMP is v1/v2c only; v3 is not supported.
+* `capture` is written in Python and misses packets on busy links (it tells you when). On those, record with `tcpdump -w`
+  and run `netmedic pcap` on the file.
+* `perf` speaks its own protocol, not iperf's, and measures up to several Gbit/s.
+* Silence from a UDP port cannot tell "open" from "blocked"; no tool can.
+* DNS-over-TLS checks do not verify the resolver's certificate, and DNSSEC is reported as the resolver states it.
+
+## Development
+
+```sh
+sh build.sh                 # makes dist/netmedic
+python3 tests/run.py        # everything, in parallel; or: python3 tests/run.py Doctor
+```
+
+`tests/test_lab.py` builds a client, a switch, two routers and a fake internet in private network namespaces, breaks
+them in known ways, and requires the right diagnosis. It needs no root and never touches the real network
+(on Ubuntu 23.10 and later, unprivileged namespaces are restricted, so run it with sudo there).
