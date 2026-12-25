@@ -217,7 +217,12 @@ GUIDE = {
         "about": "Compares a saved snapshot with the network as it is now, or with a second snapshot, and lists every difference. \"It worked yesterday\" becomes a list of what is different today.",
         "when": ["Something stopped working and nobody changed anything", "You want to see what an update really changed"],
         "read": [("removed", "was there before and is gone: look at this first"), ("changed", "the old value and the new one"), ("added", "new since the snapshot")],
-        "examples": [("diff", "What changed since \"baseline\"?"), ("diff before-update", "What changed since that snapshot?"), ("diff before-update after-update", "The difference between two snapshots")]},
+        "examples": [("diff", "What changed since \"baseline\"?"), ("diff before-update", "What changed since that snapshot?"), ("diff before-update after-update", "The difference between two snapshots"), ("diff --explain", "The changes, and what they mean in plain words")]},
+    "history": {
+        "about": "Shows what the monitoring of the browser interface has recorded: how much of the time each part was available, how fast it was, and every outage. Monitoring is turned on in the browser, under Settings.",
+        "when": ["You want the uptime for a script or a ticket", "The browser interface is not at hand"],
+        "read": [("AVAILABLE", "the share of the watched time without an outage; planned maintenance does not count"), ("OUTAGES", "several failed tests in a row; a single failed test is not an outage")],
+        "examples": [("history", "The last 24 hours"), ("history --period 30d", "The last 30 days"), ("history --report month --back 1", "The report of last month"), ("history --data /data --json", "From another data folder, for a program")]},
     "report": {
         "about": "Runs doctor and seven other tools and puts everything into one text file that you can attach to a ticket. With \"Hide private details\", public addresses, MAC addresses and the host name are replaced by placeholders.",
         "when": ["You open a ticket with a provider or vendor", "A colleague should look at the problem later"],
@@ -343,7 +348,7 @@ def describe_help(tools):
     """Everything on the help page. The explanations of the single tools are only for those who may use them."""
     out = {"glossary": [{"word": w, "short": s, "long": l, "wrong": x} for w, (s, l, x) in sorted(GLOSSARY.items(), key=lambda i: i[0].lower())], "topics": [{"title": t, "text": x} for t, x in TOPICS]}
     if tools:
-        out["tools"] = [{"name": n, "about": g["about"], "when": g["when"]} for n, g in GUIDE.items() if n not in ("web", "completion", "tools", "solve")]
+        out["tools"] = [{"name": n, "about": g["about"], "when": g["when"]} for n, g in GUIDE.items() if n not in ("web", "completion", "tools", "solve", "history")]
     return out
 
 

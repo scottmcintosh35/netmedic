@@ -6,7 +6,7 @@ import shlex
 import signal
 import sys
 
-from . import cmd_app, cmd_capture, cmd_history, cmd_link, cmd_path, cmd_transport, diagnose, guide, web, workflows
+from . import cmd_app, cmd_capture, cmd_history, cmd_link, cmd_path, cmd_transport, diagnose, guide, summaries, web, workflows
 from .core import VERSION, UserError, dump_json, have, is_root, read_file, ui
 
 GROUPS = [("Diagnose", "start here"), ("Link", "cable, switch, ARP, DHCP"), ("Path", "routing, latency, loss, MTU"),
@@ -101,7 +101,7 @@ def build_parser():
         p.set_defaults(func=func)
         commands[name] = {"group": group, "help": text, "parser": p}
         return p
-    for module in (diagnose, workflows, cmd_link, cmd_path, cmd_transport, cmd_app, cmd_capture, cmd_history):
+    for module in (diagnose, workflows, cmd_link, cmd_path, cmd_transport, cmd_app, cmd_capture, cmd_history, summaries):
         module.register(add)
     p = add("cheat", "Help", "the standard Linux commands for each topic", cmd_cheat)
     p.add_argument("topic", nargs="?", help=" ".join(CHEAT))
