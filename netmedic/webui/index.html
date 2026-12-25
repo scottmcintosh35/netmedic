@@ -3,36 +3,55 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>netmedic</title>
+<title>NetMedic</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
-<script src="/app.js" defer></script>
+<script type="module" src="/app.js"></script>
 </head>
 <body>
-<form id="login" hidden>
-  <img src="/icon.svg" alt="" width="44" height="44">
-  <h1>netmedic</h1>
-  <input type="text" name="username" value="netmedic" autocomplete="username" hidden>
-  <label for="password">Password</label>
-  <input id="password" name="password" type="password" autocomplete="current-password" required>
-  <button class="primary">Sign in</button>
-  <p id="login-error" role="alert"></p>
-  <p class="dim">No password set? The first start printed one in the container log.</p>
+<form id="login" class="panel" hidden>
+  <div class="brand"><img src="/icon.svg" alt="" width="40" height="40"><h1>NetMedic</h1></div>
+  <p class="dim">Network troubleshooting in plain English</p>
+  <div class="field" id="name-field" hidden>
+    <label for="name">Name</label>
+    <input id="name" name="username" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" aria-describedby="name-help">
+    <small id="name-help">Leave it empty to use the main password.</small>
+  </div>
+  <div class="field">
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+  </div>
+  <button class="primary big">Sign in</button>
+  <p id="login-error" class="error" role="alert"></p>
+  <p class="dim small">No password set? The first start printed one in the container log.</p>
 </form>
 <div id="shell" hidden>
+  <a class="skip" href="#main" id="skip">Skip to the content</a>
   <header id="top">
-    <button id="menu" aria-expanded="false" aria-controls="side">Menu</button>
-    <a href="#/" class="brand"><img src="/icon.svg" alt="" width="24" height="24">netmedic</a>
-    <span id="host" class="dim"></span>
-    <button id="theme" class="quiet"></button>
-    <button id="logout" class="quiet">Sign out</button>
+    <button id="menu" type="button" aria-label="Menu" aria-expanded="false" aria-controls="side"></button>
+    <a href="#/" class="brand"><img src="/icon.svg" alt="" width="28" height="28"><span>NetMedic</span></a>
+    <p id="hostbox"><span id="host" class="mono"></span><span id="version" class="dim"></span></p>
+    <div id="mode" role="group" aria-label="Interface">
+      <button type="button" data-mode="simple" aria-pressed="true">Simple</button>
+      <button type="button" data-mode="advanced" aria-pressed="false">Advanced</button>
+    </div>
+    <a id="open-settings" class="button quiet" href="#/settings"><span>Settings</span></a>
+    <button id="theme" type="button" class="quiet square"></button>
+    <button id="logout" type="button" class="quiet"><span>Sign out</span></button>
   </header>
-  <nav id="side" aria-label="Tools">
-    <input id="search" type="search" placeholder="Find a tool" aria-label="Find a tool">
-    <div id="nav"></div>
-  </nav>
+  <div id="side">
+    <nav id="nav" aria-label="Main menu"></nav>
+    <div id="tools" hidden>
+      <label for="search" class="offscreen">Find a tool</label>
+      <input id="search" type="search" placeholder="Find a tool" autocomplete="off">
+      <nav id="toolnav" aria-label="Tools"></nav>
+    </div>
+    <button id="side-logout" type="button" class="quiet"><span>Sign out</span></button>
+    <p id="side-host" class="dim small"></p>
+  </div>
   <main id="main" tabindex="-1"></main>
 </div>
-<noscript>netmedic needs JavaScript.</noscript>
+<div id="live" class="offscreen" role="status" aria-live="polite"></div>
+<noscript>NetMedic needs JavaScript.</noscript>
 </body>
 </html>

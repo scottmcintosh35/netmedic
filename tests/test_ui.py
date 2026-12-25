@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""What can be checked about the web page without a browser: modules fit together, nothing comes from outside, colors are readable."""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+from netmedic import profiles, web, workflows  # noqa: E402
+
+FOLDER = os.path.join(ROOT, "netmedic", "webui")
+
+
+def read(name):
+    with open(os.path.join(FOLDER, name), encoding="utf-8") as f:
+        return f.read()
+
+
+JS = {n: read(n + ".js") for n in web.SCRIPTS}
+
+
+class Page(unittest.TestCase):
+    def test_every_file_is_served(self):
+        self.assertEqual({v[0] for v in web.ASSETS.values()}, set(os.listdir(FOLDER)))
+
+    def test_modules_fit_together(self):
+        exported = {n: set(re.findall(r"^export (?:async )?(?:function|const|let) ([\w$]+)", s, re.M)) for n, s in JS.items()}
+        for name, source in JS.items():
+            for names, module in re.findall(r'^import \{([^}]*)\} from "/(\w+)\.js";', source, re.M):
+                wanted = {x.strip() for x in names.split(",")}
+                self.assertFalse(wanted - exported[module], "%s wants from %s" % (name, module))
+                body = re.sub(r"^import .*$", "", source, flags=re.M)
+                for w in wanted:
+                    self.assertRegex(body, r"(?<![\w.])%s(?!\w)" % re.escape(w), "%s imports %s and does not use it" % (name, w))
+            self.assertEqual(len(re.findall(r"^import ", source, re.M)), len(re.findall(r'^import \{[^}]*\} from "/\w+\.js";$', source, re.M)), name)
+
+    def test_syntax(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed; browsers check the syntax themselves")
+        for name, source in JS.items():
+            r = subprocess.run([node, "--input-type=module", "--check"], input=source.encode(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.assertEqual(r.returncode, 0, name + r.stdout.decode())
+
+    def test_nothing_from_outside(self):
+        """The page works without the internet, and its security policy forbids inline code."""
+        page = read("index.html")
+        for name, text in dict(JS, page=page, css=read("style.css")).items():
+            for url in re.findall(r"https?://[\w.-]+", text):
+                self.assertIn(url, ("http://www.w3.org", "https://intranet.example.com"), name)
+            self.assertNotRegex(text, r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|@import|url\(", name)
+        self.assertNotRegex(page, r"\son\w+=|\sstyle=|<script(?![^>]*src=)|<style")
+
+    def test_elements_and_icons_exist(self):
+        ids = set(re.findall(r'\sid="([\w-]+)"', read("index.html")))
+        self.assertFalse(set(re.findall(r'\$\("([\w-]+)"\)', JS["app"] + JS["api"])) - ids)
+        icons = set(re.findall(r'(?:^\s*|[{,]\s*)"?([a-z][\w-]*)"?: \["M', JS["icons"], re.M))
+        self.assertGreater(len(icons), 50)
+        used = {w["icon"] for w in workflows.WORKFLOWS} | set(profiles.ICONS) | {"host", "local", "gateway", "internet", "dns", "destination"}
+        for s in JS.values():
+            used |= set(re.findall(r'\bicon\("([\w-]+)"', s)) | set(re.findall(r'\b(?:button|linkButton)\("[^"]*", "([\w-]+)"', s))
+        used |= {"healthy", "attention", "problem", "incomplete", "running", "stopped", "unable", "untested", "waiting"}
+        self.assertFalse(used - icons)
+
+    def test_every_request_has_an_answer(self):
+        """Each address that the page asks for is one that the server knows."""
+        with open(os.path.join(ROOT, "netmedic", "web.py"), encoding="utf-8") as f:
+            server = f.read()
+        for s in JS.values():
+            for path in re.findall(r'["`](/api/\w+)', s):
+                self.assertTrue('"%s' % path in server or path in ("/api/services", "/api/accounts"), path)
+
+    def test_text_is_readable(self):
+        """WCAG AA: 4.5 to 1 for text, 3 to 1 for the edges of input fields; for both themes."""
+        def lum(c):
+            v = [int(c[i:i + 2], 16) / 255.0 for i in (1, 3, 5)]
+            v = [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in v]
+            return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+
+        def contrast(a, b):
+            high, low = sorted((lum(a), lum(b)), reverse=True)
+            return (high + 0.05) / (low + 0.05)
+        css = read("style.css")
+        dark = css.index('data-theme="dark"')
+        for block in (css[:dark], css[dark:css.index("* { box-sizing")]):
+            c = dict(re.findall(r"--([\w-]+): (#[0-9a-f]{6})", block))
+            states = ("healthy", "attention", "problem", "running", "off")
+            pairs = [(t, g) for t in ("text", "dim", "accent", "problem", "attention", "healthy") for g in ("page", "surface", "sunken")]
+            pairs += [(s, s + "-soft") for s in states] + [(t, s + "-soft") for t in ("text", "dim") for s in states] + [("accent", "accent-soft"), ("dim", "accent-soft"), ("accent-text", "accent")]
+            for a, b in pairs:
+                self.assertGreaterEqual(contrast(c[a], c[b]), 4.5, (a, b))
+            for g in ("page", "surface", "sunken"):
+                self.assertGreaterEqual(contrast(c["edge"], c[g]), 3, g)
+
+
+if __name__ == "__main__":
+    unittest.main()
