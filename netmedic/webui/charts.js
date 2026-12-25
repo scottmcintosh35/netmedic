@@ -132,7 +132,7 @@ export function historyCharts(box, tableBox, d) {
     return at;
   }, () => { for (const o of rows) { o.cross.setAttribute("visibility", "hidden"); o.dot.setAttribute("visibility", "hidden"); } });
   box.replaceChildren(...rows.map(r => r.wrap), h("ul", {class: "legend"}, h("li", null, h("i", {class: "key k1"}), d.step ? "average of " + duration(d.step) : "each test"), rows.some(r => r.band) ? h("li", null, h("i", {class: "mark band"}), "from the fastest to the slowest") : "", d.downs.length ? h("li", null, h("i", {class: "mark downarea"}), "down") : ""), tip);
-  if (tableBox.closest("details").open) tableBox.replaceChildren(h("div", {class: "scroll tall", tabIndex: 0, role: "region", "aria-label": "Values"}, h("table", null, h("thead", null, h("tr", null, h("th", null, "Time"), rows.map(o => h("th", {class: "num"}, {ms: "Time", loss: "Lost", jitter: "Jitter", ok: "Available"}[o.key])))),
+  if (tableBox.closest("details").open) tableBox.replaceChildren(h("div", {class: "scroll tall", tabIndex: 0, role: "region", "aria-label": "Values"}, h("table", null, h("thead", null, h("tr", null, h("th", null, "When"), rows.map(o => h("th", {class: "num"}, {ms: "Time", loss: "Lost", jitter: "Jitter", ok: "Available"}[o.key])))),
     h("tbody", null, [...points].reverse().map(p => h("tr", null, h("td", null, when(p.t)), rows.map(o => h("td", {class: "num"}, p[o.key] === null ? "–" : o.text(p[o.key])))))))));
 }
 

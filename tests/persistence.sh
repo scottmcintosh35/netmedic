@@ -79,10 +79,13 @@ t, i = history()
 assert (i["start"], i["end"], t["outages"]) == (began, None, 1), (began, t, i)
 assert [b["name"] for b in call("/api/baselines")] == ["First"] and [w["name"] for w in call("/api/alerts")["windows"]] == ["Nightly"]'
 replace "$OLD"
-ask "back to the version before: it still works" 'before()'
+ask "back to the version before: it still works" '
+before()
+call("/api/settings", {"latency_warn_ms": 150, "gateway_warn_ms": 40})'
 replace "$NEW"
 ask "and forward again: nothing was lost" '
 before()
+assert not shown()["on"]                                   # the old version does not know this setting, and dropped it when it saved
 assert history()[1]["start"] == float(open("/data/expected").read()) and [b["name"] for b in call("/api/baselines")] == ["First"]
 print("the history file has %d KB" % (shown()["size"] / 1024))'
 echo "everything survived"

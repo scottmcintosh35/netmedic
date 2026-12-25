@@ -45,7 +45,7 @@ def main():
         at = int(start // store.SLOT + 1) * store.SLOT
         while at < now:
             if not within(at, [gap]):
-                busy = 1 + 0.35 * max(0, 1 - abs((at / H - 15) % 24 - 6) / 6) + (6 if within(at, poor[name]) else 0)
+                busy = 1 + 0.35 * max(0, 1 - abs((at / H - 15) % 24 - 6) / 6) + (12 if within(at, poor[name]) else 0)
                 bad = sum(within(at + m * 60, down[name]) for m in range(15))
                 ms = [max(0.2, usual * busy + rnd.gauss(0, spread)) for _ in range(3)]
                 good, n = 15 - bad, min(15, max(1, int((now - at) // 60)))
@@ -55,7 +55,7 @@ def main():
         at = max(start, now - store.RAW_SECONDS)
         while at < now:
             ok = not within(at, down[name])
-            ms = max(0.2, usual * (7 if within(at, poor[name]) else 1.1) + rnd.gauss(0, spread))
+            ms = max(0.2, usual * (13 if within(at, poor[name]) else 1.1) + rnd.gauss(0, spread))
             steps.append(("INSERT INTO sample VALUES (?, ?, ?, ?, ?, ?)", (i, at, int(ok), ms if ok else None, (0.0 if ok else 100.0) if packets else None, abs(rnd.gauss(0, 1)) * spread if packets and ok else None)))
             at += 60
     words = {"gateway": "192.0.2.1 does not answer", "internet": "no answer from 198.51.100.1, 198.51.100.2", "dns": "192.0.2.1: no answer"}
