@@ -103,3 +103,22 @@ export async function solve(request) {
   location.hash = "#/job/" + job.id + (request.then ? "?then=" + request.then : "");
   return job;
 }
+
+/** Run `job` now and then every `ms`, and at once when somebody comes back to this tab. A tab in the background loads once and then rests. */
+export function poll(job, ms, failed) {
+  let timer, going = true, busy = false, first = true;
+  async function tick() {
+    if (!going || busy) return;
+    clearTimeout(timer);
+    if (first || !document.hidden) {
+      first = false; busy = true;
+      try { await job(() => going); } catch (e) { if (going) failed(e); }
+      busy = false;
+    }
+    if (going) timer = setTimeout(tick, ms);
+  }
+  const back = () => { if (!document.hidden) tick(); };
+  document.addEventListener("visibilitychange", back);
+  tick();
+  return () => { going = false; clearTimeout(timer); document.removeEventListener("visibilitychange", back); };
+}

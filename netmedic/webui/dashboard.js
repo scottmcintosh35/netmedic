@@ -1,5 +1,5 @@
 // The home page. It shows what recent tests have found; what was not tested lately says so.
-import {advanced, ago, api, badge, errorLine, h, linkButton, plural, size, solve, state, statusIcon, statusText, table, when} from "/api.js";
+import {advanced, ago, api, badge, errorLine, h, linkButton, plural, poll, size, solve, state, statusIcon, statusText, table, when} from "/api.js";
 import {favoritesTable, launch, quickCheck} from "/advanced.js";
 import {ring, trafficChart} from "/charts.js";
 import {explain} from "/help.js";
@@ -17,7 +17,7 @@ export function homePage(main) {
   main.append(h("h1", {class: "offscreen"}, "Home"), banner(state.me.host), error, summary);
   if (tech) main.append(parts, extra);
   else main.append(h("section", null, h("div", {class: "sectionhead"}, h("h2", {class: "big"}, "What problem are you experiencing?"), h("p", {class: "dim"}, "Choose the one that fits best.")), problemCards()), parts);
-  let alive = true, timer = null, detailsOpen = false;
+  let detailsOpen = false;
   function draw(d) {
     const last = d.last, run = h("button", {type: "button", class: "primary big", onclick: ev => go({problem: "health"}, ev.currentTarget)}, icon("play", 18), h("span", null, "Run Complete Health Check"));
     const counts = d.overall === "untested" ? null : [d.problems ? h("span", {class: "count problem"}, statusIcon("problem", 16), plural(d.problems, "problem")) : h("span", {class: "count healthy"}, statusIcon("healthy", 16), "No problems"),
@@ -39,23 +39,20 @@ export function homePage(main) {
       badge(c.status), h("p", {class: "tilevalue"}, c.value || (c.status === "untested" ? "No recent test" : "")), c.time && h("p", {class: "dim small"}, ago(c.time, d.now), c.run && [" · ", h("a", {href: "#/job/" + c.run, "data-key": c.id, "aria-label": "Details: " + c.label}, "Details")]))));
     if (at) { const a = cards.querySelector(`[data-key="${at}"]`); if (a) a.focus(); }
   }
-  async function tick() {
-    if (!alive) return;
-    if (!document.hidden && !document.querySelector(".popover")) try {
-      const d = await api("/api/status");
-      if (!alive) return;
-      draw(d);
-      if (error.dataset.poll) { error.textContent = ""; delete error.dataset.poll; }
-    } catch (e) { if (alive && e.status !== 401) { error.textContent = e.message; error.dataset.poll = "1"; } }
-    timer = setTimeout(tick, 5000);
-  }
-  const stop = tech ? liveNetwork(extra, error) : () => {};
-  state.leave = () => { alive = false; clearTimeout(timer); stop(); };
-  tick();
+  const failed = e => { if (e.status !== 401) { error.textContent = e.message; error.dataset.poll = "1"; } };
+  const stops = [poll(async alive => {
+    if (document.querySelector(".popover")) return;
+    const d = await api("/api/status");
+    if (!alive()) return;
+    draw(d);
+    if (error.dataset.poll) { error.textContent = ""; delete error.dataset.poll; }
+  }, 5000, failed)];
+  if (tech) stops.push(liveNetwork(extra, error, failed));
+  state.leave = () => stops.forEach(stop => stop());
 }
 
 /** Advanced mode: what this server's network is doing right now, refreshed every two seconds. */
-function liveNetwork(main, error) {
+function liveNetwork(main, error, failed) {
   const go = (c, v) => launch(c, v).catch(e => { error.textContent = e.message; }), facts = h("dl", {class: "facts"}), picker = h("select", {id: "iface-picker"});
   const plot = h("div", {class: "chart"}), samples = h("div", {class: "scroll"}), ifaces = h("div"), recent = h("div"), all = h("button", {type: "button", class: "quiet", hidden: true}, ""), stars = h("div");
   const drawStars = () => stars.replaceChildren(favoritesTable(go, error, drawStars));
@@ -66,7 +63,7 @@ function liveNetwork(main, error) {
     h("section", {class: "panel"}, h("div", {class: "row spread"}, h("h2", null, "Interfaces"), all), ifaces),
     h("section", {class: "panel"}, h("div", {class: "row spread"}, h("h2", null, "Recent runs"), h("a", {href: "#/runs"}, "All runs")), recent));
   const history = {};
-  let chosen = null, picked = false, last = null, showAll = false, timer = null, alive = true, n = 0, known = "";
+  let chosen = null, picked = false, last = null, showAll = false, n = 0, known = "";
   const redraw = () => { if (chosen) trafficChart(plot, samples, history[chosen] || []); };
   picker.addEventListener("change", () => { chosen = picker.value; picked = true; redraw(); });
   all.addEventListener("click", () => { showAll = !showAll; drawIfaces(last); });
@@ -87,21 +84,15 @@ function liveNetwork(main, error) {
     picker.replaceChildren(...names.map(x => h("option", {value: x, selected: x === chosen}, x)));
     facts.replaceChildren(...[["Gateway", d.gateway ? `${d.gateway} on ${d.gateway_iface}` : "none"], ["DNS", d.dns.join(", ") || "none"], ["Privileges", d.root ? "full" : "limited: some tools need root"]].map(([k, v]) => h("div", null, h("dt", null, k), h("dd", null, v))));
   }
-  async function tick() {
-    if (!alive) return;
-    if (!document.hidden) try {
-      const d = await api("/api/overview");
-      if (!alive) return;
-      for (const l of d.links) {
-        const before = last && last.links.find(x => x.name === l.name), list = history[l.name] = history[l.name] || [], dt = last && d.time - last.time;
-        if (before && l.rx_bytes >= before.rx_bytes && l.tx_bytes >= before.tx_bytes) list.push({t: d.time, a: (l.rx_bytes - before.rx_bytes) * 8 / dt, b: (l.tx_bytes - before.tx_bytes) * 8 / dt});
-        if (list.length > 90) list.shift();
-      }
-      last = d; drawFacts(d); drawIfaces(d); redraw();
-      if (n++ % 5 === 0) { const jobs = await api("/api/jobs"); if (alive) recent.replaceChildren(runsTable(jobs.slice(0, 6))); }
-    } catch (e) { if (alive && e.status !== 401) { error.textContent = e.message; error.dataset.poll = "1"; } }
-    timer = setTimeout(tick, 2000);
-  }
-  tick();
-  return () => { alive = false; clearTimeout(timer); };
+  return poll(async alive => {
+    const d = await api("/api/overview");
+    if (!alive()) return;
+    for (const l of d.links) {
+      const before = last && last.links.find(x => x.name === l.name), list = history[l.name] = history[l.name] || [], dt = last && d.time - last.time;
+      if (before && l.rx_bytes >= before.rx_bytes && l.tx_bytes >= before.tx_bytes) list.push({t: d.time, a: (l.rx_bytes - before.rx_bytes) * 8 / dt, b: (l.tx_bytes - before.tx_bytes) * 8 / dt});
+      if (list.length > 90) list.shift();
+    }
+    last = d; drawFacts(d); drawIfaces(d); redraw();
+    if (n++ % 5 === 0) { const jobs = await api("/api/jobs"); if (alive()) recent.replaceChildren(runsTable(jobs.slice(0, 6))); }
+  }, 2000, failed);
 }
