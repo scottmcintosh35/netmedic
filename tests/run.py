@@ -21,7 +21,7 @@ if os.geteuid() == 0:
 
 
 def tests():
-    for name in ("test_unit.py", "test_web.py", "test_lab.py"):
+    for name in ("test_unit.py", "test_results.py", "test_web.py", "test_lab.py"):
         path = os.path.join(HERE, name)
         cls = None
         for line in open(path) if os.path.exists(path) else ():

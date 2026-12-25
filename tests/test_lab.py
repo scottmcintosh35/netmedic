@@ -120,8 +120,8 @@ class Lab(unittest.TestCase):
         self.web.wait()
         self.web = self.service("inet", "internet", self.cert, self.key, mode)
 
-    def nm(self, *args, ns="client", trust=True, text=False):
-        env = dict(os.environ, HOME=self.tmp)
+    def nm(self, *args, ns="client", trust=True, text=False, env=None):
+        env = dict(os.environ, HOME=self.tmp, **(env or {}))
         env.pop("XDG_STATE_HOME", None)
         if trust:
             env["SSL_CERT_FILE"] = self.cert
@@ -223,6 +223,11 @@ class Doctor(Lab):
         self.restart_internet("servfail")
         self.doctor("fails: SERVFAIL")
 
+    def test_dns_without_addresses(self):
+        """NOERROR alone is not a working name lookup."""
+        self.restart_internet("noaddress")
+        self.doctor("has no usable address")
+
     def test_first_dns_server_dead(self):
         self.resolv("192.168.50.77", "1.1.1.1")
         texts = self.doctor()
@@ -252,6 +257,24 @@ class Doctor(Lab):
         sh("ip netns exec client tc qdisc add dev eth0 root netem delay 1ms")
         self.assertIn("netem", self.doctor())
 
+    def test_structure(self):
+        """Every finding is complete, and nothing that was not tested looks as if it was."""
+        d, _ = self.nm("doctor")
+        self.assertEqual((d["status"], d["confidence"], d["health"]["score"], d["health"]["untested"]), ("healthy", "confirmed", 100, []))
+        self.assertEqual({s["status"] for s in d["stages"]}, {"healthy"})
+        for f in d["findings"]:
+            self.assertTrue(all(k in f for k in ("code", "category", "severity", "status", "confidence", "observed", "expected", "explanation", "technical", "action", "contact_it", "time", "layer", "text", "fix")), f)
+            self.assertNotEqual(f["code"], "HOST_NOTE", f)
+        sh("ip -n r1 route del default")
+        d, _ = self.nm("doctor")
+        stages = {s["id"]: s["status"] for s in d["stages"]}
+        self.assertEqual((stages["gateway"], stages["internet"], stages["dns"]), ("healthy", "problem", "problem"))
+        self.assertLessEqual(d["health"]["score"], 20)
+        d, _ = self.nm("doctor", "--offline")
+        self.assertEqual(d["status"], "healthy")
+        self.assertNotIn("internet", [s["id"] for s in d["stages"]])
+        self.assertEqual(d["health"]["score"], 100)
+
     def test_text_output(self):
         out, code = self.nm("doctor", text=True)
         self.assertEqual(code, 0, out)
@@ -269,6 +292,53 @@ class Check(Lab):
         self.assertIn("server answers 200", texts)
         self.assertIn("certificate valid", texts)
 
+    def test_the_requested_page_is_tested(self):
+        d, code = self.nm("check", "https://web.lab/login?user=7&token=abcdef")
+        self.assertEqual((d["status"], code), ("healthy", 0), d["headline"])
+        self.assertNotIn("abcdef", json.dumps(d))
+        d, code = self.nm("check", "https://web.lab/login?user=8")
+        self.assertEqual((d["status"], d["root_cause"]["code"], code), ("problem", "WEB_NOT_FOUND", 1))
+        d, code = self.nm("check", "https://web.lab/old")
+        self.assertEqual((d["status"], [f["code"] for f in d["findings"]][-2:]), ("healthy", ["WEB_REDIRECT", "WEB_OK"]))
+        self.assertNotIn("abcdef", json.dumps(d))
+
+    def test_answers_are_told_apart(self):
+        for status, want, code_, exit_ in ((401, "healthy", "WEB_SIGN_IN", 0), (403, "attention", "WEB_DENIED", 0), (429, "attention", "WEB_RATE_LIMIT", 0),
+                                           (404, "problem", "WEB_NOT_FOUND", 1), (500, "problem", "WEB_SERVER_ERROR", 1), (503, "problem", "WEB_UNAVAILABLE", 1)):
+            d, code = self.nm("check", "http://web.lab/%d" % status)
+            self.assertEqual((d["status"], d["findings"][-1]["code"], code), (want, code_, exit_), status)
+            self.assertEqual({s["id"]: s["status"] for s in d["stages"]}["gateway"], "healthy", status)       # the network itself is not to blame
+        d, code = self.nm("check", "http://web.lab/loop")
+        self.assertEqual((d["root_cause"]["code"], code), ("WEB_REDIRECT_LOOP", 1))
+        d, code = self.nm("check", "http://web.lab/away")
+        self.assertEqual((d["root_cause"]["code"], code), ("WEB_TIMEOUT", 1), d["root_cause"])
+
+    def test_only_some_addresses_work(self):
+        sh("ip -n r2 route add blackhole 203.0.113.99 && ip -n inet addr add 203.0.113.81/32 dev lo")
+        d, code = self.nm("check", "both.lab:80", "--all-addresses")
+        self.assertTrue(any(f["code"] == "TARGET_ALL_OK" for f in d["findings"]))
+        self.assertEqual(code, 0)
+        d, _ = self.nm("check", "multi.lab:80", "-a")
+        self.assertTrue(any(f["code"] == "TARGET_PARTIAL" and f["observed"] == "1 of 2 work" for f in d["findings"]), d["findings"])
+        self.assertNotEqual(d["status"], "healthy")
+
+    def test_internal_names_stay_internal(self):
+        """A name that does not resolve must not be sent to a public server by itself."""
+        self.service("r1", "internet", self.cert, self.key, "private")
+        self.resolv("192.168.50.1")
+        self.nm("check", "payroll.lab")
+        d, _ = self.nm("http", "http://%s/asked" % WEB)
+        self.assertNotIn("payroll", json.dumps(d))
+        with open(self.tmp + "/settings.json", "w") as f:
+            json.dump({"dns_policy": "public"}, f)
+        d, _ = self.nm("check", "payroll.lab", env={"NETMEDIC_SETTINGS": self.tmp + "/settings.json"})
+        self.assertIn("payroll", json.dumps(self.nm("http", "http://%s/asked" % WEB)[0]))
+        with open(self.tmp + "/settings.json", "w") as f:
+            json.dump({"dns_policy": "internal"}, f)
+        out, code = self.nm("dns", "web.lab", "@8.8.8.8", env={"NETMEDIC_SETTINGS": self.tmp + "/settings.json"})
+        self.assertEqual(code, 2)
+        self.assertIn("policy", out["error"])
+
     def test_closed_port(self):
         cause, _, code = self.check("web.lab:81")
         self.assertIn("refused", cause)
@@ -278,6 +348,8 @@ class Check(Lab):
         sh("ip netns exec r2 tc qdisc add dev lan ingress && ip netns exec r2 tc filter add dev lan parent ffff: "
            "protocol ip u32 match ip dport 8081 0xffff action drop")
         self.assertIn("a firewall blocks this port", self.check("web.lab", 8081)[0])
+        d, _ = self.nm("check", "web.lab:8081")
+        self.assertEqual((d["confidence"], d["root_cause"]["code"]), ("likely", "PORT_BLOCKED"))
 
     def test_host_down(self):
         sh("ip -n r2 route add blackhole 203.0.113.99")

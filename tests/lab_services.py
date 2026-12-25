@@ -1,6 +1,6 @@
 """Fake servers for the fault lab. Written independently of netmedic, so its bugs cannot cancel out.
 
-usage: lab_services.py internet CERT KEY MODE    DNS, HTTP, HTTPS, NTP, SNMP (MODE: ok, portal, servfail, nodns)
+usage: lab_services.py internet CERT KEY MODE    DNS, HTTP, HTTPS, NTP, SNMP (MODE: ok, portal, servfail, nodns, noaddress)
        lab_services.py dhcp IFACE SERVER_IP OFFER_IP ROUTER
        lab_services.py lldp IFACE [NAME]
 """
@@ -14,7 +14,9 @@ import time
 
 ZONE = {b"\x03www\x06google\x03com\x00": "203.0.113.80", b"\x04pool\x03ntp\x03org\x00": "203.0.113.80",
         b"\x11connectivitycheck\x07gstatic\x03com\x00": "203.0.113.80", b"\x03web\x03lab\x00": "203.0.113.80",
-        b"\x05stale\x03lab\x00": "203.0.113.99"}
+        b"\x05stale\x03lab\x00": "203.0.113.99", b"\x05multi\x03lab\x00": "203.0.113.80 203.0.113.99", b"\x04both\x03lab\x00": "203.0.113.80 203.0.113.81",
+        b"\x05empty\x03lab\x00": ""}
+ASKED = []                                              # names the public servers were asked for
 
 
 KEEP = []
@@ -28,10 +30,12 @@ def dns_reply(q, mode):
     end = q.index(b"\0", 12) + 1
     name, qtype = q[12:end].lower(), struct.unpack("!H", q[end:end + 2])[0]
     ip = ZONE.get(name)
-    rcode = 2 if mode == "servfail" else 0 if ip else 3
-    answers = 1 if ip and qtype == 1 and not rcode else 0
+    ASKED.append(name)
+    rcode = 2 if mode == "servfail" else 3 if ip is None else 0
+    ips = ip.split() if ip and qtype == 1 and not rcode and mode != "noaddress" else []
+    answers = len(ips)
     out = q[:2] + struct.pack("!HHHHH", 0x8180 | rcode, 1, answers, 0, 0) + q[12:end + 4]
-    if answers:
+    for ip in ips:
         out += b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, 60, 4) + socket.inet_aton(ip)
     return out
 
@@ -124,8 +128,19 @@ class Web(http.server.BaseHTTPRequestHandler):
         elif self.path == "/evil":
             self.send_response(200)
             self.send_header("X-Evil", "\x1b[31mred")
-        elif self.path == "/500":
-            self.send_response(500)
+        elif self.path[1:].isdigit():
+            self.send_response(int(self.path[1:]))
+        elif self.path.startswith("/old"):
+            self.send_response(301)
+            self.send_header("Location", "/login?token=abcdef")
+        elif self.path == "/away":
+            self.send_response(302)
+            self.send_header("Location", "http://stale.lab/")
+        elif self.path == "/asked":                    # which names did the public DNS servers see?
+            self.send_response(200)
+            self.send_header("X-Asked", ",".join(sorted({n[1:].replace(b"\x03", b".").strip(b"\0").decode("latin-1") for n in ASKED})))
+        elif self.path.startswith("/login") and self.path != "/login?user=7&token=abcdef" and self.path != "/login?token=abcdef":
+            self.send_response(404)                    # only the whole address, with its query, is this page
         else:
             self.send_response(200)
         self.send_header("Content-Length", "0")
