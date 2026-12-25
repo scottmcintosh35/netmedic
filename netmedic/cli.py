@@ -177,7 +177,7 @@ def normalise(argv):
 
 
 def run_command(argv):
-    """Run one command and return (its printed text, exit code). Used by `report`."""
+    """Run one command and return (its printed text, exit code, its data). Used by `report`."""
     parser, commands = build_parser()
     args = guide.parse(parser, argv, commands)
     args.json = False
@@ -185,11 +185,11 @@ def run_command(argv):
     ui.stream, ui.color, ui.quiet = io.StringIO(), False, False
     try:
         try:
-            _, code = args.func(args)
+            data, code = args.func(args)
         except (UserError, OSError) as e:
             ui.line("not available: %s" % e)
-            code = 2
-        return ui.stream.getvalue(), code
+            data, code = None, 2
+        return ui.stream.getvalue(), code, data
     finally:
         ui.stream, ui.color, ui.quiet = saved
 

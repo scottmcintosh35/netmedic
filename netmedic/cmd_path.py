@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import dns, kernel, probe
 from .cmd_link import pick_iface
 from .core import UserError, ms, ui
+from .results import Problem
 
 
 def loss_style(loss):
@@ -57,8 +58,8 @@ def route_problems(rows):
         by_metric.setdefault(r["metric"], []).append(r)
     for metric, rs in by_metric.items():
         if len(rs) > 1:
-            out.append(("warn", "%d default routes share metric %d (%s): which one is used is unpredictable"
-                        % (len(rs), metric, ", ".join(r["iface"] or "?" for r in rs)), "Give each one its own metric."))
+            out.append(Problem("warn", "%d default routes share metric %d (%s): which one is used is unpredictable"
+                        % (len(rs), metric, ", ".join(r["iface"] or "?" for r in rs)), "Give each one its own metric.", "ROUTE_AMBIGUOUS"))
     for r in defaults:
         if r["gateway"] and ":" not in r["gateway"] and not r["onlink"]:
             nets = [ipaddress.ip_interface("%s/%d" % (a["address"], a["prefix"])).network
@@ -66,16 +67,16 @@ def route_problems(rows):
             direct = [ipaddress.ip_network(x["dst"]) for x in rows
                       if x["family"] == 4 and x["dst"] != "default" and not x["gateway"] and x["iface"] == r["iface"]]
             if not any(ipaddress.ip_address(r["gateway"]) in n for n in nets + direct):
-                out.append(("bad", "default gateway %s is outside every subnet on %s" % (r["gateway"], r["iface"]),
-                            "The IP address, netmask or gateway setting is wrong."))
+                out.append(Problem("bad", "default gateway %s is outside every subnet on %s" % (r["gateway"], r["iface"]),
+                            "The IP address, netmask or gateway setting is wrong.", "ROUTE_GATEWAY_OUTSIDE"))
     seen = {}
     for a in addrs:
         if a["family"] == 4 and a["prefix"] < 31 and a["scope"] == "global":
             net = ipaddress.ip_interface("%s/%d" % (a["address"], a["prefix"])).network
             for other, iface in seen.items():
                 if iface != a["iface"] and net.overlaps(other):
-                    out.append(("warn", "%s on %s overlaps %s on %s: replies may leave by the wrong interface"
-                                % (net, a["iface"], other, iface), "Use separate subnets, or bond/bridge the two interfaces."))
+                    out.append(Problem("warn", "%s on %s overlaps %s on %s: replies may leave by the wrong interface"
+                                % (net, a["iface"], other, iface), "Use separate subnets, or bond/bridge the two interfaces.", "ROUTE_OVERLAP"))
             seen[net] = a["iface"]
     return out
 
