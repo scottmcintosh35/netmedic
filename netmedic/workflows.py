@@ -77,28 +77,36 @@ def _internet_only(ips):
 
 # --- the network itself --------------------------------------------------------------------------------
 
-def quick_test(service):
-    """Is a saved service there? (works, technical words). One short test, used by the health check."""
-    limit = float(service["timeout"] or settings.current()["timeout"])
+def measure_service(service, pings=3):
+    """One short test of a saved service: {"ok", "words", "ms", "loss", "jitter", "ip"}. ok None: silence, which alone proves nothing."""
+    limit, out = float(service["timeout"] or settings.current()["timeout"]), {"ok": False, "words": "", "ms": None, "loss": None, "jitter": None, "ip": None}
     try:
         if service["type"] == "website":
             r = http_fetch(service["address"], limit, verify="tls" in service["checks"], limit=1 << 16)
             c = results.classify_response(r["status"], asked_for_page=True)
             good = results.accepts(service["expected"], r["status"]) if service["expected"] else c["severity"] == "ok"
-            return good, "status %d%s" % (r["status"], "" if good else ", " + c["label"])
-        ip, port = probe.lookup(service["address"]), service["port"]
+            return dict(out, ok=good, words="status %d%s" % (r["status"], "" if good else ", " + c["label"]), ms=r["total_ms"], ip=r.get("ip"))
+        out["ip"] = ip = probe.lookup(service["address"])
+        port = service["port"]
         if service["type"] == "printer" and not port:
             for port in PRINT_PORTS:
-                if probe.tcp_check(ip, port, limit)["state"] == "open":
-                    return True, "port %d is open" % port
-            return False, "no printing service answers"
+                r = probe.tcp_check(ip, port, limit)
+                if r["state"] == "open":
+                    return dict(out, ok=True, words="port %d is open" % port, ms=r["ms"])
+            return dict(out, words="no printing service answers")
         if port and service.get("protocol") != "udp" and service["type"] != "phone":
             r = probe.tcp_check(ip, port, limit)
-            return r["state"] == "open", "port %d is %s" % (port, r["state"])
-        st = probe.ping(ip, 3, 0.2, min(limit, 2.0))
-        return True if st.received else None, "ping answers" if st.received else "no answer to ping, which alone proves nothing"
+            return dict(out, ok=r["state"] == "open", words="port %d is %s" % (port, r["state"]), ms=r["ms"] if r["state"] == "open" else None)
+        st = probe.ping(ip, pings, 0.2, min(limit, 2.0))
+        return dict(out, ok=True if st.received else None, words="ping answers" if st.received else "no answer to ping, which alone proves nothing", ms=st.avg, loss=st.loss, jitter=st.jitter)
     except (OSError, UserError, dns.DnsError, results.http.client.HTTPException) as e:
-        return False, http_error(e) if isinstance(e, (OSError, results.http.client.HTTPException)) else str(e)
+        return dict(out, words=http_error(e) if isinstance(e, (OSError, results.http.client.HTTPException)) else str(e))
+
+
+def quick_test(service):
+    """Is a saved service there? (works, technical words). Used by the health check."""
+    r = measure_service(service)
+    return r["ok"], r["words"]
 
 
 def check_saved(f, services):
