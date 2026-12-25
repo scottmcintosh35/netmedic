@@ -42,7 +42,7 @@ HIDDEN_COMMANDS = {"web", "completion", "tools", "solve"}
 HIDDEN_OPTIONS = {"help", "json", "no_color", "netns"}
 SAVED = {("capture", "write"): "capture-%s.pcap", ("report", "output"): "report-%s.txt", ("monitor", "log"): "monitor-%s.csv"}
 DROPPED = {("snapshot", "file"), ("report", "output"), ("capture", "max_mb"), ("perf", "idle")}
-MAIN = {"doctor": "offline", "check": "family", "links": "", "ping": "count size", "trace": "tcp udp port asn", "mtr": "count tcp port asn", "arp": "iface", "neigh": "iface",
+SHOWN_FIRST = {"doctor": "offline", "check": "family", "links": "", "ping": "count size", "trace": "tcp udp port asn", "mtr": "count tcp port asn", "arp": "iface", "neigh": "iface",
         "lldp": "iface time", "dhcp": "iface", "port": "udp banner", "sockets": "listening established port", "tcp": "time", "firewall": "rules all",
         "listen": "udp time", "perf": "server udp time", "dns": "server compare trace dnssec", "http": "headers insecure", "tls": "starttls", "snmp": "community",
         "capture": "iface time count write", "watch": "count", "whois": "full", "pcap": "print", "monitor": "time log", "report": "redact offline",
@@ -86,7 +86,7 @@ def fields_of(command, parser):
         if a.dest in HIDDEN_OPTIONS or (command, a.dest) in DROPPED:
             continue
         f = {"dest": a.dest, "label": LABELS.get(a.dest, a.dest.replace("_", " ").capitalize()), "help": (a.help or "").replace("%%", "%").replace("until Ctrl-C", "until you press Stop").replace("default: $NETMEDIC_SNMP_COMMUNITY, or public", "default: public"),
-             "main": not a.option_strings or a.dest in MAIN.get(command, "").split(),
+             "main": not a.option_strings or a.dest in SHOWN_FIRST.get(command, "").split(),
              "positional": not a.option_strings, "default": None, "required": False}
         if isinstance(a, argparse._StoreConstAction) and not isinstance(a, argparse._StoreTrueAction):
             if a.dest in by_dest:                       # -4 and -6 share one field
@@ -402,13 +402,7 @@ class App:
                     argv, _, saved = build_argv(command, {k: v for k, v in given.items() if k in values}, self.folder)
                     title = safe_text(title_of(command, argv, saved, self.folder))
                 new.append({"command": command, "values": values, "title": title})
-            path = os.path.join(self.data, "favorites.json")
-            try:
-                with open(path + ".part", "w", encoding="utf-8") as f:
-                    json.dump(new, f, indent=1)
-                os.replace(path + ".part", path)
-            except OSError as e:
-                raise UserError("cannot save the favorites: %s" % e.strerror)
+            settings.write_json(os.path.join(self.data, "favorites.json"), new)
             self.favorites = new
             return new
 

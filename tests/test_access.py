@@ -45,6 +45,15 @@ class Access(Base):
             job = self.get("/api/jobs/" + job["id"], cookie)
         return job
 
+    def test_the_main_password_has_a_name(self):
+        """It works without a name and with the name "administrator", and its runs belong to that name."""
+        for cookie in (self.cookie, self.sign_in("administrator"), self.sign_in("Administrator")):
+            me = self.get("/api/session", cookie)
+            self.assertEqual((me["name"], me["role"]), ("administrator", "administrator"))
+        self.assertEqual(self.call("POST", "/api/login", {"name": "administrator", "password": "sam long password"})[0], 401)
+        status, data, _ = self.call("POST", "/api/jobs", {"command": "subnet", "values": {"values": "10.0.0.0/30"}}, self.cookie)
+        self.assertEqual((status, json.loads(data)["owner"]), (201, "administrator"))
+
     def test_every_request_is_checked(self):
         service = {"name": "Checked", "type": "host", "address": "127.0.0.1"}
         table = [("GET", "/api/status", None, "sta"), ("GET", "/api/help", None, "sta"), ("GET", "/api/jobs", None, "sta"), ("GET", "/api/commands", None, "ta"), ("GET", "/api/overview", None, "ta"),
