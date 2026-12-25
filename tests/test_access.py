@@ -61,6 +61,10 @@ class Access(Base):
                  ("GET", "/api/files", None, "ta"), ("GET", "/api/files/none.pcap", None, "ta"), ("DELETE", "/api/files/none.pcap", None, "ta"), ("POST", "/api/files/none.pcap", "", "ta"),
                  ("GET", "/api/settings", None, "a"), ("POST", "/api/settings", {}, "a"), ("GET", "/api/services", None, "a"), ("POST", "/api/services", service, "a"), ("DELETE", "/api/services/0123456789ab", None, "a"),
                  ("GET", "/api/accounts", None, "a"), ("POST", "/api/accounts", {"name": "New", "role": "standard", "password": "long enough 1"}, "a"), ("DELETE", "/api/accounts/Nobody", None, "a")]
+        window = {"repeat": "daily", "start": "03:00", "minutes": 30}
+        table += [("GET", "/api/monitor?period=1h", None, "sta"), ("GET", "/api/monitor/series?target=internet&period=1h", None, "sta"), ("GET", "/api/monitor/reports", None, "sta"), ("GET", "/api/baselines", None, "sta"), ("GET", "/api/changes", None, "sta"),
+                  ("DELETE", "/api/baselines/0123456789ab", None, "ta"), ("DELETE", "/api/monitor", None, "a"), ("GET", "/api/alerts", None, "a"), ("POST", "/api/alerts", {}, "a"), ("POST", "/api/alerts/test", {"channel": "email"}, "a"),
+                  ("POST", "/api/alerts/windows", window, "a"), ("DELETE", "/api/alerts/windows/0123456789ab", None, "a"), ("GET", "/api/alerts/x", None, "a")]
         for method, path, body, who in table:
             for letter, cookie in (("s", self.sam), ("t", self.toni), ("a", self.ada)):
                 status = self.call(method, path, body, cookie)[0]
@@ -246,7 +250,7 @@ class Access(Base):
     def test_help(self):
         d = self.get("/api/help", self.sam)
         words = "IP Address, DNS, DHCP, Gateway, Subnet, Router, Switch, Firewall, Port, Latency, Jitter, Packet Loss, Bandwidth, Throughput, MTU, TCP, UDP, TLS, VPN, VLAN, MAC Address".split(", ")
-        self.assertEqual({g["word"] for g in d["glossary"]}, set(words))
+        self.assertEqual({g["word"] for g in d["glossary"]}, set(words) | {"Availability", "Known good baseline", "Maintenance window", "Webhook"})
         self.assertNotIn("tools", d)
         self.assertGreater(len(self.get("/api/help", self.toni)["tools"]), 30)
 
