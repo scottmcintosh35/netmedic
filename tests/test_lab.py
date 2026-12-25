@@ -333,6 +333,15 @@ class Solve(Lab):
         self.assertTrue(all(x["why"] for x in d["health"]["deductions"]) and d["health"]["score"] < 90)
         self.assertGreater(len(d["watched"]["series"]), 10)
 
+    def test_a_silent_router_is_no_interruption(self):
+        """Many routers ignore ping. That must not look like a dropped connection."""
+        sh("ip netns exec r1 sysctl -qw net.ipv4.icmp_echo_ignore_all=1")
+        d, code = self.solve("drops", "--minutes=0.1")
+        self.assertEqual((d["status"], code, [t["name"] for t in d["watched"]["targets"]]), ("healthy", 0, ["Internet", "Name lookup"]), d["root_cause"])
+        self.assertEqual({s["id"]: s["status"] for s in d["stages"]}["gateway"], "healthy")
+        d, code = self.nm("monitor", "--time=4")
+        self.assertEqual(code, 0, d)
+
     def test_website(self):
         d, code = self.solve("website", "https://web.lab/404")
         self.assertEqual((d["root_cause"]["code"], code), ("WEB_NOT_FOUND", 1))

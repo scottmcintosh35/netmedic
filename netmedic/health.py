@@ -79,4 +79,4 @@ def score(findings, measured, offline=False, limits=None):
         deductions.append({"part": "Limit", "points": round(exact - limit, 1), "why": "with this failure the score can be at most %d: %s" % (limit, (down or bad)["text"])})
         exact = limit
     value = int(round(max(0.0, exact)))
-    return {"score": value, "grade": "good" if value >= 90 and not problems else "fair" if value >= 50 else "poor", "deductions": deductions, "untested": untested, "tested_weight": weight, "applicable_weight": whole}
+    return {"score": value, "grade": "good" if value >= 90 and not any(lost >= 0.4 for lost, _ in parts.values()) else "fair" if value >= 50 else "poor", "deductions": deductions, "untested": untested, "tested_weight": weight, "applicable_weight": whole}

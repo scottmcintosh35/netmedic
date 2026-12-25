@@ -135,11 +135,22 @@ def watch(targets, interval, duration=None, fail_after=2, writer=None, on_round=
     return data, stopped
 
 
+def router():
+    """(address of the router, does it ignore ping although it is there?). Watching such a router would only report false outages."""
+    gw = next((r["gateway"] for r in kernel.routes() if r["dst"] == "default" and r["gateway"]), None)
+    if not gw or probe.ping(gw, 3, 0.2, 1.0).received:
+        return gw, False
+    n = kernel.neighbour(gw)
+    return gw, bool(n and n["mac"] and n["state"] not in ("FAILED", "INCOMPLETE"))
+
+
 def default_targets():
     """Near to far, so that an outage can be blamed on one part of the way."""
     s = settings.current()
-    gw = next((r["gateway"] for r in kernel.routes() if r["dst"] == "default" and r["gateway"]), None)
-    return ([gw] if gw else []) + ([] if s["offline"] else [s["internet_targets"][0], "dns:" + s["test_name"]])
+    gw, silent = router()
+    if silent:
+        ui.item("info", "the router %s ignores ping, so it is not watched" % gw)
+    return ([gw] if gw and not silent else []) + ([] if s["offline"] else [s["internet_targets"][0], "dns:" + s["test_name"]])
 
 
 def show_watched(data, seconds):

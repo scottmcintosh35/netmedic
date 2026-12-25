@@ -151,17 +151,17 @@ def slow(f, args):
     doctor(f, c["offline"], c["internet"], c["port"], c["name"], c["portal_url"], c["ntp"], parts, pings=50, planned=True)
     if f.has("GATEWAY_OK", "GATEWAY_LOSS", "GATEWAY_SLOW", "GATEWAY_SILENT", "INTERNET_OK", "INTERNET_SLOW", "INTERNET_LOSS"):
         f.step("stable")
-        observe(f, near_to_far(silent=f.has("GATEWAY_SILENT")), 20, s)
+        gw = next((r["gateway"] for r in kernel.routes() if r["dst"] == "default" and r["gateway"]), None)
+        observe(f, near_to_far(None if f.has("GATEWAY_SILENT") else gw), 20, s)
     return {"good": ("The connection is fast enough", "Delay, lost data, name lookup and stability are all in the normal range from this server."), "scored": True}
 
 
 # --- watching for a while --------------------------------------------------------------------------------
 
-def near_to_far(silent=False):
+def near_to_far(gw):
     """[(what it is called, monitor target, stage)] so that an interruption can be blamed on one part of the way."""
     s = settings.current()
-    gw = next((r["gateway"] for r in kernel.routes() if r["dst"] == "default" and r["gateway"]), None)
-    out = [("Router", gw, "gateway")] if gw and not silent else []
+    out = [("Router", gw, "gateway")] if gw else []
     if not s["offline"]:
         out.append(("Internet", s["internet_targets"][0], "internet"))
         if dns.resolvers() and dns.permitted(dns.resolvers()[0][0]):
@@ -219,7 +219,9 @@ def thin(series, step):
 
 
 def drops(f, args):
-    targets, service = near_to_far(), args.saved
+    gw, silent = cmd_history.router()
+    targets, service = near_to_far(None if silent else gw), args.saved
+    beyond = len(targets)
     if service or args.target:
         place = service["address"] if service else args.target
         host, port, scheme, _ = split_target(place, service["port"] if service else None)
@@ -232,8 +234,11 @@ def drops(f, args):
         raise UserError("there is no router and nothing else to watch on this server")
     seconds = int(args.minutes * 60)
     f.plan([("watch", "Watching the connection for %g minute%s" % (args.minutes, "" if args.minutes == 1 else "s"), None)])
-    f.path = ["host", "local", "gateway"] + ([] if settings.current()["offline"] else ["internet", "dns"]) + (["destination"] if len(targets) > 3 or service or args.target else [])
+    f.path = ["host", "local", "gateway"] + ([] if settings.current()["offline"] else ["internet", "dns"]) + (["destination"] if len(targets) > beyond else [])
     f.step("watch")
+    if silent:
+        f.add("info", "the router %s is present but ignores ping, so it is not watched" % gw, code="GATEWAY_SILENT")
+        f.passed("gateway", "The router is there; it ignores ping")
     observe(f, targets, seconds, settings.current())
     if f.has("STABLE_OK", "STABLE_SHORT"):
         f.passed("local", "Tests passed through it")
