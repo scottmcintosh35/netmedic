@@ -21,14 +21,35 @@ jobs:
       - name: Try the oldest and newest supported Python
         run: |
           for v in 3.8 3.14; do
-            docker run --rm -v "$PWD:/src:ro" -w /src -e PYTHONDONTWRITEBYTECODE=1 python:$v-slim sh -ec "python tests/test_unit.py; python tests/test_results.py; python tests/test_web.py; python tests/test_access.py; python tests/test_ui.py" &
+            docker run --rm -v "$PWD:/src:ro" -w /src -e PYTHONDONTWRITEBYTECODE=1 python:$v-slim sh -ec "python tests/test_unit.py; python tests/test_results.py; python tests/test_web.py; python tests/test_access.py; python tests/test_monitor.py; python tests/test_ui.py" &
             pids="$pids $!"
           done
           for p in $pids; do wait $p; done
       - name: Break private test networks and require the right diagnosis
         run: sudo env PYTHONDONTWRITEBYTECODE=1 python3 tests/run.py
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Click through every page in a real browser
+        env:
+          SCREENSHOTS: ${{ runner.temp }}/pages
+        run: |
+          google-chrome --version && node --version
+          (node tests/browser.mjs '!every page' > flows.txt 2>&1 || echo failed >> flows.txt) &
+          (node tests/browser.mjs 'every page' > pages.txt 2>&1 || echo failed >> pages.txt) &
+          wait
+          cat flows.txt pages.txt
+          ! grep -qx failed flows.txt pages.txt
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: pages
+          path: ${{ runner.temp }}/pages
+          retention-days: 7
   image:
-    needs: test
+    needs: [test, browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -50,6 +71,8 @@ jobs:
           docker exec netmedic netmedic firewall
           docker exec netmedic netmedic arp "$(ip route show default | awk '{print $3; exit}')"
           docker compose down -v
+      - name: Keep the history when the container is replaced
+        run: sh tests/persistence.sh ghcr.io/scottmcintosh35/netmedic:latest
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
