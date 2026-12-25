@@ -2,7 +2,7 @@
 
 usage: lab_services.py internet CERT KEY MODE    DNS, HTTP, HTTPS, NTP, SNMP (MODE: ok, portal, servfail, nodns)
        lab_services.py dhcp IFACE SERVER_IP OFFER_IP ROUTER
-       lab_services.py lldp IFACE
+       lab_services.py lldp IFACE [NAME]
 """
 import http.server
 import socket
@@ -170,12 +170,12 @@ def dhcp(iface, server, offer, router):
         s.sendto(head + opts, ("255.255.255.255", 68))
 
 
-def lldp(iface):
+def lldp(iface, name="core-sw\x1b[31m"):
     s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
     s.bind((iface, 0))
     t = lambda k, v: struct.pack("!H", k << 9 | len(v)) + v
     f = bytes.fromhex("0180c200000e02000000aa0188cc") + t(1, b"\x04\x02\0\0\0\xaa\x01") + t(2, b"\x05Gi1/0/24") + t(3, b"\0\x78")
-    f += t(4, b"Office uplink") + t(5, b"core-sw\x1b[31m") + t(8, b"\x05\x01\x0a\0\0\x02\x02\0\0\0\x01\0") + t(127, b"\0\x80\xc2\x01\0\x2a") + t(0, b"")
+    f += t(4, b"Office uplink") + t(5, name.encode()) + t(8, b"\x05\x01\x0a\0\0\x02\x02\0\0\0\x01\0") + t(127, b"\0\x80\xc2\x01\0\x2a") + t(0, b"")
     while True:
         s.send(f)
         time.sleep(0.5)

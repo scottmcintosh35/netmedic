@@ -6,7 +6,7 @@ import shlex
 import signal
 import sys
 
-from . import cmd_app, cmd_capture, cmd_history, cmd_link, cmd_path, cmd_transport, diagnose, web
+from . import cmd_app, cmd_capture, cmd_history, cmd_link, cmd_path, cmd_transport, diagnose, guide, web
 from .core import VERSION, UserError, dump_json, have, is_root, read_file, ui
 
 GROUPS = [("Diagnose", "start here"), ("Link", "cable, switch, ARP, DHCP"), ("Path", "routing, latency, loss, MTU"),
@@ -79,7 +79,7 @@ def cmd_completion(args):
     return {}, 0
 
 
-class Formatter(argparse.HelpFormatter):
+class Formatter(guide.Formatter):
     def __init__(self, prog):
         super().__init__(prog, max_help_position=30, width=min(110, max(70, int(os.environ.get("COLUMNS") or 100))))
 
@@ -87,7 +87,7 @@ class Formatter(argparse.HelpFormatter):
 def build_parser():
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument("-j", "--json", action="store_true", default=argparse.SUPPRESS, help="machine-readable output")
-    shared.add_argument("--no-color", action="store_true", default=argparse.SUPPRESS)
+    shared.add_argument("--no-color", action="store_true", default=argparse.SUPPRESS, help="plain text")
     shared.add_argument("--netns", metavar="NAME", default=argparse.SUPPRESS, help="run inside this network namespace (root)")
     parser = argparse.ArgumentParser(prog="netmedic", parents=[shared], formatter_class=Formatter, add_help=False)
     parser.add_argument("-h", "--help", action="store_true")
@@ -96,7 +96,8 @@ def build_parser():
     commands = {}
 
     def add(name, group, text, func):
-        p = sub.add_parser(name, help=text, description=text[0].upper() + text[1:] + ".", parents=[shared], formatter_class=Formatter)
+        p = sub.add_parser(name, help=text, description=text[0].upper() + text[1:] + ("" if text.endswith("?") else ".") + "\n\n" + guide.GUIDE[name]["about"],
+                           epilog=guide.epilog(name), parents=[shared], formatter_class=Formatter)
         p.set_defaults(func=func)
         commands[name] = {"group": group, "help": text, "parser": p}
         return p
@@ -107,6 +108,8 @@ def build_parser():
     web.register(add)
     add("tools", "Help", "which other network tools are installed here", cmd_tools)
     add("completion", "Help", "print bash completion", cmd_completion)
+    for name, c in commands.items():
+        guide.explain_options(name, c["parser"])
     return parser, commands
 
 

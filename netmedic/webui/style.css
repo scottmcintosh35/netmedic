@@ -94,6 +94,35 @@ td.mono, td.num { white-space: nowrap; }
 .chip.bad { background: var(--bad-soft); color: var(--bad); }
 .chip.run { background: var(--accent-soft); color: var(--accent); }
 
+.star { font-size: 14px; }
+.star:not([aria-label]) { padding: 4px 12px; min-height: 34px; }
+.star[aria-label] { border-color: transparent; background: none; font-size: 21px; line-height: 1; padding: 0; width: 38px; color: var(--dim); }
+.star[aria-pressed="true"] { color: var(--warn); }
+.star:hover { color: var(--warn); }
+td.narrow { width: 1%; white-space: nowrap; }
+td.narrow, td.narrow ~ td { vertical-align: middle; }
+td.narrow .star { min-height: 0; }
+tr:last-child td.narrow:last-child, td.narrow:last-child { padding-right: 0; }
+.note { color: var(--dim); font-weight: 400; margin-left: 10px; font-size: 14px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 22px 32px; }
+.cards article { display: grid; gap: 4px; align-content: start; }
+.cards h3 { font-size: 16px; }
+.cards p { font-size: 14px; }
+.intro { display: grid; gap: 8px; max-width: 78ch; }
+.lead { font-size: 17px; }
+code { font: 13px/1.5 var(--mono); overflow-wrap: anywhere; }
+.examples { list-style: none; margin: 0; padding: 0; }
+.examples li { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+.examples li:last-child { padding-bottom: 0; }
+.examples code { color: var(--dim); }
+.two { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 22px 40px; }
+.two ul { margin: 8px 0 0; padding-left: 20px; }
+.two li { margin-bottom: 5px; }
+.terms { margin: 8px 0 0; }
+.terms dt { font-weight: 600; }
+.terms dd { margin: 0 0 9px; color: var(--dim); }
+.sample { display: grid; background: var(--sunken); border: 1px dashed var(--line); border-radius: 8px; padding: 14px; min-width: 0; }
+
 .out { gap: 10px; }
 .out h2 { margin-top: 12px; }
 .out h2:first-child { margin-top: 0; }
@@ -136,5 +165,8 @@ td.mono, td.num { white-space: nowrap; }
   .brand { flex: 1; }
   #main { padding: 18px 14px 50px; }
   .panel { padding: 14px; }
+  .cards { grid-template-columns: minmax(0, 1fr); }
+  .favorites td.dim { display: none; }
+  .favorites td.mono { white-space: normal; overflow-wrap: anywhere; }
 }
 @media (max-width: 420px) { #top { gap: 4px; padding-inline: 8px; } #top button { padding-inline: 8px; } }

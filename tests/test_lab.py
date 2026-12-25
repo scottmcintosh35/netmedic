@@ -8,6 +8,7 @@
 It runs in private user, mount and network namespaces: no root is needed and the real
 network of this machine is never touched.   python3 tests/test_lab.py [-v] [Test.test_name]
 """
+import atexit
 import json
 import os
 import shutil
@@ -559,15 +560,15 @@ class Packets(Lab):
 
 class History(Lab):
     def test_monitor_catches_outage(self):
-        p = self.spawn("client", sys.executable, TOOL, "monitor", "192.168.50.1", "1.1.1.1:443", "dns:web.lab", "-t", "0.3", "--time", "12",
+        p = self.spawn("client", sys.executable, TOOL, "monitor", "192.168.50.1", "1.1.1.1:443", "dns:web.lab", "web.lab:443", "-t", "0.3", "--time", "14",
                        "--json", "-l", self.tmp + "/m.csv")
         time.sleep(2)
         sh("ip -n r1 link set wan down")
-        time.sleep(4)
+        time.sleep(6)
         sh("ip -n r1 link set wan up && ip -n r1 route add default via 10.0.12.2")
         d = json.loads(p.stdout.read())
-        self.assertEqual([len(t["outages"]) for t in d["targets"]], [0, 1, 1], d)
-        self.assertTrue(3 < d["targets"][1]["outages"][0]["seconds"] < 9, d)
+        self.assertEqual([len(t["outages"]) for t in d["targets"]], [0, 1, 1, 1], d)              # dead DNS must not hide the outage of a name
+        self.assertTrue(5 < d["targets"][1]["outages"][0]["seconds"] < 11, d)
         self.assertIn("lies beyond it", d["note"])
         self.assertGreater(len(open(self.tmp + "/m.csv").readlines()), 10)
 
@@ -598,13 +599,14 @@ class History(Lab):
         self.assertNotIn("2600:50::10", text)
 
 
-if __name__ == "__main__":
+def enter(path, flags="-Urnm"):
+    """Start `path` again in private namespaces; there, set up /run and resolv.conf that nothing outside can see."""
     if os.environ.get("_LAB") != "1":
         os.environ["_LAB"] = "1"
-        os.execvp("unshare", ["unshare", "-Urnm", sys.executable, os.path.abspath(__file__)] + sys.argv[1:])
-    # Private /run and resolv.conf: nothing below is visible outside this namespace.
+        os.execvp("unshare", ["unshare", flags, sys.executable, os.path.abspath(path)] + sys.argv[1:])
     fd, resolv = tempfile.mkstemp()
     os.close(fd)
+    atexit.register(os.unlink, resolv)
     real = os.path.realpath("/etc/resolv.conf")
     if real.startswith("/run/"):
         sh("mount -t tmpfs tmpfs /run && mkdir -p %s && touch %s" % (os.path.dirname(real), real))
@@ -612,7 +614,8 @@ if __name__ == "__main__":
         sh("mount -t tmpfs tmpfs /run")
     sh("mkdir -p /run/netns && mount --bind %s /etc/resolv.conf && ip link set lo up" % resolv)
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(1))
-    try:
-        unittest.main(verbosity=2)
-    finally:
-        os.unlink(resolv)
+
+
+if __name__ == "__main__":
+    enter(__file__)
+    unittest.main(verbosity=2)

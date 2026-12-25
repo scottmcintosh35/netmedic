@@ -28,12 +28,15 @@ Netmedic diagnoses the machine it runs on, so deploy it on the **Linux** server 
 | `NETMEDIC_PASSWORD` | made up | Left empty, a password is made up at the first start and printed in the container log. |
 | `NETMEDIC_PORT` | `8787` | Choose another one if this port is taken. |
 | `NETMEDIC_BIND` | `0.0.0.0` | One address of the server, to listen only there. |
-| `NETMEDIC_VERSION` | `latest` | For example `1.1.0`, to stay on one version. |
+| `NETMEDIC_VERSION` | `latest` | For example `1.2.0`, to stay on one version. |
 | `TZ` | `UTC` | Time zone of the times in the output, for example `America/Chicago`. |
 
 To update, open the stack and choose **Pull and redeploy** (or **Update the stack** with **Re-pull image**).
 Captures, reports and snapshots are kept in the `data` volume. Without Portainer: `docker compose up -d`.
 The command line is there too: `docker exec -it netmedic netmedic doctor`.
+
+In the browser, press ☆ to keep a tool in your favorites, or after a run to keep it with everything filled in. Favorites
+are stored on the server, so they are the same on every computer and phone.
 
 ### Keep it private
 
@@ -93,7 +96,8 @@ failure is usually the cause of the later ones, so that is the one it tells you 
 | Somebody sent a capture | `netmedic pcap FILE` |
 | Open a ticket | `sudo netmedic report --redact` |
 
-`netmedic` with `-h` lists every command, and `netmedic COMMAND -h` its options.
+`netmedic` with `-h` lists every command. `netmedic COMMAND -h` explains one: what it does, when to use it, how to read
+the result, and examples. The browser shows the same, with a sample result for every tool.
 Also included: `links` `watch` `neigh` `route` `trace` `subnet` `sockets` `tcp` `ntp` `whois` `capture` `cheat` `tools` `web`.
 
 ## Good to know
@@ -120,6 +124,7 @@ Also included: `links` `watch` `neigh` `route` `trace` `subnet` `sockets` `tcp` 
 ```sh
 sh build.sh                 # makes dist/netmedic
 python3 tests/run.py        # everything, in parallel; or: python3 tests/run.py Doctor
+python3 tests/make_samples.py   # record the sample results again, after changing what a tool prints
 ```
 
 `tests/test_lab.py` builds a client, a switch, two routers and a fake internet in private network namespaces, breaks

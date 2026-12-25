@@ -7,8 +7,10 @@ import json
 import os
 import re
 import socket
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
 
 from . import dns, kernel, probe
 from .cmd_app import http_error, http_fetch
@@ -18,10 +20,29 @@ from .core import VERSION, UserError, dump_json, human_time, read_file, ui
 
 # --- monitor ------------------------------------------------------------------------------
 
+def lookup_soon(host, limit=2.0):
+    """probe.lookup, but give up early: the system may take 10 s or more over dead DNS servers, and one
+    waiting target would hold up the whole round and hide a short outage of all the others."""
+    result = {}
+
+    def find():
+        try:
+            result["ip"] = probe.lookup(host)
+        except (OSError, UserError) as e:
+            result["error"] = e
+    t = threading.Thread(target=find, daemon=True)
+    t.start()
+    t.join(limit)
+    if "ip" in result:
+        return result["ip"]
+    raise result.get("error") or UserError("cannot resolve %s: no answer from DNS" % host)
+
+
 def parse_check(text):
     """A monitor target -> (label, function returning (ok, ms, detail))."""
     if text.startswith(("http://", "https://")):
         def web():
+            lookup_soon(urlsplit(text).hostname or "")
             t = http_fetch(text, 5.0)
             return t["status"] < 400, t["total_ms"], "HTTP %d" % t["status"]
         return web
@@ -38,7 +59,7 @@ def parse_check(text):
     host, port = probe.parse_target(text)
 
     def reach():
-        ip = probe.lookup(host)
+        ip = lookup_soon(host)
         if port:
             r = probe.tcp_check(ip, port, 2.0)
             return r["state"] == "open", r["ms"], r["state"]

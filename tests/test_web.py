@@ -69,6 +69,55 @@ class Arguments(unittest.TestCase):
             self.assertTrue(any(a.endswith("=" + os.path.join(self.dir, saved)) for a in argv), argv)
 
 
+class Guide(unittest.TestCase):
+    """The explanations and examples have to stay true to the commands."""
+
+    def test_every_command_and_option_is_explained(self):
+        from netmedic import guide
+        from netmedic.cli import build_parser
+        parser, commands = build_parser()
+        self.assertEqual(set(guide.GUIDE), set(commands))
+        for name, c in commands.items():
+            for a in c["parser"]._actions:
+                self.assertTrue(a.help or a.dest == "family", "%s: %s has no help" % (name, a.dest))
+            text = c["parser"].format_help()
+            self.assertIn("examples:", text)
+            self.assertNotRegex(text, r"[{]gateway|[{]iface|[?][.]")
+        for key in guide.OPTIONS:
+            command, _, dest = key.rpartition(".")
+            self.assertTrue(any(a.dest == dest for n in ([command] if command else commands) for a in commands[n]["parser"]._actions), "%s explains nothing" % key)
+
+    def test_every_example_runs_from_the_form(self):
+        """An example gives the same command in the browser as on the command line."""
+        import shlex
+        from netmedic import guide
+        from netmedic.cli import build_parser
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "x.pcap"), "w").close()
+            for c in web.describe_commands()["commands"]:
+                self.assertTrue(c["examples"] and c["about"] and c["sample"], c["name"])
+                for x in c["examples"]:
+                    values = {k: v.format(**guide.TYPICAL) if isinstance(v, str) else v for k, v in x["values"].items()}
+                    if c["name"] == "pcap":
+                        values["file"] = "x.pcap"
+                    argv, env, _ = web.build_argv(c["name"], values, d)
+                    got = vars(build_parser()[0].parse_args(argv))
+                    if env:
+                        got["community"] = env["NETMEDIC_SNMP_COMMUNITY"]
+                    want = vars(build_parser()[0].parse_args(shlex.split(x["run"].format(**guide.TYPICAL))))
+                    for k in want:
+                        if k not in ("file", "old", "new", "write", "log", "output", "max_mb", "func"):
+                            self.assertEqual(got[k], want[k], (x["run"], k))
+
+    def test_filters_in_examples(self):
+        from netmedic import guide
+        from netmedic.cli import build_parser
+        from netmedic.cmd_capture import compile_filter
+        for name in ("capture", "pcap"):
+            for run, _ in guide.GUIDE[name]["examples"]:
+                compile_filter(build_parser()[0].parse_args(run.split()).filter)
+
+
 class Server(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -124,7 +173,7 @@ class Server(unittest.TestCase):
         return [json.loads(x) for x in re.findall(rb"^data: (.*)$", data, re.M)]
 
     def test_nothing_without_signing_in(self):
-        for method, path in (("GET", "/api/commands"), ("GET", "/api/overview"), ("GET", "/api/jobs"), ("POST", "/api/jobs"), ("GET", "/api/files"),
+        for method, path in (("GET", "/api/commands"), ("GET", "/api/favorites"), ("POST", "/api/favorites"), ("GET", "/api/overview"), ("GET", "/api/jobs"), ("POST", "/api/jobs"), ("GET", "/api/files"),
                              ("GET", "/api/files/x.pcap"), ("DELETE", "/api/files/x.pcap"), ("POST", "/api/files/x.pcap"), ("GET", "/api/jobs/0123456789abcdef/events")):
             for cookie in (None, "netmedic_session=" + "a" * 43):
                 self.assertEqual(self.call(method, path, {} if method == "POST" else None, cookie)[0], 401, path)
@@ -186,6 +235,31 @@ class Server(unittest.TestCase):
         self.assertEqual(self.events("pcap", {"file": "up.pcap"})[-1]["t"], "done")
         self.assertEqual(self.call("DELETE", "/api/files/up.pcap", None, self.cookie)[0], 200)
         self.assertEqual(self.call("GET", "/api/files/up.pcap", cookie=self.cookie)[0], 404)
+
+    def test_favorites(self):
+        def star(on=True, command="ping", **values):
+            status, data, _ = self.call("POST", "/api/favorites", {"command": command, "values": values, "on": on}, self.cookie)
+            return status, json.loads(data)
+        self.assertEqual(star()[0], 200)
+        self.assertEqual(star(targets="192.0.2.1", count="50", df=False)[0], 200)
+        self.assertEqual(star(targets="192.0.2.1", count="50")[0], 200)              # twice is still once
+        _, all_ = star(command="snmp", target="192.0.2.2", community="hidden")
+        self.assertEqual([f["title"] for f in all_], ["ping", "ping 192.0.2.1 --count=50", "snmp 192.0.2.2"])
+        with open(os.path.join(self.dir, "favorites.json")) as f:
+            self.assertNotIn("hidden", f.read())
+        self.assertEqual(len(web.App(PASSWORD, self.dir).favorites), 3)                # they survive a restart
+        self.assertEqual(star(command="capture", write=True, time="5")[1][-1]["title"], "capture --time=5 --write")
+        for bad in (dict(command="web"), dict(command="nope"), dict(command=["x"]), dict(targets="--json"), dict(targets="a", x="1"), dict(on="yes")):
+            self.assertEqual(star(**bad)[0], 400, bad)
+        self.assertEqual([f["title"] for f in star(False)[1]][0], "ping 192.0.2.1 --count=50")
+        self.assertEqual(json.loads(self.call("GET", "/api/favorites", cookie=self.cookie)[1]), star(False)[1])
+
+    def test_damaged_favorites_do_not_stop_the_start(self):
+        for text in ("", "{", "7", "[1]", '[{"command": "ping"}]', '[{"command": "gone", "values": {}, "title": "gone"}]'):
+            with tempfile.TemporaryDirectory() as d:
+                with open(d + "/favorites.json", "w") as f:
+                    f.write(text)
+                self.assertEqual(web.App(PASSWORD, d).favorites, [])
 
     def test_sign_out(self):
         cookie = self.sign_in()

@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/netmedic" dist
-cp -r netmedic/*.py netmedic/webui "$stage/netmedic/"
+cp -r netmedic/*.py netmedic/samples.json netmedic/webui "$stage/netmedic/"
 cp netmedic/__main__.py "$stage/__main__.py"
 python3 -m zipapp "$stage" -c -p '/usr/bin/env python3' -o dist/netmedic
 chmod 755 dist/netmedic

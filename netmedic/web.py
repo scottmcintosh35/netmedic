@@ -25,7 +25,7 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import dns, kernel
+from . import dns, guide, kernel
 from .core import VERSION, UserError, ui
 
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
@@ -53,7 +53,7 @@ LABELS = {"iface": "Interface", "df": "Do not fragment", "tos": "ToS", "ttl": "T
           "write": "Save as a Wireshark file", "output": "Save", "log": "Save every result as CSV", "file": "Capture file",
           "ntp": "NTP server", "internet": "Internet test addresses", "name": "Name", "once": "Exit after this many tests", "starttls": "STARTTLS"}
 MAX_JOBS, KEEP_JOBS, MAX_EVENTS, MAX_SECONDS = 12, 40, 20000, 24 * 3600
-MAX_UPLOAD, MAX_STORE = 200 << 20, 2 << 30
+MAX_UPLOAD, MAX_STORE, MAX_FAVORITES = 200 << 20, 2 << 30, 100
 FILE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$")
 
 
@@ -62,10 +62,14 @@ FILE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$")
 def describe_commands():
     from .cli import GROUPS, build_parser
     _, commands = build_parser()
+    samples = json.loads(pkgutil.get_data("netmedic", "samples.json").decode())
     out = []
     for name, c in commands.items():
         if name not in HIDDEN_COMMANDS:
-            out.append({"name": name, "group": c["group"], "help": c["help"], "fields": fields_of(name, c["parser"])})
+            g, fields = guide.GUIDE[name], fields_of(name, c["parser"])
+            examples = [{"run": run, "text": text, "values": guide.form_values(c["parser"], run, fields)} for run, text in g["examples"]]
+            out.append({"name": name, "group": c["group"], "help": c["help"].replace(" (root)", ""), "fields": fields, "about": g["about"], "when": g["when"],
+                        "read": g["read"], "examples": examples, "sample": samples.get(name)})
     return {"groups": [{"name": g, "note": n} for g, n in GROUPS], "commands": out}
 
 
@@ -183,13 +187,21 @@ def build_argv(command, values, folder):
     return [command] + options + (["--"] + positionals if positionals else []), env, saved
 
 
+def title_of(command, argv, saved, folder):
+    """How a run is called on the page: like the command line, target first, without the server's folders."""
+    split = argv.index("--") if "--" in argv else len(argv)
+    words = argv[split + 1:] + [a for a in argv[1:split] if not a.startswith("--max-mb=")]
+    text = " ".join([command] + [a.replace(folder + os.sep, "") for a in words])
+    return text.replace("=" + saved, "") if saved else text
+
+
 # --- running commands --------------------------------------------------------------------------------
 
 class Job:
-    def __init__(self, command, argv, env, saved, folder):
+    def __init__(self, command, argv, env, saved, folder, values):
         self.id = secrets.token_hex(8)
         self.command, self.saved, self.started, self.ended, self.code = command, saved, time.time(), None, None
-        self.title = " ".join([command] + [a.replace(folder + os.sep, "") for a in argv[1:] if a != "--"])
+        self.title, self.values = title_of(command, argv, None, folder), values
         self.events, self.stopped = [], False
         self.changed = threading.Condition()
         script = os.path.abspath(sys.argv[0])
@@ -246,7 +258,12 @@ class Job:
     def summary(self):
         verdict = next((e["text"] for e in reversed(self.events) if e["t"] == "item" and e["severity"] in ("bad", "warn", "ok")), None)
         return {"now": time.time(), "id": self.id, "command": self.command, "title": self.title, "started": self.started, "ended": self.ended,
-                "code": self.code, "stopped": self.stopped, "file": self.saved, "verdict": verdict if self.ended else None}
+                "code": self.code, "stopped": self.stopped, "file": self.saved, "values": self.values, "verdict": verdict if self.ended else None}
+
+
+def without_secrets(command, values):
+    """Form values that may be stored and shown again."""
+    return {k: v for k, v in values.items() if not (command == "snmp" and k == "community") and v not in (None, "", False)}
 
 
 class App:
@@ -260,6 +277,40 @@ class App:
         self.sessions, self.failures, self.jobs = {}, {}, {}
         self.lock = threading.Lock()
         self.commands = describe_commands()
+        self.favorites = self._load_favorites()
+
+    def _load_favorites(self):
+        try:
+            with open(os.path.join(self.data, "favorites.json"), encoding="utf-8") as f:
+                known = {c["name"] for c in self.commands["commands"]}
+                return [{"command": x["command"], "values": dict(x["values"]), "title": str(x["title"])} for x in json.load(f) if x["command"] in known]
+        except (OSError, ValueError, KeyError, TypeError):
+            return []
+
+    def star(self, command, values, on):
+        """Add or remove a favorite: a tool (no values), or a tool with everything filled in."""
+        if not isinstance(values, dict) or not isinstance(on, bool) or command not in [c["name"] for c in self.commands["commands"]]:
+            raise UserError("bad request")
+        values = without_secrets(command, values)
+        with self.lock:
+            new = [f for f in self.favorites if (f["command"], f["values"]) != (command, values)]
+            if on:
+                if len(new) >= MAX_FAVORITES:
+                    raise UserError("there are already %d favorites; remove one first" % MAX_FAVORITES)
+                title = command
+                if values:
+                    argv, _, saved = build_argv(command, values, self.folder)
+                    title = title_of(command, argv, saved, self.folder)
+                new.append({"command": command, "values": values, "title": title})
+            path = os.path.join(self.data, "favorites.json")
+            try:
+                with open(path + ".part", "w", encoding="utf-8") as f:
+                    json.dump(new, f, indent=1)
+                os.replace(path + ".part", path)
+            except OSError as e:
+                raise UserError("cannot save the favorites: %s" % e.strerror)
+            self.favorites = new
+            return new
 
     def login(self, password, address):
         """A session token, None for a wrong password, or the seconds to wait after too many tries."""
@@ -296,7 +347,7 @@ class App:
         with self.lock:
             if sum(j.ended is None for j in self.jobs.values()) >= MAX_JOBS:
                 raise UserError("%d commands are already running; stop one first" % MAX_JOBS)
-            job = Job(command, argv, env, saved, self.folder)
+            job = Job(command, argv, env, saved, self.folder, without_secrets(command, values))
             self.jobs[job.id] = job
             done = [j for j in self.jobs.values() if j.ended]
             for old in sorted(done, key=lambda j: j.started)[:max(0, len(self.jobs) - KEEP_JOBS)]:
@@ -437,6 +488,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._json({"ok": True}, extra=(("Set-Cookie", "netmedic_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"),))
         if get and path == "/api/commands":
             return self._json(app.commands)
+        if get and path == "/api/favorites":
+            return self._json(app.favorites)
+        if self.command == "POST" and path == "/api/favorites":
+            r = self._request_json()
+            return self._json(app.star(r.get("command"), r.get("values", {}), r.get("on")))
         if get and path == "/api/overview":
             return self._json(app.overview())
         if get and path == "/api/jobs":
