@@ -265,7 +265,8 @@ def neighbours():
         if label == "NOARP" or ipaddress.ip_address(ip).is_multicast:
             continue
         out.append({"ip": ip, "mac": _mac(a[2]) if len(a.get(2, b"")) == 6 else None,
-                    "iface": names.get(index, str(index)), "state": label, "router": bool(flags & 0x80)})
+                    "iface": names.get(index, str(index)), "state": label, "router": bool(flags & 0x80),
+                    "confirmed": struct.unpack_from("=I", a[3])[0] / float(os.sysconf("SC_CLK_TCK")) if len(a.get(3, b"")) >= 4 else None})     # seconds since it was last heard
     return out
 
 

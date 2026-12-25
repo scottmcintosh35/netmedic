@@ -205,6 +205,16 @@ class Doctor(Lab):
         sh("ip netns exec r2 tc qdisc add dev wan root netem loss 50%")
         self.doctor("packet loss to the internet")
 
+    def test_router_switched_off(self):
+        """The address table still knows the router for up to a minute. That must not pass for a router that only ignores ping."""
+        self.warm()
+        sh("ip -n sw link set p2 down")
+        self.doctor("gateway 192.168.50.1 does not answer ARP")
+
+    def test_router_that_ignores_ping(self):
+        sh("ip netns exec r1 sysctl -qw net.ipv4.icmp_echo_ignore_all=1")
+        self.assertIn("is present but ignores ping", self.doctor())
+
     def test_provider_down(self):
         sh("ip -n r1 route del default")
         texts = self.doctor("nothing on the internet answers")
@@ -441,6 +451,96 @@ class Solve(Lab):
         seen = [(e["id"], e["state"]) for e in events if e["t"] == "step"]
         self.assertEqual(seen, [(s["id"], state) for s in steps for state in ("running", "done")])
         self.assertEqual(code, 0)
+
+
+class Watch(Lab):
+    """The monitoring, with the same faults: what it notices, what it blames, and how many messages that makes."""
+    SHOP = "9.9.9.9"                                                                   # a public address, but inside the lab: WEB is one for documentation, which never counts as the internet
+
+    def setUp(self):
+        super().setUp()
+        sh("ip -n inet addr add %s/32 dev lo" % self.SHOP)
+        self.data = tempfile.mkdtemp(dir=self.tmp)
+
+    def watch(self):
+        from netmedic import profiles
+        profiles.save(self.data, {"name": "Shop", "type": "tcp", "address": self.SHOP, "port": 443})
+        self.now = {}
+        p = self.spawn("client", sys.executable, os.path.join(HERE, "lab_watch.py"), self.data)
+
+        def read():
+            for line in p.stdout:
+                self.now = json.loads(line)
+        threading.Thread(target=read, daemon=True).start()
+        self.until(lambda d: set(d["parts"].values()) == {"healthy"} and len(d["parts"]) == 4)
+
+    def until(self, what, seconds=25):
+        end = time.time() + seconds
+        while time.time() < end:
+            d = self.now
+            if d and what(d):
+                return d
+            time.sleep(0.2)
+        self.fail("not within %d s: %s" % (seconds, json.dumps(self.now, indent=1)))
+
+    def ask(self, what):
+        out = subprocess.run(["ip", "netns", "exec", "client", sys.executable, os.path.join(HERE, "lab_watch.py"), self.data, what], stdout=subprocess.PIPE, env=dict(os.environ, SSL_CERT_FILE=self.cert), timeout=60).stdout
+        return json.loads(out)
+
+    def test_the_router_fails_and_returns(self):
+        self.watch()
+        sh("ip -n sw link set p2 down")
+        d = self.until(lambda d: set(d["parts"].values()) == {"problem"} and d["messages"])
+        self.assertEqual(d["headline"], "The router does not answer")
+        time.sleep(4)                                                                  # is it really only one message?
+        d = self.now
+        self.assertEqual([m[:2] for m in d["messages"]], [["problem", "NetMedic: The router does not answer"]])
+        self.assertEqual({i[0]: i[2] for i in d["incidents"]}, {"Router": None, "Internet": "Router", "Name lookup (DNS)": "Router", "Shop": "Router"})
+        sh("ip -n sw link set p2 up")
+        d = self.until(lambda d: set(d["parts"].values()) == {"healthy"} and len(d["messages"]) > 1)
+        self.assertEqual([m[:2] for m in d["messages"]][1:], [["recovered", "NetMedic: The router works again"]])
+        self.assertTrue(all(i[3] for i in d["incidents"]), d["incidents"])
+
+    def test_the_provider_fails(self):
+        self.watch()
+        sh("ip -n r1 route del default")
+        d = self.until(lambda d: d["parts"]["Internet"] == d["parts"]["Shop"] == "problem" and d["messages"])
+        self.assertEqual((d["parts"]["Router"], d["headline"], d["messages"][0][1]), ("healthy", "The internet cannot be reached", "NetMedic: The internet cannot be reached"))
+        self.assertEqual({i[2] for i in d["incidents"] if i[0] != "Internet"}, {"Internet"})
+
+    def test_only_one_service_fails(self):
+        self.watch()
+        sh("ip -n r2 route add blackhole %s/32" % self.SHOP)
+        d = self.until(lambda d: d["messages"], 40)
+        self.assertEqual((d["parts"]["Internet"], d["parts"]["Shop"], d["messages"][0][1]), ("healthy", "problem", "NetMedic: Shop does not answer"))
+        self.assertEqual([i[2] for i in d["incidents"]], [None])
+
+    def test_slow_line_and_silent_router(self):
+        sh("ip netns exec r1 sysctl -qw net.ipv4.icmp_echo_ignore_all=1")             # many routers ignore ping; that is no outage
+        self.watch()
+        self.assertIsNone(self.now["ms"]["Router"])
+        sh("ip netns exec r2 tc qdisc add dev wan root netem delay 300ms")
+        d = self.until(lambda d: d["parts"]["Internet"] == "attention" and any(i[1] == "slow" and i[0] == "Internet" for i in d["incidents"]))
+        self.assertEqual((d["parts"]["Router"], d["headline"], d["messages"]), ("healthy", "The internet connection is poor", []))     # no message about slowness unless wanted
+        sh("ip netns exec r2 tc qdisc del dev wan root")
+        self.until(lambda d: d["parts"]["Internet"] == "healthy" and all(i[3] for i in d["incidents"] if i[0] == "Internet"))
+
+    def test_what_changed(self):
+        self.assertEqual(self.ask("save"), {"saved": True, "problems": []})
+        d = self.ask("changes")
+        self.assertEqual((d["status"], d["headline"], d["working"]), ("healthy", "Nothing has changed", True), d["changes"])
+        sh("ip -n r1 route del default")                                               # a fault elsewhere: nothing here is different
+        d = self.ask("changes")
+        self.assertEqual([c["title"] for c in d["changes"] if c["severity"] == "problem"], ["The internet cannot be reached", "Names are not found"], d["changes"])
+        sh("ip -n r1 route add default via 10.0.12.2")
+        self.resolv("192.168.50.77")                                                   # a fault here: another DNS server
+        sh("ip -n client addr del 192.168.50.10/24 dev eth0 && ip -n client addr add 192.168.50.66/24 dev eth0 && ip -n client route add default via 192.168.50.1")
+        d = self.ask("changes")
+        titles = [c["title"] for c in d["changes"]]
+        self.assertEqual((d["working"], titles[0]), (False, "Names are not found"), titles)
+        self.assertIn("Names are looked up by other servers", titles)
+        self.assertIn("The network address of eth0 changed", titles)
+        self.assertNotIn("The way to the internet is gone", titles)
 
 
 class Check(Lab):

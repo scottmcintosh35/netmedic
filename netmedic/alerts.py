@@ -394,7 +394,7 @@ class Alerts:
         """Why no message is sent about this open problem yet, or None. Also notes the part that caused it."""
         if self.maintenance(t.key, now):
             return "maintenance"
-        cause, early = monitor.cause(t, s)
+        cause, early = monitor.cause(t, s, i["start"])
         if cause:
             if i["cause"] != cause.key:
                 i["cause"] = cause.key

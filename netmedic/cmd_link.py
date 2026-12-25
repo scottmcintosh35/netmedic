@@ -172,6 +172,27 @@ def arp_probe(iface, ip, count=3, timeout=1.0, source=None):
     return out
 
 
+def is_there(ip, iface):
+    """Is a device that does not answer ping there at all? True, False, or None if that cannot be told.
+
+    The address table alone is no proof: an entry may stay for 45 seconds and longer after the device was switched off."""
+    began = time.time()
+    if ":" not in ip:
+        try:
+            return bool(arp_probe(iface, ip, 2, 0.6))
+        except (UserError, OSError):
+            pass                                           # not allowed: wait for the kernel, which asks again by itself
+    while True:
+        n = kernel.neighbour(ip)
+        if not n or not n["mac"] or n["state"] in ("FAILED", "INCOMPLETE"):
+            return False
+        if n["state"] == "REACHABLE":
+            return True if n["confirmed"] is not None and n["confirmed"] <= time.time() - began + 2 else None
+        if n["state"] == "PERMANENT" or time.time() - began > 8:
+            return None
+        time.sleep(0.5)
+
+
 def cmd_arp(args):
     try:
         ip = str(ipaddress.IPv4Address(args.ip))

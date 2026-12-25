@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from . import dns, kernel, probe, results, settings
 from .cmd_app import http_error, http_fetch
+from .cmd_link import is_there
 from .cmd_transport import SYSCTLS, firewall_state
 from .core import VERSION, UserError, dump_json, human_time, read_file, ui
 from .privacy import Redactor, display_target, safe_text
@@ -137,11 +138,11 @@ def watch(targets, interval, duration=None, fail_after=2, writer=None, on_round=
 
 def router():
     """(address of the router, does it ignore ping although it is there?). Watching such a router would only report false outages."""
-    gw = next((r["gateway"] for r in kernel.routes() if r["dst"] == "default" and r["gateway"]), None)
-    if not gw or probe.ping(gw, 3, 0.2, 1.0).received:
-        return gw, False
-    n = kernel.neighbour(gw)
-    return gw, bool(n and n["mac"] and n["state"] not in ("FAILED", "INCOMPLETE"))
+    route = next((r for r in kernel.routes() if r["dst"] == "default" and r["gateway"]), None)
+    if not route or probe.ping(route["gateway"], 3, 0.2, 1.0).received:
+        return route and route["gateway"], False
+    n = kernel.neighbour(route["gateway"])
+    return route["gateway"], bool(n and n["mac"] and is_there(route["gateway"], route["iface"]) is not False)
 
 
 def default_targets():

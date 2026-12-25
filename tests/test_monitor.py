@@ -55,7 +55,9 @@ class Base(unittest.TestCase):
             m.store = None
 
     def feed(self, m, key, results, start=START, step=60):
-        """results: a text such as "++-+", one character for each test. Returns the time after the last one."""
+        """results: a text such as "++-+", one character for each test. Returns the time after the last one. The other parts count as tested at the end."""
+        for t in m.targets.values():
+            t.begun = max(t.begun, start + len(results) * step)
         for n, x in enumerate(results):
             m.finished(m.targets[key], x if isinstance(x, dict) else GOOD if x == "+" else BAD, start + n * step)
         return start + len(results) * step
@@ -282,7 +284,7 @@ class Messages(Base):
         self.m = self.monitor()
         self.service = "service:" + self.mail
         self.m.alerts.webhook = dict(alerts.WEBHOOK, on=True, url="http://127.0.0.1:1/hook")
-        self.m.targets[self.service].ip = "203.0.113.9"
+        self.m.targets[self.service].ip = "9.9.9.9"
 
     def tick(self, now, times=3):
         """The alerts look every few seconds; the group is complete after a moment."""
@@ -318,6 +320,26 @@ class Messages(Base):
         self.feed(self.m, "gateway", "++", end)
         self.tick(end + 60)
         self.assertEqual(self.sent(), [("problem", "Company Email does not answer")])
+
+    def test_the_way_there_is_tested_first(self):
+        """The internet was fine a minute ago. Before a service is blamed, it is tested again."""
+        m, service = self.m, self.m.targets[self.service]
+        for key in ("gateway", "internet"):
+            m.finished(m.targets[key], GOOD, START)
+            m.targets[key].due = 1e12
+        for n in range(3):
+            m.finished(service, dict(BAD, ip="9.9.9.9"), START + 30 + n * 15)
+        self.assertTrue(service.down and all(m.targets[k].due < 1e12 for k in ("gateway", "internet")))        # both at once, not at their usual time
+        self.tick(START + 70)
+        self.assertEqual(self.sent(), [])
+        m.finished(m.targets["gateway"], GOOD, START + 40, START + 31)
+        m.finished(m.targets["internet"], BAD, START + 45, START + 29)                       # it began before the service failed, but it failed itself
+        self.tick(START + 75)
+        self.assertEqual(self.sent(), [])
+        for n in range(2):
+            m.finished(m.targets["internet"], BAD, START + 80 + n * 15)
+        self.tick(START + 100)
+        self.assertEqual(self.sent(), [("problem", "The internet cannot be reached")])
 
     def test_several_problems_in_one_message(self):
         b = profiles.save(self.dir, {"name": "Intranet", "type": "website", "address": "https://203.0.113.10/"})["id"]

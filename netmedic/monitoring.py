@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import dns, kernel, probe, profiles, settings, workflows
 from .alerts import Alerts
+from .cmd_link import is_there
 from .core import UserError
 from .store import Store, StoreError
 
@@ -51,7 +52,8 @@ def _result(ok, words, ms=None, loss=None, jitter=None, ip=None, skip=False):
     return {"ok": ok, "words": words, "ms": ms, "loss": loss, "jitter": jitter, "ip": ip, "skip": skip}
 
 
-def check_gateway():
+def check_gateway(answered=False):
+    """answered: this router has answered ping before."""
     route = next((r for r in sorted(kernel.routes(), key=lambda r: (r["family"], r["metric"])) if r["dst"] == "default"), None)
     if not route:
         return _result(None, "there is no default route")
@@ -61,13 +63,9 @@ def check_gateway():
     st = probe.ping(gw, PINGS, 0.1, 1.0)
     if st.received:
         return _result(True, "%s answers" % gw, st.avg, st.loss, st.jitter, gw)
-    known, end = None, time.time() + 7                     # does it only ignore ping? The kernel asks for its hardware address
-    while time.time() < end:
-        known = kernel.neighbour(gw)
-        if not known or known["state"] in ("REACHABLE", "FAILED", "PERMANENT"):
-            break
-        time.sleep(0.5)
-    if known and known["mac"] and known["state"] in ("REACHABLE", "PERMANENT"):
+    known = kernel.neighbour(gw)
+    there = bool(known and known["mac"]) and is_there(gw, route["iface"])       # does it only ignore ping?
+    if there or there is None and not answered:            # not certain: believe it only of a router that never answered ping
         return _result(True, "%s is present and ignores ping" % gw, ip=gw)
     return _result(None if not known else False, "%s does not answer%s" % (gw, " (%s)" % "; ".join(st.errors[:1]) if st.errors else ""), loss=100.0, ip=gw)
 
@@ -132,6 +130,7 @@ class Target:
         self.due, self.busy, self.misses, self.goods, self.first_miss, self.first_good = 0.0, False, 0, 0, None, None
         self.down, self.slow, self.window, self.last, self.time, self.worked = None, None, deque(), None, None, None
         self.ip, self.back = None, 0.0                     # the last known address; when it recovered (monotonic)
+        self.begun, self.pinged = 0.0, None                # when its last finished test began; the address that has answered ping
 
     def state(self):
         if self.down:
@@ -289,22 +288,25 @@ class Monitor:
             return min([1.0 if self.alerts.waiting else 5.0] + [max(0.05, t.due - mono) for t in self.targets.values() if not t.busy])
 
     def _test(self, t):
+        began = time.time()
         try:
-            r = check_service(t.service) if t.service else CHECKS[t.kind]()
+            r = check_service(t.service) if t.service else check_gateway(t.pinged is not None) if t.kind == "gateway" else CHECKS[t.kind]()
         except (OSError, UserError, dns.DnsError, ValueError) as e:
             r = _result(False, str(e))
         except Exception as e:
             traceback.print_exc(file=sys.stderr)
             r = _result(None, "internal error: %s" % type(e).__name__, skip=True)
-        self.queue.put((t, r, time.time()))
+        self.queue.put((t, r, time.time(), began))
 
-    def finished(self, t, r, now):
+    def finished(self, t, r, now, began=None):
         """Record one result and decide what it means."""
         with self.lock:
-            t.busy = False
+            t.busy, t.begun = False, began or now
             if self.targets.get(t.key) is not t:           # dropped while the test was running
                 return
             s, mono = settings.current(), time.monotonic()
+            if t.kind == "gateway" and r["ip"] and (r["ms"] is not None or r["ip"] != t.ip):
+                t.pinged = r["ip"] if r["ms"] is not None else None        # another router may be one that ignores ping
             t.last, t.time, t.ip = r, now, r["ip"] or t.ip
             if r["ok"] is None and not r["skip"] and t.worked is None:
                 t.worked = bool(self.store.one("SELECT 1 AS x FROM slot WHERE target = ? AND tests > failed LIMIT 1", t.id))
@@ -325,6 +327,8 @@ class Monitor:
                 t.goods, t.misses = 0, t.misses + 1
                 if t.misses == 1:
                     t.first_miss, t.why = now, r["words"]
+                    for u in self.upstream(t):             # is something on the way there the cause? Do not wait for its turn
+                        u.due = min(u.due, mono)
                 if t.down:
                     t.down["seen"] = now
                     self.store.write(("UPDATE incident SET seen = ? WHERE id = ?", (now, t.down["id"])))
@@ -394,14 +398,14 @@ class Monitor:
                 keys.append("dns")
         return [self.targets[k] for k in keys if k in self.targets]
 
-    def cause(self, t, s):
-        """(the part whose failure explains this one or None, is it too early to tell?)"""
+    def cause(self, t, s, since=0.0):
+        """(the part whose failure explains this one or None, is it too early to tell?). A test of that part from before the problem says nothing."""
         slack, mono = 2 * s["monitor_interval"] + 30, time.monotonic()
         ways = self.upstream(t)
         for u in ways:
             if u.down:
                 return u, False
-        return None, any(u.misses or mono - u.back < slack and u.back for u in ways)
+        return None, any(u.misses or u.begun < since or mono - u.back < slack and u.back for u in ways)
 
     # --- what the pages show -----------------------------------------------------------------------------------
 
