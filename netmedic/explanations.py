@@ -97,6 +97,7 @@ _e("HOST_PROXY", "This server is set up to use a proxy")
 _e("HOST_NOTE", "Additional information")
 _e("CLOCK_OK", "The clock is right")
 _e("CLOCK_WRONG", "The clock of this server is wrong", "Secure websites and sign-ins can fail when the clock is wrong.", ["Ask IT to turn on automatic time."], True)
+_e("CLOCK_OFF", "The clock of this server is a few seconds off", "Websites and sign-ins still work. Times in log files are inaccurate, and the difference can grow.", ["Ask IT to turn on automatic time."], False)
 _e("CLOCK_UNKNOWN", "The clock could not be compared")
 
 # --- websites
@@ -116,7 +117,7 @@ _e("WEB_UNEXPECTED", "The website gave an unusual answer", "The connection works
 _e("WEB_EXPECTED", "The service answers as expected")
 _e("WEB_NOT_HTTP", "What answers there is not a working website", "A connection opens, but the answer is not a web page.", ["Check the address for typing mistakes.", "Tell the owner of the website."], True, "likely")
 _e("WEB_REFUSED", "The website refuses the connection", "The server is there, but its website is not running.", [RUN_AGAIN, "Tell the owner of the website."], True, "likely")
-_e("WEB_TIMEOUT", "The website does not answer in time", "The connection was opened, but no answer came.", [RUN_AGAIN, "Tell the owner of the website."], True, "possible")
+_e("WEB_TIMEOUT", "The website does not answer in time", "NetMedic waited, but no answer came. The website may be overloaded, or something on the way drops the data.", [RUN_AGAIN, "Tell the owner of the website."], True, "possible")
 _e("WEB_NO_CONNECTION", "The website could not be reached", "No connection was possible.", [RUN_AGAIN, "Try another website."], True, "possible")
 _e("WEB_SLOW", "The website answers slowly", "The connection works, but the website takes long to answer.", [RUN_AGAIN, "Tell the owner of the website if it lasts."], False, "likely")
 _e("WEB_TEST_FAILED", "Secure websites do not open", "The internet is there, but the test website could not be opened securely.", ["Check the date and time of the server.", "Ask IT whether a firewall or security product was changed."], True, "possible")

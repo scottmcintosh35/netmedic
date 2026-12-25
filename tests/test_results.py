@@ -377,5 +377,15 @@ class Report(unittest.TestCase):
         self.assertEqual([p.code for p in cmd_app.tls_problems({"days_left": 5, "verify_error": None})], ["TLS_EXPIRES_SOON"])
 
 
+class Clock(unittest.TestCase):
+    def test_a_few_seconds_are_not_a_failure(self):
+        """A small difference is worth a note, not the claim that websites and sign-ins fail."""
+        for off, want in ((0.4, ("ok", "CLOCK_OK")), (2.85, ("warn", "CLOCK_OFF")), (-59, ("warn", "CLOCK_OFF")), (-61, ("bad", "CLOCK_WRONG")), (400, ("bad", "CLOCK_WRONG"))):
+            f = results.Findings("health")
+            with mock.patch.object(diagnose, "sntp", return_value={"offset": off}), mock.patch.object(diagnose.probe, "lookup", return_value="192.0.2.1"), mock.patch.object(diagnose.ui, "item"):
+                diagnose.check_clock(f, "time.example.com")
+            self.assertEqual((f.items[-1]["severity"], f.items[-1]["code"]), want, off)
+
+
 if __name__ == "__main__":
     unittest.main()

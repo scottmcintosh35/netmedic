@@ -309,8 +309,10 @@ def check_https(f, name):
 def check_clock(f, server):
     try:
         off = sntp(probe.lookup(server))["offset"]
-        f.add("ok" if abs(off) < 2 else "warn" if abs(off) < 60 else "bad", "clock is %.2f s %s" % (abs(off), "behind" if off > 0 else "ahead"),
-              "A wrong clock breaks TLS and Kerberos: timedatectl set-ntp true", "CLOCK_OK" if abs(off) < 2 else "CLOCK_WRONG", observed="%.2f s" % abs(off), expected="under 2 s")
+        far = abs(off) >= 60
+        f.add("bad" if far else "warn" if abs(off) >= 2 else "ok", "clock is %.2f s %s" % (abs(off), "behind" if off > 0 else "ahead"),
+              ("A wrong clock breaks TLS, Kerberos and one-time codes" if far else "Logs do not line up with other systems, and it may drift further") + ": timedatectl set-ntp true",
+              "CLOCK_WRONG" if far else "CLOCK_OFF" if abs(off) >= 2 else "CLOCK_OK", observed="%.2f s" % abs(off), expected="under 2 s")
     except (UserError, OSError):
         f.add("info", "could not check the clock: NTP (UDP 123) got no answer", code="CLOCK_UNKNOWN")
 

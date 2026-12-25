@@ -472,8 +472,11 @@ class Check(Lab):
             self.assertEqual({s["id"]: s["status"] for s in d["stages"]}["gateway"], "healthy", status)       # the network itself is not to blame
         d, code = self.nm("check", "http://web.lab/loop")
         self.assertEqual((d["root_cause"]["code"], code), ("WEB_REDIRECT_LOOP", 1))
-        d, code = self.nm("check", "http://web.lab/away")
-        self.assertEqual((d["root_cause"]["code"], code), ("WEB_TIMEOUT", 1), d["root_cause"])
+        # The page forwards to a dead address. Silence and a refusal by a router are different answers.
+        for how, want in (("blackhole", "WEB_TIMEOUT"), ("unreachable", "WEB_NO_CONNECTION")):
+            sh("ip -n r2 route replace %s 203.0.113.99" % how)
+            d, code = self.nm("check", "http://web.lab/away")
+            self.assertEqual((d["root_cause"]["code"], code), (want, 1), d["root_cause"])
 
     def test_only_some_addresses_work(self):
         sh("ip -n r2 route add blackhole 203.0.113.99 && ip -n inet addr add 203.0.113.81/32 dev lo")
