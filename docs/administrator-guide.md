@@ -253,8 +253,8 @@ sensitive parts such as `token=` or `key=`, long random parts of a path, cookies
 address as it was entered.
 
 Hidden in reports while **Hide private details** is on: public addresses, MAC addresses, and the names of the server and of tested public
-hosts. They become `PUBLIC-IP-1`, `MAC-1`, `HOST-1`, and stay the same within one report. Private addresses such as 10.0.0.1 stay,
-because IT needs them. Read the preview before you share a report: no program recognizes every secret, for example in a description that
+hosts. They become `PUBLIC-IP-1`, `MAC-1`, `HOST-1`, and stay the same within one report. Private addresses such as 10.0.0.1 are hidden
+in the standard report too, but stay in the technician report, because IT needs them. Read the preview before you share a report: no program recognizes every secret, for example in a description that
 somebody typed.
 
 ## Data and backup
