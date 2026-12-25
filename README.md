@@ -1,12 +1,18 @@
 # netmedic
 
-Linux network troubleshooting in one file, on the command line or in the browser. It finds the fault, names the likely
-cause and suggests the fix.
+Network troubleshooting for a Linux server, in the browser or on the command line. Choose a problem, run the test, and read
+in plain English what is wrong and what to do. Network engineers get 34 tools behind the same page.
 
-![The browser interface after a full diagnosis](docs/doctor.jpg)
+![The home page in Simple mode](docs/simple.jpg)
+
+![The result of a test, with the failing part marked](docs/result.jpg)
 
 It needs Python 3.8+ and nothing else: no packages and no internet access. It talks to the kernel
 and the wire directly, so it works on minimal servers where `dig`, `mtr`, `tcpdump` and `nmap` are missing.
+
+* **[Quick start](docs/quick-start.md)**: for everybody who has a problem and no networking knowledge.
+* **[Administrator guide](docs/administrator-guide.md)**: accounts, saved services, settings, health score, upgrading, troubleshooting.
+* **[Changelog](CHANGELOG.md)**: what is new in 1.3.0.
 
 ## Install with Portainer
 
@@ -46,7 +52,7 @@ the source can stay.
 | `NETMEDIC_PASSWORD` | made up | Left empty, a password is made up at the first start and printed in the container log. |
 | `NETMEDIC_PORT` | `8787` | Choose another one if this port is taken. |
 | `NETMEDIC_BIND` | `0.0.0.0` | One address of the server, to listen only there. |
-| `NETMEDIC_VERSION` | `latest` | For example `1.2.0`, to stay on one version. |
+| `NETMEDIC_VERSION` | `latest` | For example `1.3.0`, to stay on one version. |
 | `TZ` | `UTC` | Time zone of the times in the output, for example `America/Chicago`. |
 
 To update, open the stack, choose **Pull and redeploy**, turn on **Re-pull image and redeploy**, then **Update**. Without
@@ -55,12 +61,21 @@ the re-pull the old version can stay. A stack from the web editor has **Update t
 Captures, reports and snapshots are kept in the `data` volume. Without Portainer: `docker compose up -d`.
 The command line is there too: `docker exec -it netmedic netmedic doctor`.
 
-In the browser, press ☆ to keep a tool in your favorites, or after a run to keep it with everything filled in. Favorites
-are stored on the server, so they are the same on every computer and phone.
+### In the browser
+
+* **Simple mode** has ten guided tests, such as "I Cannot Access a Website". **Advanced mode** adds every tool, live traffic and files.
+  Switch at the top of the page.
+* Everybody shares the main password until you add **accounts**. A standard user gets the guided tests and nothing else;
+  a technician gets the tools; an administrator also changes the settings.
+* Save your website, printer or VPN as a **service**, and people test it by name.
+* Press ☆ to keep a tool in your favorites, or after a run to keep it with everything filled in.
+
+Upgrading from 1.2.0 keeps the password, favorites, files and snapshots:
+see [Upgrading](docs/administrator-guide.md#upgrading).
 
 ### Keep it private
 
-Whoever signs in can scan and capture traffic from that server. Use it on a trusted network, and do not forward its
+Technicians and administrators can scan and capture traffic from that server. Use it on a trusted network, and do not forward its
 port from the internet. The connection is plain HTTP; for HTTPS put it behind your reverse proxy and set
 `NETMEDIC_BIND` to `127.0.0.1`, or mount a certificate and set `NETMEDIC_CERT` and `NETMEDIC_KEY` to its paths.
 
@@ -87,6 +102,7 @@ other computers.
 ```sh
 netmedic doctor                         # what is wrong with my network?
 netmedic check web.example.com:443      # why can't I reach this?
+netmedic solve website https://web.example.com/page   # the same guided tests as in the browser
 netmedic                                # a menu of common problems
 ```
 
@@ -126,7 +142,9 @@ Also included: `links` `watch` `neigh` `route` `trace` `subnet` `sockets` `tcp` 
 * **Scripts.** Every command takes `--json`. Exit codes: 0 fine, 1 problem found, 2 could not run.
 * **Containers and VRFs.** `sudo netmedic --netns NAME COMMAND` runs any command inside a network namespace.
 * **What it contacts.** `doctor` uses 1.1.1.1, 8.8.8.8, www.google.com, Google's captive portal check and pool.ntp.org.
-  Change them with options, or use `--offline` on isolated networks. `--asn` asks Team Cymru; `--compare` asks public resolvers.
+  Change them with options or in the settings, or use `--offline` on isolated networks. `--asn` asks Team Cymru; `--compare` asks
+  public resolvers. Nothing else sends names to public DNS servers, unless an administrator allows it.
+* **Secrets.** Passwords and tokens in web addresses are used for the test, but never shown, stored or reported.
 * **It changes nothing.** No command alters the configuration of this host. `dhcp` never takes a lease.
 * **Permission.** Use `sweep`, `port` and `capture` only on networks you are responsible for.
 
