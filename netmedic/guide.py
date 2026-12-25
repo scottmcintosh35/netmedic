@@ -272,9 +272,37 @@ def epilog(command):
     return "\n".join(out)
 
 
+def parse(parser, argv, commands=None):
+    """parse_args, but words may also follow an option: `pcap FILE --print dns`, `ping HOST -c 5 HOST2`.
+
+    argparse gives a command's optional words away as empty at the first option, before Python 3.13 even when
+    none were written yet, and then rejects the ones that follow."""
+    args, extra = parser.parse_known_args(argv)
+    words = [a for a in (commands[args.command]["parser"] if commands and getattr(args, "command", None) else parser)._actions if not a.option_strings]
+    if any(w.startswith("-") for w in extra):
+        words = []
+    for w in list(extra):
+        for a in words:
+            value = getattr(args, a.dest, None)
+            if a.nargs in ("*", "+"):
+                setattr(args, a.dest, (value or []) + [w])
+            elif a.nargs == "?" and value == a.default:
+                try:
+                    setattr(args, a.dest, a.type(w) if a.type else w)
+                except ValueError:
+                    parser.error("argument %s: invalid value: %r" % (a.dest, w))
+            else:
+                continue
+            extra.remove(w)
+            break
+    if extra:
+        parser.error("unrecognized arguments: %s" % " ".join(extra))
+    return args
+
+
 def form_values(parser, run, fields):
     """The browser form that belongs to an example: {option: value}, without what is left at its default."""
-    args = parser.parse_args(shlex.split(run)[1:])
+    args = parse(parser, shlex.split(run)[1:])
     kinds, values = {f["dest"]: f["kind"] for f in fields}, {}
     for a in parser._actions:
         value = getattr(args, a.dest, None)

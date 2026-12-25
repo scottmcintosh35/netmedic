@@ -178,8 +178,8 @@ def normalise(argv):
 
 def run_command(argv):
     """Run one command and return (its printed text, exit code). Used by `report`."""
-    parser, _ = build_parser()
-    args = parser.parse_args(argv)
+    parser, commands = build_parser()
+    args = guide.parse(parser, argv, commands)
     args.json = False
     saved = (ui.stream, ui.color, ui.quiet)
     ui.stream, ui.color, ui.quiet = io.StringIO(), False, False
@@ -198,7 +198,7 @@ def main(argv=None):
     argv = normalise(sys.argv[1:] if argv is None else argv)
     parser, commands = build_parser()
     try:
-        args = parser.parse_args(argv)
+        args = guide.parse(parser, argv, commands)
     except SystemExit as e:
         return e.code or 0
     args.json = getattr(args, "json", False)

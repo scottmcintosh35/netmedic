@@ -18,6 +18,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the single file
         run: sh build.sh && dist/netmedic --version
+      - name: Try the oldest and newest supported Python
+        run: |
+          for v in 3.8 3.14; do
+            docker run --rm -v "$PWD:/src:ro" -w /src -e PYTHONDONTWRITEBYTECODE=1 python:$v-slim sh -ec "python tests/test_unit.py; python tests/test_web.py" &
+            pids="$pids $!"
+          done
+          for p in $pids; do wait $p; done
       - name: Break private test networks and require the right diagnosis
         run: sudo env PYTHONDONTWRITEBYTECODE=1 python3 tests/run.py
   image:

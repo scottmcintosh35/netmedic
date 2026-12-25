@@ -92,6 +92,7 @@ class Guide(unittest.TestCase):
         import shlex
         from netmedic import guide
         from netmedic.cli import build_parser
+        parse = lambda argv: guide.parse(build_parser()[0], argv, build_parser()[1])
         with tempfile.TemporaryDirectory() as d:
             open(os.path.join(d, "x.pcap"), "w").close()
             for c in web.describe_commands()["commands"]:
@@ -101,10 +102,10 @@ class Guide(unittest.TestCase):
                     if c["name"] == "pcap":
                         values["file"] = "x.pcap"
                     argv, env, _ = web.build_argv(c["name"], values, d)
-                    got = vars(build_parser()[0].parse_args(argv))
+                    got = vars(parse(argv))
                     if env:
                         got["community"] = env["NETMEDIC_SNMP_COMMUNITY"]
-                    want = vars(build_parser()[0].parse_args(shlex.split(x["run"].format(**guide.TYPICAL))))
+                    want = vars(parse(shlex.split(x["run"].format(**guide.TYPICAL))))
                     for k in want:
                         if k not in ("file", "old", "new", "write", "log", "output", "max_mb", "func"):
                             self.assertEqual(got[k], want[k], (x["run"], k))
@@ -115,7 +116,21 @@ class Guide(unittest.TestCase):
         from netmedic.cmd_capture import compile_filter
         for name in ("capture", "pcap"):
             for run, _ in guide.GUIDE[name]["examples"]:
-                compile_filter(build_parser()[0].parse_args(run.split()).filter)
+                compile_filter(guide.parse(build_parser()[0], run.split(), build_parser()[1]).filter)
+
+    def test_words_after_options(self):
+        """Every supported Python has to accept these; argparse itself differs between versions."""
+        from netmedic import guide
+        from netmedic.cli import build_parser
+        parse = lambda text: vars(guide.parse(build_parser()[0], text.split(), build_parser()[1]))
+        for text, want in (("pcap f --print dns", {"filter": ["dns"], "print": True}), ("pcap f host 1.2.3.4 --top 3 and tcp", {"filter": "host 1.2.3.4 and tcp".split()}),
+                           ("ping a -c 5 b", {"targets": ["a", "b"], "count": 5}), ("check h -4 443", {"target": "h", "port": 443}),
+                           ("dns x -s 1.1.1.1 MX", {"name": "x", "type": "MX"}), ("diff -j a b", {"old": "a", "new": "b"}), ("monitor -t 5 a b", {"targets": ["a", "b"]})):
+            got = parse(text)
+            self.assertEqual({k: got[k] for k in want}, want, text)
+        for text in ("links eth0 eth1", "check h -4 x", "pcap f --nope", "listen 5 6", "pcap f --print -x"):
+            with self.assertRaises(SystemExit, msg=text), open(os.devnull, "w") as null, __import__("contextlib").redirect_stderr(null):
+                parse(text)
 
 
 class Server(unittest.TestCase):
