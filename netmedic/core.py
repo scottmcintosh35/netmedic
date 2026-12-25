@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 OK, INFO, WARN, BAD, SKIP = "ok", "info", "warn", "bad", "skip"
 
@@ -64,6 +64,10 @@ class UI:
         sys.stdout.write(json.dumps(dict(data, t=kind)) + "\n")
         sys.stdout.flush()
         return True
+
+    def event(self, kind, **data):
+        """Progress and structured results. Only the web interface wants them; a terminal shows nothing."""
+        self._event(kind, **data)
 
     def raw(self, text="", end="\n"):
         if self.events and not self.stream:
