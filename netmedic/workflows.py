@@ -89,10 +89,10 @@ def measure_service(service, pings=3):
         out["ip"] = ip = probe.lookup(service["address"])
         port = service["port"]
         if service["type"] == "printer" and not port:
-            for port in PRINT_PORTS:
-                r = probe.tcp_check(ip, port, limit)
-                if r["state"] == "open":
-                    return dict(out, ok=True, words="port %d is open" % port, ms=r["ms"])
+            with ThreadPoolExecutor(len(PRINT_PORTS)) as pool:          # together: a printer without power then costs one time limit, not three
+                for port, r in zip(PRINT_PORTS, pool.map(lambda p: probe.tcp_check(ip, p, limit), PRINT_PORTS)):
+                    if r["state"] == "open":
+                        return dict(out, ok=True, words="port %d is open" % port, ms=r["ms"])
             return dict(out, words="no printing service answers")
         if port and service.get("protocol") != "udp" and service["type"] != "phone":
             r = probe.tcp_check(ip, port, limit)

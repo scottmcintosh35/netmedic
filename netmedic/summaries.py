@@ -10,7 +10,8 @@ import socket
 import time
 
 from . import localtime, reports, results, settings
-from .core import VERSION, UserError, human_time, ui
+from .core import VERSION, UserError, ui
+from .localtime import lasting as _span
 from .monitoring import ORDER, PERIODS, availability, plain
 from .store import Store
 
@@ -79,10 +80,6 @@ def percent(value):
     return "100%" if value == 100 else ("%.3f" % value if value > 99.99 else "%.2f" % value).rstrip("0").rstrip(".") + "%"
 
 
-def _span(seconds):
-    return human_time(seconds).replace(".0s", "s")
-
-
 def notable(d):
     """What a reader should know, in plain sentences."""
     out, names = [], {"gateway": "The router", "internet": "The internet connection", "dns": "Name lookup"}
@@ -124,6 +121,9 @@ def render(d, technical=True):
     running = d["until"] < d["end"]
     text = "Everything that was watched worked without an interruption." if status == results.HEALTHY else "%s was available %s of the time. There %s." % (
         {"internet": "The internet connection", "gateway": "The router", "dns": "Name lookup"}.get(core["kind"], core["name"]), percent(core["uptime"]), "was 1 interruption in all parts together" if outages == 1 else "were %d interruptions in all parts together" % outages)
+    weakest = min(targets, key=lambda t: t["uptime"])
+    if weakest is not core and weakest["uptime"] < core["uptime"]:
+        text += " %s was available the least: %s." % (weakest["name"], percent(weakest["uptime"]))
     rows = [["Period", "%s to %s%s" % (date(d["start"]), date(d["until"] - 1), " (not over yet)" if running else "")], ["Tested from", "%s (NetMedic server)" % d["host"] if technical else "NetMedic server"], ["Watched for", _span(d["watched_seconds"])]]
     if any(t["planned_seconds"] for t in targets):
         rows.append(["Planned maintenance", "%s, not counted" % _span(max(t["planned_seconds"] for t in targets))])
@@ -147,7 +147,7 @@ def render(d, technical=True):
             rows.append([plain(i["kind"], i["part"], i["name"])[0], reports.when(i["start"], config), reports.when(i["end"], config) if i["end"] else "still going on", _span((i["end"] or d["until"]) - i["start"]), ", ".join(note) or "-"])
         sections.append({"type": "table", "title": "Interruptions and slow periods" + (" (the latest %d of %d)" % (len(rows), d["incident_count"]) if d["incident_count"] > len(rows) else ""), "headers": ["What", "Began", "Ended", "Lasted", "Note"], "rows": rows})
     sections.append({"type": "list", "title": "How to read this", "rows": ["Everything was tested from the NetMedic server. Computers in other places may be connected differently.",
-                                                                          "NetMedic tests every %s. An interruption that begins and ends between two tests is not seen, and a very short one is not counted." % _span(d["interval"])]})
+                                                                          "NetMedic tests every %s. An interruption that begins and ends between two tests is not seen, and a very short one is not counted." % ("minute" if d["interval"] == 60 else _span(d["interval"]))]})
     return {"id": "NM-" + name_of(d["kind"], d["start"]).upper(), "kind": d["kind"], "title": KINDS[d["kind"]], "status": status, "status_text": results.STATUS[status], "hidden": False, "version": VERSION, "sections": sections}
 
 

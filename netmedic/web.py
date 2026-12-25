@@ -27,18 +27,20 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import dns, guide, kernel, permissions, profiles, reports, results, settings, workflows
+from . import dns, guide, kernel, permissions, profiles, reports, results, settings, summaries, workflows
+from .baselines import Baselines
 from .core import VERSION, UserError, ui
 from .history import History
+from .monitoring import PERIODS, Monitor
 from .permissions import ADMINISTRATOR, MAIN, STANDARD, allowed
 from .privacy import HIDDEN, display_target, safe_text, safe_values
 
-SCRIPTS = ["app", "api", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print"]
+SCRIPTS = ["app", "api", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching"]
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
 ASSETS.update({"/%s.js" % n: (n + ".js", "text/javascript; charset=utf-8") for n in SCRIPTS})
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
-HIDDEN_COMMANDS = {"web", "completion", "tools", "solve"}
+HIDDEN_COMMANDS = {"web", "completion", "tools", "solve", "history"}
 HIDDEN_OPTIONS = {"help", "json", "no_color", "netns"}
 SAVED = {("capture", "write"): "capture-%s.pcap", ("report", "output"): "report-%s.txt", ("monitor", "log"): "monitor-%s.csv"}
 DROPPED = {("snapshot", "file"), ("report", "output"), ("capture", "max_mb"), ("perf", "idle")}
@@ -320,6 +322,8 @@ class App:
         self.commands = describe_commands()
         self.favorites = self._load_favorites()
         self.accounts, self.history = permissions.Accounts(data), History(data)
+        self.monitor, self.baselines = Monitor(data), Baselines(data)
+        self.comparing, self.compared = threading.Lock(), (None, 0.0, None)
         for d in self.history.load():
             job = self._restore(d)
             if job:
@@ -577,12 +581,18 @@ class App:
         fresh = [j for j in done if now - j.ended < s["fresh_minutes"] * 60 and same(j)]
         mine = lambda j: j.id if allowed(who["role"], "all runs") or j.owner == who["name"] else None
         names, technical = self.names(), allowed(who["role"], "technical details")
+        watched = self.monitor.cards(now)
 
         def card(name, label, find):
+            seen = watched.get(name)                       # monitoring, unless somebody has tested this part since
             for j in fresh:
+                if seen and seen[2] >= j.ended:
+                    break
                 got = find(j.result)
                 if got:
                     return {"id": name, "label": label, "status": got[0], "value": got[1], "time": j.ended, "run": mine(j)}
+            if seen:
+                return {"id": name, "label": label, "status": seen[0], "value": seen[1], "time": seen[2], "run": None, "watched": True}
             return {"id": name, "label": label, "status": "untested", "value": None, "time": None, "run": None}
 
         def stage(name, kinds=None):
@@ -623,15 +633,36 @@ class App:
                     c["value"] = "Offline mode"
         server = card("host", "NetMedic server", stage("host", whole))       # no card of its own, but its warnings must not get lost
         server = server if server["status"] in ("attention", "problem") else None
-        known = [c["status"] for c in cards] + ([server["status"]] if server else [])
+        watch = self.watching()
+        known = [c["status"] for c in cards] + ([server["status"]] if server else []) + watch.pop("services", [])
         overall = next((x for x in ("problem", "attention", "healthy") if x in known), "untested")
         scored = next((j for j in fresh if (j.result.get("health") or {}).get("score") is not None), None)
         last = next((j for j in done if j.status in (results.HEALTHY, results.ATTENTION, results.PROBLEM)), None)
         health = scored and (scored.result if technical else reports.public_result(scored.result, names))["health"]
         out = {"now": now, "host": socket.gethostname(), "overall": overall, "overall_text": results.STATUS.get(overall, "Not Tested"), "problems": known.count("problem"), "warnings": known.count("attention"), "cards": cards, "server": server,
                "last": last and {"time": last.ended, "run": mine(last), "status": last.status, "headline": last.result["headline"] if mine(last) else None}, "health": health and dict(health, time=scored.ended, run=mine(scored)),
-               "running": [j.summary(technical) for j in self.jobs.values() if not j.ended and mine(j)], "offline": s["offline"]}
+               "running": [j.summary(technical) for j in self.jobs.values() if not j.ended and mine(j)], "offline": s["offline"], "monitor": watch}
         return out if technical else safe_values(out)
+
+    def watching(self):
+        """One line about the monitoring for the home page."""
+        m = self.monitor
+        with m.lock:
+            if not m.running:
+                return {"on": False, "problem": m.problem if settings.current()["monitor"] else None}
+            status, headline, text = m.overall()
+            return {"on": True, "status": status, "headline": headline, "text": text, "problem": m.problem, "services": [t.state() for t in m.targets.values() if t.service and (t.down or t.slow)]}
+
+    def compare(self, who, key):
+        """What changed since a baseline. One comparison at a time, and its result serves everybody who asks within ten seconds."""
+        with self.comparing:
+            if self.compared[0] != (key,) or time.time() - self.compared[1] > 10:
+                self.compared = ((key,), time.time(), self.baselines.changes(key))
+                self.compared = (self.compared[0], time.time(), self.compared[2])
+            d = self.compared[2]
+        if not allowed(who["role"], "technical details"):
+            d = dict(d, changes=[{k: v for k, v in c.items() if k != "detail"} for c in d["changes"]], baseline={k: v for k, v in d["baseline"].items() if k != "author"})
+        return d
 
     def about(self, who):
         """What the page needs to know once after signing in."""
@@ -847,6 +878,37 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if post and path == "/api/jobs":
             r = self._request_json()
             return self._json(app.start(who, r.get("command"), r.get("values", {})).summary(), 201)
+        if get and path == "/api/monitor":
+            return self._json(app.monitor.view(self._period(query), technical))
+        if get and path == "/api/monitor/series":
+            return self._json(app.monitor.series(query.get("target", [""])[0], self._period(query)))
+        m = re.match(r"^/api/monitor/reports(?:/([\w-]{1,40}))?$", path)
+        if get and m:
+            return self._health_report(m.group(1), query, technical)
+        if get and path == "/api/baselines":
+            return self._json([b if technical else {k: v for k, v in b.items() if k != "author"} for b in app.baselines.list()])
+        if get and path == "/api/changes":
+            return self._json(app.compare(who, query.get("baseline", [None])[0]))
+        if post and path == "/api/baselines":
+            need("baselines")
+            r = self._request_json()
+            b, found = app.baselines.save(r.get("name", ""), who["name"], r.get("anyway") is True)
+            if not b:
+                raise Reply(409, {"error": "The network does not look healthy right now: %s." % "; ".join(found), "problems": found})
+            app.compared = (None, 0.0, None)
+            return self._json({k: b[k] for k in ("id", "name", "created", "healthy", "problems")}, 201)
+        m = re.match(r"^/api/baselines/([0-9a-f]{12})$", path)
+        if m and self.command == "DELETE":
+            need("baselines")
+            app.baselines.delete(m.group(1))
+            return self._json({"ok": True})
+        if path == "/api/monitor" and self.command == "DELETE":
+            need("monitoring")
+            app.monitor.forget()
+            return self._json({"ok": True})
+        if path.startswith("/api/alerts"):
+            need("alerts")
+            return self._alerts(path, get, post)
         if path.startswith(("/api/settings", "/api/services", "/api/accounts", "/api/history")):
             need(path.split("/")[2])
             return self._administer(path, get, post)
@@ -860,6 +922,46 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._file(name)
         raise Reply(404, {"error": "not found"})
 
+    def _period(self, query):
+        period = query.get("period", ["24h"])[0]
+        if period not in PERIODS:
+            raise UserError("unknown period")
+        return period
+
+    def _health_report(self, key, query, technical):
+        """The list of weekly and monthly reports, or one of them as JSON, text or a page."""
+        store, now, form = self.app.monitor.store, time.time(), query.get("format", ["json"])[0]
+        if not store:
+            raise UserError(self.app.monitor.problem or "there is no monitoring history")
+        if not key:
+            return self._json(summaries.listing(store, now))
+        r = summaries.render(summaries.load(store, key, now), technical)
+        kind, body, name = {"json": ("application/json", lambda: json.dumps(r, default=str), ".json"), "text": ("text/plain; charset=utf-8", lambda: reports.as_text(r), ".txt"),
+                            "html": ("text/html; charset=utf-8", lambda: reports.as_html(r), ".html")}.get(form) or (None, None, None)
+        if not kind:
+            raise UserError("bad request")
+        data = body().encode()
+        extra = (("Content-Security-Policy", reports.CSP),) if form == "html" else ()
+        self._head(200, kind, len(data), extra + ((("Content-Disposition", 'attachment; filename="%s%s"' % (r["id"], name)),) if query.get("download") == ["1"] else ()))
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def _alerts(self, path, get, post):
+        """Channels and maintenance windows. The caller has checked the role."""
+        alerts, m = self.app.monitor.alerts, re.match(r"^/api/alerts/windows/([0-9a-f]{12})$", path)
+        if post and path == "/api/alerts":
+            alerts.save(self._request_json())
+        elif post and path == "/api/alerts/test":
+            alerts.test(self._request_json().get("channel"))
+            return self._json({"ok": True})
+        elif post and path == "/api/alerts/windows":
+            alerts.save_window(self._request_json())
+        elif self.command == "DELETE" and m:
+            alerts.delete_window(m.group(1))
+        elif not (get and path == "/api/alerts"):
+            raise Reply(404, {"error": "not found"})
+        return self._json(alerts.describe(time.time()))
+
     def _administer(self, path, get, post):
         """Settings, saved services, accounts and stored runs. The caller has checked the role."""
         app, m = self.app, re.match(r"^/api/(services|accounts)/([^/]+)$", path)
@@ -870,12 +972,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 values = settings.save(os.path.join(app.data, "settings.json"), self._request_json())
                 app.commands = describe_commands()         # the defaults of the tools follow the settings
                 app.clean_up()
+                app.monitor.cleaned = 0.0
+                app.monitor.refresh()
                 return self._json({"values": values})
         if path == "/api/services":
             if get:
                 return self._json(dict(profiles.describe(), services=list(app.services().values())))
             if post:
-                return self._json(profiles.save(app.data, self._request_json()))
+                saved = profiles.save(app.data, self._request_json())
+                app.monitor.refresh()
+                return self._json(saved)
         if path == "/api/accounts":
             if get:
                 return self._json({"accounts": app.accounts.list(), "damaged": app.accounts.damaged, "roles": [{"id": i, "label": l, "help": h} for i, l, h in permissions.ROLES]})
@@ -888,6 +994,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             name = unquote(m.group(2))
             if m.group(1) == "services":
                 profiles.delete(app.data, name)
+                app.monitor.refresh()
             else:
                 app.accounts.delete(name)
                 app.end_sessions(name)
@@ -1049,6 +1156,7 @@ def cmd_web(args):
     except OSError as e:
         raise UserError("cannot listen on %s port %s: %s" % (bind, port, e.strerror))
     threading.Thread(target=Handler.app.tidy, daemon=True).start()
+    Handler.app.monitor.start()
     shown = socket.gethostname() if bind in ("0.0.0.0", "::") else bind
     ui.head("netmedic %s web interface" % VERSION)
     ui.line("  http%s://%s:%s/" % ("s" if context else "", "[%s]" % shown if ":" in shown else shown, port))
@@ -1064,6 +1172,7 @@ def cmd_web(args):
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    Handler.app.monitor.stop()
     for j in Handler.app.jobs.values():
         if not j.ended and j.process:
             try:

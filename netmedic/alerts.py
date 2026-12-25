@@ -26,7 +26,7 @@ from email.utils import formatdate, make_msgid
 from urllib.parse import urlsplit
 
 from . import localtime, settings
-from .core import VERSION, UserError, human_time
+from .core import VERSION, UserError
 from .privacy import safe_text
 from .settings import host_name, web_url, write_json
 
@@ -169,7 +169,7 @@ def compose(items, host, link="", details=False):
     lines, heads = [], []
     for i in items:
         head, meaning = plain(i["kind"], i["part"], i["name"])
-        lasted = human_time(max(0, (i["end"] or i["now"]) - i["start"])).replace(".0s", "s")
+        lasted = localtime.lasting(max(0, (i["end"] or i["now"]) - i["start"]))
         if i["event"] == "recovered":
             name = {"gateway": "The router", "internet": "The internet connection", "dns": "Name lookup"}.get(i["part"], i["name"])
             head = "%s works again" % name if i["kind"] == "down" else "%s is back to normal" % name

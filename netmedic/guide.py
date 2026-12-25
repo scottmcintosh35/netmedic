@@ -330,6 +330,18 @@ GLOSSARY = {
     "MAC Address": ("The serial number of a network connection, given by its maker.",
                     "It looks like 00:1a:2b:3c:4d:5e and is only used inside the local network. The IP address may change, the MAC address normally stays.",
                     "IT uses it to find a device or to allow it on the network."),
+    "Availability": ("The share of the time in which something worked, also called uptime.",
+                     "99.9% of a month means that it was missing for about 43 minutes. NetMedic only counts the time in which it was watching, and leaves out planned maintenance.",
+                     "Look at the timeline on the Monitoring page: one long interruption and many short ones have different reasons."),
+    "Known good baseline": ("A picture of the network that was saved while everything worked.",
+                            "It holds the addresses, routes, DNS servers and test results of the NetMedic server. \"What Changed?\" compares the network with it.",
+                            "Without a baseline nobody can say what is different. Save one while the network works, and again after each planned change."),
+    "Maintenance window": ("A time in which work on the network is planned.",
+                           "NetMedic goes on testing, but sends no messages, and interruptions in this time do not count against the availability.",
+                           "If you get messages during planned work, no window was set up, or it began too late."),
+    "Webhook": ("An address on the internet or in your network that receives messages from programs.",
+                "Chat programs such as Slack, Microsoft Teams and Discord offer them. NetMedic can send its alerts there.",
+                "Send a test message from the alert settings. The answer shows whether the address is right and can be reached from the server."),
 }
 TOPICS = [
     ("What NetMedic tests", "NetMedic runs on a server, and every test starts from that server. It shows whether the network, the internet or a service works from there. Your own computer may be connected in another way, for example over Wi-Fi, "
@@ -340,6 +352,10 @@ TOPICS = [
     ("How sure a result is", "Confirmed: it was measured directly. Likely: the usual reason for what was seen. Possible: one of several reasons. Unknown: the test cannot tell; more information is needed."),
     ("The health score", "The score starts at 100. Points are taken off for each part that is not right: network connection 15, interface errors 5, router 20, internet 20, name lookup 10, delay 10, packet loss 10, websites and services 10. A warning costs 40 percent of a part, a failure all of it; "
                          "delay, loss and name lookup cost more the worse they are. Parts that were not tested are left out and named. With any failure the score is at most 49, and at most 20 when the cable, the router or the internet is down. If too little was tested, there is no score."),
+    ("Monitoring", "Monitoring is optional, and an administrator turns it on. NetMedic then tests the router, the internet, name lookup and the saved services by itself, for example every minute. The Monitoring page shows for the last hour up to the last 90 days when something was down, "
+                   "for how long, and how fast it was. Something counts as down after several failed tests in a row, so that one lost answer is no alarm. A gap in a line means that nobody was watching."),
+    ("What Changed?", "NetMedic compares the network with a known good baseline, and explains every difference in plain words, the most important one first. It shows what is different, not who changed it. If nothing is different although something does not work, the reason is probably outside this server."),
+    ("Messages when something fails", "An administrator can have NetMedic send a message by email or to a chat when something stops working and when it works again. One cause makes one message: if the router fails, you are not told about everything behind it. Nothing is sent during planned maintenance."),
     ("Private information", "Passwords and tokens in web addresses are never stored or shown. Reports for sharing hide public addresses, device numbers and the name of the server. You can read a report before you send it."),
 ]
 
