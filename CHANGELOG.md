@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.7.1
+
+Corrections, and quicker pages with many devices and a long history. Nothing has to be converted: files, settings and backups keep the format of 1.7.0, and you can go back to it at any time.
+
+### Corrected
+
+* **An outage that was none.** When the server itself could not test, because its network was off or a sandbox forbids what a test needs, monitoring recorded an outage of the router or the internet. Now it records nothing for that time and says why.
+* **Servers that hide their network settings** (Netlink), such as some containers and services with restrictions: guided tests did not start, "no route" was reported although there was one, and pages ended without an answer. Now everything that does not need these settings works, and the rest says what is missing. See
+  [Restricted servers](docs/administrator-guide.md#restricted-servers).
+* **SNMP settings** were stored and then answered with an error. Now they are checked first, and only stored when they can be used.
+* **Locations** without a report were still "Online" for up to five minutes, and after a restart of the main NetMedic all of them were "Offline" for a moment. There are now seven states, the same on every page: online, degraded, delayed reporting, offline, unknown, monitoring disabled, maintenance. When a location
+  counts as late is a setting.
+* **Availability** is counted in one place for all pages and reports, so they agree. Today is part of the last 30 days of a location; an outage over midnight counts once; what nobody watched counts neither as good nor as bad, and is shown; an outage that goes on after maintenance counts from its end; days are counted again after a change of the time zone.
+* **Maintenance** can be chosen for a location.
+* **Slow and broken answers of other systems.** A server that sends its answer one byte at a time could keep a connection, a webhook, a sign-in or a location report busy for hours. Every exchange now has an end.
+* **Zoho Desk**: an answer that could not be understood counted as "no tickets yet", so that a second ticket was possible after a broken connection.
+* A test that was deleted at the moment it ended could come back after a restart.
+
+### Quicker
+
+* Every answer waited 40 milliseconds for nothing.
+* Monitoring, calendar, locations, system health and early warnings read only what they need. Numbers are in [How large it can get](docs/administrator-guide.md#how-large-it-can-get).
+* With many watched devices that do not answer, all are still tested in time, and NetMedic ends at once instead of after some seconds.
+
 ## 1.7.0
 
 NetMedic works together with Zabbix, NetBox and Zoho Desk, and shows the ports and the health of devices over SNMP. All of it is optional, off until an administrator turns it on, and only reads until more is allowed.

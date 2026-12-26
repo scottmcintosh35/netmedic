@@ -22,12 +22,14 @@ For whoever installs NetMedic and looks after it. Installation itself is in the 
 * [Settings](#settings)
 * [DNS policy](#dns-policy)
 * [Isolated networks](#isolated-networks)
+* [Restricted servers](#restricted-servers)
 * [Guided tests](#guided-tests)
 * [Results](#results)
 * [Health score](#health-score)
 * [Privacy and reports](#privacy-and-reports)
 * [Backup and restore](#backup-and-restore)
 * [System Health](#system-health)
+* [How large it can get](#how-large-it-can-get)
 * [Data](#data)
 * [Upgrading](#upgrading)
 * [Troubleshooting](#troubleshooting)
@@ -210,7 +212,7 @@ result to everybody who may sign in. Standard users see names and times, but no 
 * **When something is slow.** When the average of the last 5 tests is above a [threshold](#thresholds) for delay, jitter or packet loss. Loss in a single
   test is not enough, and the tests at the edges of an interruption are not counted.
 * **Uptime** is the share of the watched time without an interruption. Time in which NetMedic did not run is a gap; it counts neither
-  as up nor as down. Interruptions during [maintenance](#alerts) are shown, but do not lower the uptime.
+  as up nor as down. Interruptions during [maintenance](#alerts) are shown, but do not lower the uptime. See [How availability is counted](#how-availability-is-counted).
 * **Resources.** Measured in the container with 13 watched parts and a test every minute: 0.03 seconds of processor time per minute, no additional memory, and about 5 KB
   of traffic per minute, plus what the services themselves need. The history of 6 parts over 90 days takes about 4 MB.
 * **From where.** Everything is measured from the NetMedic server. "Uptime" is what this server could reach.
@@ -218,10 +220,24 @@ result to everybody who may sign in. Standard users see names and times, but no 
 An interruption shorter than the time between two tests is not seen. To look for very short ones, use the guided test **My Connection
 Keeps Dropping**, which tests every second, or `netmedic monitor`, which tests every 2 seconds.
 
+If the server itself cannot test, because its network is off or it [may not](#restricted-servers), nothing is recorded: that is a gap and no outage. The Monitoring page says so.
+
 Only one NetMedic may record into a data folder. A second one says so on its Monitoring page and records nothing.
 
 In a terminal, `netmedic history --data FOLDER` prints the same numbers: `--period 7d`, `--report month --back 1`, `--json`.
 In the container: `docker exec netmedic netmedic history`.
+
+### How availability is counted
+
+All pages, the calendar, the locations and the reports use the same calculation:
+
+* **Only time that was watched counts.** 23 good hours and one hour without NetMedic are 100 % of 23 hours, not 96 %. When less than 90 % of the time was watched, the number says so, for example "watched 71% of the time".
+* **Planned maintenance does not count**, neither as up nor as down. An outage that goes on afterwards counts from the end of the maintenance.
+* **Each second counts once**, also when several parts failed at the same time or an outage lasted over midnight.
+* **100 % means that nothing was missing.** Everything else is rounded down: one minute in a month is 99.99 %, never 100 %.
+* **Today belongs to it**, up to now.
+
+A day gets a color in the [calendar](#calendar) when at least half of it was watched. For a new time zone, the days are counted again as far back as the detailed history reaches; older ones stay as they were.
 
 ### Health reports
 
@@ -368,8 +384,19 @@ From then on the location sends a report every minute. **Only the location opens
 be reachable from there, for example over your VPN. Do not make it reachable from the whole internet.
 
 **What the page shows.** For each location the state, a health score for the last 24 hours (the one on the home page is for the last health check), the values of the last day and week, open incidents, and when the last report arrived;
-all of them side by side; and whether an outage affects **one location or several**. If the last report is older than 3 minutes, the values are marked as old. After
-5 minutes the location is **offline**: that is an incident and a message. NetMedic cannot know whether the location itself has failed or only its connection, and says so.
+all of them side by side; and whether an outage affects **one location or several**.
+
+| State | Meaning |
+|---|---|
+| Online | It reports, and everything that is watched there works. |
+| Degraded | It reports a problem, or something slow. |
+| Delayed reporting | No report for more than 3 minutes. The values are marked as old. No message is sent. |
+| Offline | No report for more than 5 minutes. That is an incident and a message. NetMedic cannot know whether the location itself has failed or only its connection, and says so. |
+| Unknown | It has never reported, or it has no results yet. |
+| Monitoring disabled | It reports, but monitoring is turned off there. |
+| Maintenance | A planned maintenance is going on, here for this location or there for everything. What it reports is shown, and nothing is sent. |
+
+After a restart of the main NetMedic nobody could report for a while. The time until "Offline" then begins with the start. For maintenance of a location, choose it under **Settings → Alerts → Maintenance**.
 
 **How it is protected**
 
@@ -389,6 +416,7 @@ calendar in its own history; notes and solutions that you write there stay there
 | Name of this installation | `site_name` | empty | For example Main office. It is shown on the pages and in messages. |
 | Description | `site_text` | empty | For example the address of the building. It is shown on the page Locations. |
 | Department | `site_department` | empty |  |
+| A location counts as reporting late after so many minutes without a report | `site_late_after` | `3` | Its values are shown as old from then on, and no message is sent. 2 to 1440, at most the number below. |
 | A location counts as offline after so many minutes without a report | `site_offline_after` | `5` | Each location reports once a minute. 3 to 1440. |
 | When something stops working at another location | `alert_sites` | on | Turn this off if the locations send their own messages. |
 
@@ -435,7 +463,7 @@ name asks for the password again.
 | JSON | see below |
 
 ```json
-{"source": "netmedic", "version": "1.7.0", "host": "server1", "time": 1798761600.0, "title": "NetMedic: The router does not answer", "text": "...",
+{"source": "netmedic", "version": "1.7.1", "host": "server1", "time": 1798761600.0, "title": "NetMedic: The router does not answer", "text": "...",
  "events": [{"event": "problem", "kind": "down", "target": "Router", "part": "gateway", "start": 1798761540.0, "end": null, "also_affected": ["Internet"]}]}
 ```
 
@@ -450,7 +478,7 @@ which have fields of their own. An event from another location also has `locatio
 * Problems that begin within a few seconds of each other are one message.
 * **At most 4 messages per hour about the same part.** The last one says that further ones are held back.
 * **Wait before the first message** ignores problems that end by themselves sooner.
-* **Maintenance windows**: once, daily or weekly, for everything or for some parts; or **Start maintenance now**. Tests go on, messages do not. A
+* **Maintenance windows**: once, daily or weekly, for everything, for some parts or for a location; or **Start maintenance now**. Tests go on, messages do not. A
   problem that is still there when the window ends is reported then.
 * A recovery is only reported for a problem that was reported.
 
@@ -569,6 +597,24 @@ The interface needs nothing from the internet: no fonts, scripts or images from 
   never as failed.
 * **Your own targets**: enter servers of your network under *Addresses that prove internet access*, *Website that proves name lookup*,
   *Address that reveals a captive portal* and *Time server*. Then the complete check runs against them.
+
+## Restricted servers
+
+Some containers, sandboxes and services forbid programs to read the network settings of the system (*Netlink*). **Settings → System health** then has a line "Network settings of this server: Cannot be read".
+
+| Works | Does not work there |
+|---|---|
+| guided tests, health checks, monitoring, ping, ports, DNS, websites, certificates, SNMP, all connections, incidents, reports | the state of cable, address and router of this server; the commands `route`, `neigh`, `links`, `mtu`, `watch`, `snapshot`, `arp`; What Changed? |
+
+What cannot be looked at counts as "not tested", never as failed. The commands say why and end with exit code 2.
+
+The `compose.yaml` of NetMedic allows it. If you see the line anyway:
+
+* **Docker with a seccomp profile of your own**: allow `socket` for the family `AF_NETLINK` (16), as the standard profile does.
+* **A systemd service**: `RestrictAddressFamilies=` has to contain `AF_NETLINK` beside `AF_INET`, `AF_INET6` and `AF_UNIX`.
+* **gVisor, some hosted containers**: they offer only a part or nothing of it, and it cannot be turned on. Use a normal container or a virtual machine if you need these parts.
+
+Without the privilege `NET_RAW`, ping works only where the system lets everybody send it (`net.ipv4.ping_group_range`). Without `NET_ADMIN`, the firewall cannot be read. The result names what is missing.
 
 ## Guided tests
 
@@ -698,6 +744,22 @@ Copying the whole data folder works too: stop NetMedic first, or leave out `moni
 **Settings → System health**, also for technicians, shows how NetMedic itself is: version, how long it has been running, whether monitoring works and when the last test was, size of the database, free disk
 space, the last backup, the locations, and its own errors and warnings of the last 60 days. The same errors are in the log of the container. For a check from outside, `/healthz` answers without signing in.
 
+## How large it can get
+
+Measured with 1,000 devices, 200 of them watched, 10 locations and a history of 60 days (70 MB) on one ordinary computer. The time is that of the server for one answer:
+
+| | 1.7.0 | 1.7.1 |
+|---|---|---|
+| Any small page, on top of its own work | 40 ms | below 1 ms |
+| Monitoring, 24 hours | 40 ms | 8 ms |
+| Monitoring, 30 days | 150 ms | 122 ms |
+| Calendar | 41 ms | 6 ms |
+| Locations | 200 ms | 61 ms |
+| Early warnings, once an hour | 233 ms | 185 ms |
+| Hourly tidying up | 61 ms | 10 ms |
+
+Memory stayed at about 50 MB, also over 40,000 results in a row. The list of devices takes up to 2,000 entries. `python3 tests/measure.py --devices 1000 --watched 200` measures it on your own computer, with made-up data in a folder of its own.
+
 ## Data
 
 Everything is in the data folder: `/data` in the container (the `data` volume), or the folder given with `--data`. The files are readable only for the user that runs NetMedic.
@@ -729,13 +791,15 @@ deletes it. If `monitor.db` is ever damaged, NetMedic keeps it under another nam
 
 ## Upgrading
 
-From 1.6.0 or any earlier version, nothing has to be converted by hand. Everything that is stored stays where it is.
+From 1.7.0 or any earlier version, nothing has to be converted by hand. Everything that is stored stays where it is.
 
 1. **Portainer**: open the stack, **Pull and redeploy**, turn on **Re-pull image and redeploy**, then **Update**.
    **Compose**: `docker compose pull && docker compose up -d`.
    **Single file**: replace the file, or run `sudo sh install.sh` from the new version, and restart `netmedic web`.
 2. Reload the page in the browser and sign in with the same password as before.
 3. What you turned on before stays on, and everything new that contacts somebody or sends something is off: speed test, scans, scheduled backups, summaries, quiet hours, other locations, connections.
+
+**Coming from 1.7.0**: nothing has to be done, and all files keep their format. Availability of the last days can differ a little from before, because it is [counted more exactly](#how-availability-is-counted); days older than the detailed history keep their old numbers.
 
 **Coming from 1.6.0**: nothing changes until you turn on a connection. The history keeps its format.
 
@@ -750,8 +814,10 @@ What you may notice, coming from 1.2.0 or earlier:
 * `netmedic check URL` now tests exactly that page. It ends with exit code 1 when the page is missing or the server reports an error.
 * Runs that an older version showed are not taken over, because it kept them only in memory.
 
+**To go back to 1.7.0**, set `NETMEDIC_VERSION` to `1.7.0`. Everything goes on, with the mistakes named in the [changelog](../CHANGELOG.md).
+
 **To go back to 1.6.0**, set `NETMEDIC_VERSION` to `1.6.0`. History, accounts and settings go on. The connections are not used there, and are back when you return, with everything they had stored. Two things to know about backups: 1.6.0 cannot restore a
-backup made by 1.7.0 that contains connections, or devices that came from Zabbix or NetBox. And as long as such devices are in the list, a backup made by 1.6.0 itself cannot be restored in 1.6.0; 1.7.0 can.
+backup made by 1.7.0 or 1.7.1 that contains connections, or devices that came from Zabbix or NetBox. And as long as such devices are in the list, a backup made by 1.6.0 itself cannot be restored in 1.6.0; 1.7.0 can.
 
 **To go back to 1.5.0**, set `NETMEDIC_VERSION` to `1.5.0`. The history goes on. That version knows no own roles, limits, blocks, last days and second steps. So that nobody gets in without them, **accounts with any of these do not work there**, and people of a
 directory or with single sign-on cannot sign in. They are back when you return to 1.6.0 or later, unless you change an account in 1.5.0 meanwhile: that writes the list without them. A backup made by 1.6.0 or later cannot be restored in 1.5.0.
@@ -776,9 +842,11 @@ If you save settings in 1.4.0, those that only later versions know are lost. In 
 | Forgotten main password | Set a new `NETMEDIC_PASSWORD` and deploy again. A made up one is in the file `password` in the data folder. |
 | "... is not an approved destination" for a standard user | Save it as a service, or add it to **Approved test destinations**. |
 | A test is "Incomplete" | The result names what is missing. Often it is a privilege: the container needs `NET_RAW` and `NET_ADMIN`. |
+| "NetMedic may not read the network settings of its own server" | The system forbids it. See [Restricted servers](#restricted-servers). |
 | "Not Tested" on the home page | No current result. Run the health check. Results count as current for 60 minutes, and only while the router and DNS servers stay the same. |
 | Monitoring has gaps | NetMedic was not running or was stopped then. A gap counts neither as up nor as down. |
 | "The history was written by a newer version of NetMedic" | An older version is running on the data of a newer one. Update it, or see [Upgrading](#upgrading). |
+| A location is "Delayed reporting" again and again | Its connection drops reports, or its server is very busy. The number of minutes is a setting on the page **Locations**. |
 | A location is offline, but works | Its NetMedic cannot reach the main one. Its page **Locations** says why: the address, the certificate, the clock, or a code that was replaced. |
 | "The clocks of the two servers differ" | Turn on time synchronization (NTP) on both. |
 | No early warning although something gets slower | A trend needs at least 7 days that were watched for more than half, and a clear difference between the first and the last days. |
@@ -813,6 +881,8 @@ Python 3.8 or later and the standard library, nothing else; `cryptography` is op
 | `monitoring.py`, `store.py` | testing at intervals, deciding what is down, the SQLite file |
 | `alerts.py` | what is worth a message, maintenance, email and webhook |
 | `incidents.py`, `daybook.py`, `notices.py` | incidents, calendar, notifications with quiet hours and summaries |
+| `uptime.py` | the one calculation of availability |
+| `workers.py`, `timelimit.py` | threads that do not hold up the end of the program; an end for every exchange with another system |
 | `early.py` | early warnings and the speed test |
 | `devices.py`, `sites.py` | device list and scans, other locations and their signed reports |
 | `backup.py`, `journal.py`, `system.py`, `wizard.py` | backups, own errors, System Health, setup assistant |

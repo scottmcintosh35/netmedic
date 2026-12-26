@@ -34,6 +34,7 @@ NetBox stays the place for the inventory, Zabbix the place for monitoring. NetMe
   change the address of a system, enter its token again: a stored one is never sent to another address.
 * **HTTPS** is checked, always. For a certificate of your own authority, paste the certificate of the authority as text (PEM). There is no switch to skip the check. An address with `http://` has to be allowed on purpose.
 * **When a system cannot be reached**, the pages show what was read last and since when it fails. NetMedic tries again after 1, 2, 5, 10, 30 and then every 60 minutes, or later if the system asks for that. Nothing else waits for it.
+* **Slow and broken answers** end after a limit, also when a system sends its answer drop by drop. An answer that NetMedic does not understand counts as an error, never as "there is nothing".
 * **What NetMedic changed there** at the bottom of a page lists every change: when, who, what, before, after, and whether it worked. The [access log](administrator-guide.md#sessions-and-the-access-log) has it too.
 
 | Permission | Built-in role | For |
@@ -292,6 +293,7 @@ If the firewall of the server is on, open the port there as well, for example `u
 | Zabbix | real servers 6.0, 7.0 and 7.4, and a simulated one |
 | NetBox | real servers 4.0 and 4.7, and a simulated one |
 | SNMP | the real agent and trap sender of Net-SNMP 5.9 on Linux, with every way of signing in and both encryptions in the table above, though not every combination of them; and simulated switches, a UPS and a NAS |
+| Expired tokens, refused access, limits on requests, broken, empty and endless answers | the simulated servers of all three systems, and simulated SNMP devices |
 | Zoho Desk | **only a simulated server**, made after the documentation of Zoho. No real account was used. |
 | Devices of Cisco, Meraki, Ubiquiti, APC, Eaton, Dell and Synology | **only simulated**, after the published descriptions. No real device was available. |
 

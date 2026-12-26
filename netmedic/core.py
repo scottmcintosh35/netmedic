@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 
 OK, INFO, WARN, BAD, SKIP = "ok", "info", "warn", "bad", "skip"
 

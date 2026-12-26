@@ -59,7 +59,7 @@ def fill(folder, devices, watched, days, places, cases):
     for n in range(places):
         m.sites.add({"name": "Location %02d" % n, "text": "", "department": ""}, start)
         old = [{"date": localtime.parts(now - back * 86400).strftime("%Y-%m-%d"), "status": "healthy", "watched": 86400, "down": 0, "outages": 0, "slow": 0, "warnings": 0, "uptime": 100.0, "parts": []} for back in range(min(days, 40), -1, -1)]
-        report = {"format": 1, "version": "1.7.0", "time": now, "watching": True, "status": "healthy", "headline": "Everything that is watched works", "text": "", "parts": [{"key": k, "name": k, "part": k, "status": "healthy", "since": None, "day": 100.0, "week": 100.0, "ms": 9, "loss": 0} for k in ("gateway", "internet", "dns")], "devices": {"online": 9, "offline": 0, "resting": 0, "unknown": 0}, "warnings": [], "incidents": [], "days": old}
+        report = {"format": 1, "version": "1.7.1", "time": now, "watching": True, "status": "healthy", "headline": "Everything that is watched works", "text": "", "parts": [{"key": k, "name": k, "part": k, "status": "healthy", "since": None, "day": 100.0, "week": 100.0, "ms": 9, "loss": 0} for k in ("gateway", "internet", "dns")], "devices": {"online": 9, "offline": 0, "resting": 0, "unknown": 0}, "warnings": [], "incidents": [], "days": old}
         site = m.store.one("SELECT * FROM site ORDER BY id DESC LIMIT 1")
         m.sites._keep(site, sites.clean_report(report, now), int(now), settings.current(), now)
     m.store.close()

@@ -14,7 +14,7 @@ and the wire directly, so it works on minimal servers where `dig`, `mtr`, `tcpdu
 * **[Quick start](docs/quick-start.md)**: for everybody who has a problem and no networking knowledge.
 * **[Administrator guide](docs/administrator-guide.md)**: accounts, Active Directory, single sign-on, services, monitoring, devices, locations, alerts, backups, settings, upgrading, troubleshooting.
 * **[Connections](docs/connections.md)**: Zabbix, NetBox, Zoho Desk, and switches, UPSs and servers over SNMP.
-* **[Changelog](CHANGELOG.md)**: what is new in 1.7.0.
+* **[Changelog](CHANGELOG.md)**: what is new in 1.7.1.
 
 ## Install with Portainer
 
@@ -54,7 +54,7 @@ the source can stay.
 | `NETMEDIC_PASSWORD` | made up | Left empty, a password is made up at the first start and printed in the container log. |
 | `NETMEDIC_PORT` | `8787` | Choose another one if this port is taken. |
 | `NETMEDIC_BIND` | `0.0.0.0` | One address of the server, to listen only there. |
-| `NETMEDIC_VERSION` | `latest` | For example `1.7.0`, to stay on one version. |
+| `NETMEDIC_VERSION` | `latest` | For example `1.7.1`, to stay on one version. |
 | `TZ` | `UTC` | Time zone of the times in the output, for example `America/Chicago`. |
 
 To update, open the stack, choose **Pull and redeploy**, turn on **Re-pull image and redeploy**, then **Update**. Without
