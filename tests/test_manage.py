@@ -19,7 +19,7 @@ import zipfile
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from netmedic import alerts, backup, daybook, devices, early, health, incidents, journal, localtime, monitoring, notices, profiles, reports, settings, sites, store, summaries, web  # noqa: E402
+from netmedic import alerts, backup, daybook, devices, early, health, incidents, journal, localtime, monitoring, notices, profiles, reports, settings, sites, store, summaries, system, web, wizard
 from netmedic.core import UserError  # noqa: E402
 from test_monitor import BAD, GOOD, START, Base  # noqa: E402
 
@@ -1401,6 +1401,101 @@ class Backup(Base):
             open(os.path.join(b.folder, n), "w").close()
         backup.Backups(self.app)
         self.assertEqual(len(os.listdir(b.folder)), 2)                                     # the backup, and the file that is not ours
+
+
+class System(Base):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(journal.use, None)
+        journal._memory.clear()
+        self.app = web.App("a long password", self.dir)
+        self.addCleanup(self.close, self.app.monitor)
+
+    def rows(self, now=START):
+        return {r["key"]: r for r in system.view(self.app, now)["rows"]}
+
+    def test_a_new_installation_is_not_ill(self):
+        self.set(monitor=False)
+        r = self.rows()
+        self.assertEqual({k: r[k]["status"] for k in ("monitoring", "backup", "database", "journal")}, {"monitoring": "untested", "backup": "untested", "database": "healthy", "journal": "healthy"})
+        self.assertNotIn("sites", r)
+        self.assertNotIn("messages", r)
+        d = system.view(self.app, START)
+        self.assertGreater(d["disk"]["free"], 0)
+        self.assertEqual(d["stored"]["backups"], 0)
+
+    def test_what_can_be_wrong(self):
+        m = self.app.monitor
+        with mock.patch.object(m, "_test"):
+            m.sync(settings.current(), START)
+        self.assertEqual(self.rows()["monitoring"]["value"], "Starting")
+        end = self.feed(m, "gateway", "++-")
+        m.beat, m.tested = end, None                                                       # as after a restart: the history knows it
+        r = self.rows(end + 60)
+        self.assertEqual((r["monitoring"]["status"], r["monitoring"]["text"], r["check"]["value"]), ("healthy", "It watches 2 parts.", "2 min ago"))
+        self.assertIn("good result: 3 min ago", r["check"]["text"])
+        self.assertEqual(self.rows(end + 300)["monitoring"]["status"], "problem")           # it hangs
+        with mock.patch.object(system, "STARTED", START - 9000):
+            self.assertEqual(self.rows(end + 2000)["check"]["status"], "attention")
+        m.sites.add({"name": "Berlin"}, START)
+        self.assertEqual((self.rows()["sites"]["status"], self.rows()["sites"]["value"]), ("attention", "0 of 1"))
+        with mock.patch.object(system.shutil, "disk_usage", return_value=mock.Mock(free=50 << 20, total=8 << 30)):
+            r = self.rows()["storage"]
+            self.assertEqual((r["status"], r["value"]), ("problem", "50 MB"))
+        with mock.patch.object(m.store, "size", return_value=199 << 20):
+            self.assertIn("oldest history is deleted", self.rows()["database"]["text"])
+        with mock.patch("sys.stderr"):
+            journal.note("backup", "the disk is full", now=START)
+        self.assertEqual((self.rows()["journal"]["status"], self.rows()["journal"]["value"], self.rows(START + 90000)["journal"]["status"]), ("problem", "1", "healthy"))
+        self.set(backup_every=1)
+        self.app.backups.error = "the disk is full"
+        self.assertEqual((self.rows()["backup"]["status"], self.rows()["backup"]["value"]), ("problem", "Never"))
+        self.app.backups.error = None
+        self.app.backups.make()
+        self.assertEqual((self.rows(time.time())["backup"]["value"], self.rows(time.time() + 5 * 86400)["backup"]["status"]), ("just now", "attention"))
+        m.problem = "The history file is damaged"
+        self.assertEqual((system.view(self.app, START)["status"], self.rows()["monitoring"]["text"]), ("problem", "The history file is damaged"))
+
+
+class Setup(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        patch = mock.patch.dict(os.environ, {"NETMEDIC_DATA": self.dir})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def start(self):
+        app = web.App("a long password", self.dir)
+        self.addCleanup(journal.use, None)
+        self.addCleanup(lambda: app.monitor.store and app.monitor.store.close())
+        return app
+
+    def test_only_a_fresh_installation_asks(self):
+        app = self.start()
+        self.assertEqual(app.wizard.state, "open")
+        settings.save(os.path.join(self.dir, "settings.json"), {"site_name": "Office"})
+        self.assertEqual(self.start().wizard.state, "open")                                # not finished before the restart
+        app.wizard.set("later")
+        self.assertEqual(self.start().wizard.state, "later")
+        self.assertRaises(UserError, app.wizard.set, "nonsense")
+        self.assertEqual(app.about({"name": "Sam", "role": "standard"})["setup"], None)
+        self.assertEqual(app.about({"name": "Ada", "role": "administrator"})["setup"], "later")
+        os.unlink(app.wizard.path)
+        self.assertEqual(self.start().wizard.state, "done")                                # an update of an installation that is in use
+
+    def test_the_test_of_the_configuration(self):
+        app = self.start()
+        settings.save(os.path.join(self.dir, "settings.json"), {"internet_targets": ["127.0.0.1"]})
+        profiles.save(self.dir, {"name": "Shop", "type": "website", "address": "https://shop.example.com/"})
+        good, bad = monitoring._result(True, "it answers", 5.0), monitoring._result(False, "no answer")
+        with mock.patch.object(wizard.monitoring, "check_gateway", return_value=good), mock.patch.object(wizard.monitoring, "check_internet", side_effect=OSError("odd")), \
+             mock.patch.object(wizard.monitoring, "check_dns", return_value=good), mock.patch.object(wizard.monitoring, "check_service", return_value=bad):
+            r = wizard.test(app)
+            got = {x["name"]: x["status"] for x in r["rows"]}
+            self.assertEqual((r["status"], got["Router"], got["Internet"], got["Shop"], got["Messages"], got["Monitoring"]), ("problem", "healthy", "untested", "problem", "untested", "untested"))
+            settings.save(os.path.join(self.dir, "settings.json"), {"offline": True})
+            self.assertNotIn("Internet", {x["name"] for x in wizard.test(app)["rows"]})
 
 
 class Journal(Base):

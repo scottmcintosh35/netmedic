@@ -19,7 +19,7 @@ ROLES = [(STANDARD, "Standard user", "Guided tests, saved services, the monitori
          (TECHNICIAN, "Technician", "Everything above, plus all tools, captures, files, snapshots, known good baselines, incidents, devices, everybody's runs and technician reports."),
          (ADMINISTRATOR, "Administrator", "Everything above, plus settings, monitoring, alerts, locations, backups, saved services and accounts.")]
 RANK = {r[0]: n for n, r in enumerate(ROLES)}
-NEEDS = {"solve": STANDARD, "read": STANDARD, "tools": TECHNICIAN, "files": TECHNICIAN, "favorites": TECHNICIAN, "all runs": TECHNICIAN, "technical details": TECHNICIAN, "baselines": TECHNICIAN, "incidents": TECHNICIAN, "devices": TECHNICIAN, "sites": ADMINISTRATOR, "backup": ADMINISTRATOR,
+NEEDS = {"solve": STANDARD, "read": STANDARD, "tools": TECHNICIAN, "files": TECHNICIAN, "favorites": TECHNICIAN, "all runs": TECHNICIAN, "technical details": TECHNICIAN, "baselines": TECHNICIAN, "incidents": TECHNICIAN, "devices": TECHNICIAN, "sites": ADMINISTRATOR, "backup": ADMINISTRATOR, "setup": ADMINISTRATOR, "system": TECHNICIAN,
          "settings": ADMINISTRATOR, "services": ADMINISTRATOR, "accounts": ADMINISTRATOR, "history": ADMINISTRATOR, "monitoring": ADMINISTRATOR, "alerts": ADMINISTRATOR}
 ROUNDS = 600000
 MAX_ACCOUNTS = 100

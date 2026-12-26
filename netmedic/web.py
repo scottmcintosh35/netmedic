@@ -35,6 +35,7 @@ from .history import History
 from .monitoring import PERIODS, Monitor
 from .permissions import ADMINISTRATOR, MAIN, STANDARD, allowed
 from .privacy import HIDDEN, display_target, safe_text, safe_values
+from .wizard import Wizard
 
 SCRIPTS = ["app", "api", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching"]
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
@@ -315,8 +316,9 @@ class App:
     def __init__(self, password, data, secure=False):
         self.password = hashlib.sha256(password.encode()).digest()
         self.data, self.folder, self.secure, self.fingerprint = data, os.path.join(data, "files"), secure, ""         # fingerprint: SHA-256 of the own certificate
-        os.makedirs(self.folder, mode=0o700, exist_ok=True)
+        self.wizard = Wizard(data)                     # looks at the folder before anything else is made there
         os.environ["XDG_STATE_HOME"] = data            # snapshots of the child processes go here too
+        os.makedirs(self.folder, mode=0o700, exist_ok=True)
         os.environ["NETMEDIC_DATA"] = data             # and they read the settings and saved services here
         self.sessions, self.failures, self.jobs = {}, {}, {}
         self.lock = threading.Lock()
@@ -686,7 +688,7 @@ class App:
         """What the page needs to know once after signing in."""
         s = settings.current()
         return {"name": who["name"], "role": who["role"], "role_text": next(r[1] for r in permissions.ROLES if r[0] == who["role"]), "can": [k for k in permissions.NEEDS if allowed(who["role"], k)], "version": VERSION,
-                "host": socket.gethostname(), "settings": {k: s[k] for k in ("mode", "theme", "timezone", "time_format", "duration", "offline", "website_access", "redact_reports", "score")},
+                "host": socket.gethostname(), "site_name": s["site_name"], "setup": self.wizard.state if allowed(who["role"], "setup") else None, "settings": {k: s[k] for k in ("mode", "theme", "timezone", "time_format", "duration", "offline", "website_access", "redact_reports", "score")},
                 "workflows": workflows.WORKFLOWS, "services": sorted((profiles.public(x) for x in self.services().values()), key=lambda x: (x["category"].lower(), x["name"].lower())), "statuses": results.STATUS}
 
     def report(self, who, job, query):

@@ -8,7 +8,7 @@ import re
 import time
 from urllib.parse import unquote
 
-from . import backup, daybook, devices, early, incidents, notices, settings, sites
+from . import backup, daybook, devices, early, incidents, journal, notices, settings, sites, system, wizard
 from .core import UserError
 from .permissions import allowed
 
@@ -244,7 +244,30 @@ def _backup(c, rest):
     return MISSING
 
 
-ROUTES = {"incidents": _incidents, "notices": _notices, "warnings": _warnings, "devices": _devices, "calendar": _calendar, "sites": _sites, "backup": _backup}
+def _system(c, rest):
+    c.need("system")
+    if c.method == "GET" and not rest:
+        return system.view(c.app, c.now)
+    if c.method == "DELETE" and rest == "/journal":
+        c.need("settings")
+        journal.forget()
+        return system.view(c.app, c.now)
+    return MISSING
+
+
+def _setup(c, rest):
+    c.need("setup")
+    if c.method == "POST" and not rest:
+        c.app.wizard.set(c.body().get("state"))
+    elif c.method == "POST" and rest == "/test":
+        c.body()
+        return wizard.test(c.app)
+    elif c.method != "GET" or rest:
+        return MISSING
+    return c.app.wizard.view()
+
+
+ROUTES = {"incidents": _incidents, "notices": _notices, "warnings": _warnings, "devices": _devices, "calendar": _calendar, "sites": _sites, "backup": _backup, "system": _system, "setup": _setup}
 
 
 def route(handler, app, who, path, query):
