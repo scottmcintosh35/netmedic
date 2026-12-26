@@ -40,7 +40,7 @@ const debug = await new Promise((resolve, reject) => { let text = ""; browser.st
 const finish = async code => { for (const x of [server, others]) if (x) x.kill(); browser.kill(); hook.close(); await sleep(400); try { rmSync(work, {recursive: true, force: true, maxRetries: 5}); } catch { /* the browser still holds a file */ } process.exit(code); };
 
 /** A window of its own, with its own cookies. */
-async function open({width = 1366, height = 900, dark = false, session = true} = {}) {
+async function open({width = 1366, height = 900, dark = false, session = true, script = ""} = {}) {
   const made = await (await fetch(debug + "/json/version")).json(), root = new WebSocket(made.webSocketDebuggerUrl);
   await new Promise(r => { root.onopen = r; });
   let n = 0;
@@ -83,6 +83,7 @@ async function open({width = 1366, height = 900, dark = false, session = true} =
     async signIn(name, password) { if (name) await page.fill("#name", name); await page.fill("#password", password); await page.click("#login button"); await page.until('!$("#shell").hidden', "the page after signing in"); },
     async shot(name) { if (!process.env.SCREENSHOTS) return; mkdirSync(process.env.SCREENSHOTS, {recursive: true}); const {data} = await cmd("Page.captureScreenshot", {format: "png", captureBeyondViewport: true}); writeFileSync(join(process.env.SCREENSHOTS, name + ".png"), Buffer.from(data, "base64")); },
     close: () => { root.close(); }};
+  if (script) await cmd("Page.addScriptToEvaluateOnNewDocument", {source: script});
   if (process.env.SLOW) await cmd("Network.emulateNetworkConditions", {offline: false, latency: Number(process.env.SLOW), downloadThroughput: -1, uploadThroughput: -1});          // every answer takes this many milliseconds longer: finds tests that only pass on a fast computer
   await cmd("Page.navigate", {url: URL_ + "/"});
   await page.until('$("#login") && (!$("#login").hidden || !$("#shell").hidden)', "the sign-in page");
@@ -268,7 +269,7 @@ const links = linked && await import(process.argv[2] === "--look" ? "./browser_l
     const p = await open(); await p.go("settings/backup"); await p.until('$("#b-password")', "the page"); await p.click("button", "Make a backup now"); await p.until('$$("#main tbody tr").length === 1', "the backup");
     const link = await p.js('const r = await fetch($("#main tbody a").getAttribute("href")); return [r.status, r.headers.get("Content-Type"), (await r.arrayBuffer()).byteLength]'); must(link[0] === 200 && link[2] > 1000, "the download: " + link);
     await post(p, "/api/settings", {site_name: "Changed name"}); await p.click("#main tbody button", "Check and restore"); await p.until('$(".restorelist")', "what would change"); has(await p.text(".restorelist"), "Name of this installation", "Main office"); await p.shot("restore");
-    await p.js('$$(".restorelist > li").forEach(l => { const e = l.querySelector("input"); if (e.checked && !l.innerText.startsWith("Settings")) e.click(); })'); await p.click("button", "Restore the chosen parts"); await p.click("button", "Restore now?"); await p.until('$("#main").innerText.includes("The backup was restored")', "the end of it", 30);
+    has(await p.text("#main"), "network map and the status page"); await p.js('$$(".restorelist > li").forEach(l => { const e = l.querySelector("input"); if (e.checked && !l.innerText.startsWith("Settings")) e.click(); })'); await p.click("button", "Restore the chosen parts"); await p.click("button", "Restore now?"); await p.until('$("#main").innerText.includes("The backup was restored")', "the end of it", 30);
     must((await p.js('return (await (await fetch("/api/settings")).json()).values.site_name')) === "Main office", "the name was not restored"); await p.until('$$("#main tbody tr").length === 2', "the safety backup"); has(await p.text(), "Made before a restore");
     const names = await p.js('return (await (await fetch("/api/backup")).json()).files.map(f => f.name)'); for (const n of names) await post(p, "/api/backup/files/" + n, null, "DELETE"); return p;
   },
@@ -358,15 +359,15 @@ Object.assign(TESTS, {
     const p = await open(), site = await p.js('const r = await fetch("/api/sites", {method: "POST", headers: {"X-Netmedic": "1"}, body: JSON.stringify({name: "Far away", address: "http://127.0.0.1:1/"})}); const d = await r.json(); return d.id || JSON.stringify(d).slice(0, 300)'); must(Number(site) > 0, "the location was not made: " + site);
     await post(p, "/api/accounts", {name: "Bert", role: "technician", password: "local-test-bert-1", sites: [site]});
     const b = await open({session: false}); await b.until('!$("#name-field").hidden', "the field for the name"); await b.signIn("Bert", "local-test-bert-1"); await b.until('location.hash === "#/sites" && $("#main .sitecard")', "the locations"); has(await b.text(), "Far away");
-    must(!/Main office|Berlin|Lisbon|Vienna/.test(await b.text("body")), "the location that this account may not see is shown"); must((await b.js('return $$("#nav a").map(a => a.textContent).join()')) === "Locations,Incidents,Calendar,Dashboards,Help,Settings", "the menu shows more: " + await b.text("#nav"));
+    must(!/Main office|Berlin|Lisbon|Vienna/.test(await b.text("body")), "the location that this account may not see is shown"); must((await b.js('return $$("#nav a").map(a => a.textContent).join()')) === "Locations,Incidents,Calendar,Reports,Dashboards,Help,Settings", "the menu shows more: " + await b.text("#nav"));
     for (const x of ["monitor", "solve", "runs", "devices", ""]) { await b.go(x || "tools"); await b.until('location.hash === "#/sites"', "back to the locations from " + x); }
-    for (const x of ["incidents", "calendar", "notices", "settings", "help"]) { await b.go(x); await sleep(500); const bad = await b.js(LAYOUT); must(!bad.length, x + ": " + bad.join(" | ")); await b.shot("access-elsewhere-" + x); }
+    for (const x of ["incidents", "calendar", "notices", "reports", "reports/monthly", "reports/daily", "reports/location", "settings", "help"]) { await b.go(x); await sleep(500); must(!/Main office|Berlin|Lisbon|Vienna/.test(await b.text("#main")), x + " shows a location that this account may not see"); const bad = await b.js(LAYOUT); must(!bad.length, x + ": " + bad.join(" | ")); await b.shot("access-elsewhere-" + x.replace("/", "-")); }
     must(!b.errors.length, "script errors: " + b.errors.slice(0, 3).join(" | ")); b.close();
     await p.js('for (const x of ["accounts/Bert", "sites/" + ' + site + ']) await fetch("/api/" + x, {method: "DELETE", headers: {"X-Netmedic": "1"}})'); return p;
   },
 });
 const PAGES = ["", "solve", "solve/website", "solve/printer", "solve/drops", "solve/report", "monitor?period=24h", "monitor?period=90d", "health/month-now", "changes", "runs", "help", "help?q=dns", "settings", "settings/server", "settings/monitoring", "settings/alerts", "settings/services", "settings/accounts", "settings/accounts?show=roles", "settings/accounts?show=directory", "settings/accounts?show=sso", "settings/accounts?show=rules", "settings/accounts?show=sessions", "settings/accounts?show=log", "settings/backup", "settings/system", "incidents", "incidents/3", "notices", "warnings", "calendar", "calendar?day=worst", "devices", "devices/2", "sites", ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => "setup/" + n), "tools", "run/ping", "run/mtu", "files"];
-if (linked) { for (const x of Object.keys(TESTS)) delete TESTS[x]; Object.assign(TESTS, links.default({open, post, must, has, sleep, sim})); }
+if (linked) { for (const x of Object.keys(TESTS)) delete TESTS[x]; Object.assign(TESTS, links.default({open, post, must, has, sleep, sim})); if (process.argv[2] === "--look") Object.assign(TESTS, (await import("./browser_boards.mjs")).default({open, post, must, has, sleep, sim})); }
 for (const [n, width] of WIDTHS.entries()) for (const mode of ["simple", "advanced"]) TESTS[`every page at ${width} pixels, ${mode}${n % 2 ? ", dark" : ""}`] = async () => {
   const p = await open({width, dark: n % 2 === 1}), bad = [];
   await p.js(`localStorage.setItem("mode", "${mode}")`); await p.cmd("Page.reload"); await p.until('$("#shell") && !$("#shell").hidden', "the page");

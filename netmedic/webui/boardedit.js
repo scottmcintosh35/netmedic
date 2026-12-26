@@ -44,12 +44,12 @@ export function editBoard(main, b, d) {
   // --- with a pointer: the widget goes to where the pointer is, and the others make room -----------------------------
   function follow(ev, during, end) {
     if (ev.button) return; ev.preventDefault();
-    const t = ev.currentTarget; t.setPointerCapture(ev.pointerId);
+    // The window listens, not the handle: a handle that is moved to another place in the page loses the pointer.
     let x = ev.clientX, y = ev.clientY, going = true;
     const step = () => { if (!going) return; const edge = 70, top = 70; if (y < top + edge) scrollBy(0, -12); else if (y > innerHeight - edge) scrollBy(0, 12); during(x, y); requestAnimationFrame(step); };
-    const onmove = e => { x = e.clientX; y = e.clientY; }, stop = ok => { going = false; t.removeEventListener("pointermove", onmove); t.removeEventListener("pointerup", up); t.removeEventListener("pointercancel", off); removeEventListener("keydown", esc, true); end(ok); };
-    const up = () => stop(true), off = () => stop(false), esc = e => { if (e.key === "Escape") { e.preventDefault(); stop(false); } };
-    t.addEventListener("pointermove", onmove); t.addEventListener("pointerup", up); t.addEventListener("pointercancel", off); addEventListener("keydown", esc, true);
+    const mine = f => e => { if (e.pointerId === ev.pointerId) f(e); }, onmove = mine(e => { x = e.clientX; y = e.clientY; }), stop = ok => { going = false; removeEventListener("pointermove", onmove); removeEventListener("pointerup", up); removeEventListener("pointercancel", off); removeEventListener("keydown", esc, true); end(ok); };
+    const up = mine(() => stop(true)), off = mine(() => stop(false)), esc = e => { if (e.key === "Escape") { e.preventDefault(); stop(false); } };
+    addEventListener("pointermove", onmove); addEventListener("pointerup", up); addEventListener("pointercancel", off); addEventListener("keydown", esc, true);
     requestAnimationFrame(step);
   }
   function drag(ev, w) {
