@@ -286,8 +286,9 @@ class Monitor:
                 self.devices.tick(s, now)
             if mono - self.cleaned > 3600 or not self.cleaned:
                 self.cleaned = mono
+                from . import daybook, summaries
+                daybook.make_due(self.store, now)          # before anything old is deleted
                 self.store.clean_up(now, s["monitor_days"], s["monitor_max_mb"], s["report_months"])
-                from . import summaries
                 summaries.make_due(self.store, self.alerts, now)
             return min([1.0 if self.alerts.waiting else 5.0] + [max(0.05, t.due - mono) for t in self.targets.values() if not t.busy])
 
@@ -425,6 +426,8 @@ class Monitor:
     def blame(self, t, i, s):
         """Like cause(), for the open problem i of t. What is found is written down, and both become one incident."""
         u, early = self.cause(t, s, i["start"])
+        if u and u.down["start"] > i["start"] + 900:       # it failed long after this: something else must be wrong here
+            return None, False
         if u and i["cause"] != u.key:
             i["cause"] = u.key
             self.store.write(("UPDATE incident SET cause = ? WHERE id = ?", (u.key, i["id"])))
@@ -435,8 +438,9 @@ class Monitor:
     # --- what the pages show -----------------------------------------------------------------------------------
 
     def names(self):
-        """{number: name} of the locations. 0 is this installation."""
-        return {0: settings.current()["site_name"] or None}
+        """{number: name} of the locations. 0 is this installation; it needs no name while it is the only one."""
+        others = {r["id"]: r["name"] for r in self.store.all("SELECT id, name FROM site ORDER BY name COLLATE NOCASE")} if self.store else {}
+        return dict({0: settings.current()["site_name"] or ("This location" if others else None)}, **others)
 
     def overall(self):
         """(status, headline, text) of everything that is watched, for a person without technical knowledge."""

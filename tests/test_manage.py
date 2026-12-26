@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from netmedic import devices, early, incidents, journal, localtime, monitoring, notices, profiles, reports, settings, store, summaries  # noqa: E402
+from netmedic import daybook, devices, early, incidents, journal, localtime, monitoring, notices, profiles, reports, settings, store, summaries  # noqa: E402
 from netmedic.core import UserError  # noqa: E402
 from test_monitor import BAD, GOOD, START, Base  # noqa: E402
 
@@ -187,6 +187,29 @@ class Incidents(Base):
         self.assertEqual([(p["name"], p["end"] - p["start"]) for p in d["affected"]], [("Internet", 180)])
         m.store.clean_up(START + 800 * 86400, 90, 200, 24)
         self.assertEqual(m.store.all("SELECT * FROM cases"), [])
+
+
+class Merging(Base):
+    config = {"alert_after": 0}
+
+    def test_a_cause_that_came_much_later_is_none(self):
+        m = self.monitor()
+        self.feed(m, "internet", "++---")
+        self.feed(m, "gateway", "++---", START + 5000)
+        with mock.patch.object(monitoring.kernel, "route_get", return_value={"gateway": None}):
+            m.alerts.tick(m, settings.current(), START + 5400)
+        self.assertEqual([(i["key"], i["cause"]) for i in m.store.incidents(0, 9e9)], [("gateway", None), ("internet", None)])
+        self.assertEqual(m.store.one("SELECT count(*) AS n FROM cases")["n"], 2)
+
+    def test_the_notification_follows_when_incidents_merge(self):
+        m = self.monitor()
+        self.feed(m, "internet", "++---")
+        self.feed(m, "gateway", "++---", START + 60)
+        t, g = m.targets["internet"], m.targets["gateway"]
+        notices.add(m.store, START, "outage", "problem", "x", link="#/incidents/%d" % t.down["cid"])
+        incidents.join(m.store, t.down, g.down)
+        self.assertEqual(m.store.one("SELECT link FROM notice WHERE title = 'x'")["link"], "#/incidents/%d" % g.down["cid"])
+        self.assertEqual(m.store.one("SELECT count(*) AS n FROM cases")["n"], 1)
 
 
 class Notices(Base):
@@ -474,6 +497,11 @@ class Early(Base):
         body = m.store.one("SELECT body FROM message")["body"]
         self.assertIn("expires in 20 days", body)
 
+    def test_a_saved_speed_test_is_still_on_after_a_restart(self):
+        self.set(speed_on=True, speed_url="http://192.0.2.1/big")
+        settings._cache = (None, None, None)
+        self.assertTrue(settings.current()["speed_on"])
+
     def test_patience(self):
         m, w = self.monitor(), {"kind": "trends", "severity": "attention", "basis": "trend", "title": "It grows", "text": "From 1 to 5.", "forecast": "Soon 9."}
         self.put(m, {"x:a": w}, START)
@@ -741,6 +769,70 @@ class Devices(Base):
             self.assertRaises(UserError, devices.add_log, m.store, key, "Ann", bad, START)
         devices.delete(m.store, key)
         self.assertEqual(m.store.all("SELECT * FROM device_log"), [])
+
+
+class Calendar(Base):
+    config = {"timezone": "Europe/Berlin"}
+    DAY = 1800226800.0                                                                     # 18 January 2027, 00:00 in Berlin
+
+    def watch(self, m, start, hours, gaps=()):
+        """Somebody watched the router and the internet for so many hours."""
+        for key in ("gateway", "internet"):
+            m.store.write(("INSERT INTO span (target, planned, start, end) VALUES (?, 0, ?, ?)", (m.targets[key].id, start, start + hours * 3600)))
+
+    def test_the_four_colors(self):
+        m = self.monitor(self.DAY)
+        for n, hours in enumerate((24, 24, 24, 11, 24)):
+            self.watch(m, self.DAY + n * 86400, hours)
+        self.feed(m, "internet", "++---+++", self.DAY + 86400 + 7200)
+        m.store.write(("INSERT INTO incident (target, kind, start, end, seen) VALUES (?, 'slow', ?, ?, ?)", (m.targets["internet"].id, self.DAY + 2 * 86400 + 100, self.DAY + 2 * 86400 + 900, 0)),
+                      ("INSERT INTO incident (target, kind, start, end, seen, planned) VALUES (?, 'down', ?, ?, ?, 1)", (m.targets["internet"].id, self.DAY + 4 * 86400 + 100, self.DAY + 4 * 86400 + 900, 0)))
+        now = self.DAY + 5 * 86400 + 3600
+        daybook.make_due(m.store, now)
+        d = daybook.month(m.store, m.names(), 0, "2027-01", now)
+        self.assertEqual([x["status"] for x in d["days"][17:22]], ["healthy", "problem", "attention", "untested", "healthy"])                          # maintenance is no outage
+        self.assertEqual((d["days"][0]["status"], d["days"][30]["future"], d["weekday"], len(d["days"])), ("untested", True, 4, 31))
+        self.assertEqual((d["down"], d["count"], d["incidents"]), (180, {"healthy": 2, "attention": 1, "problem": 1, "untested": 19}, 1))
+        self.assertAlmostEqual(d["uptime"], 100 * (1 - 180 / d["watched"]), 2)
+        self.assertEqual((d["earlier"], d["later"]), (None, None))
+        one = daybook.one_day(m.store, m.names(), 0, "2027-01-19", True, now)
+        self.assertEqual((one["label"], one["incidents"][0]["title"], [(p["name"], p["down"]) for p in one["parts"]]), ("Confirmed outage", "The internet cannot be reached", [("Router", 0), ("Internet", 180)]))
+        self.assertEqual(one["series"]["downs"], [[self.DAY + 86400 + 7320, self.DAY + 86400 + 7500]])
+
+    def test_an_outage_over_midnight_counts_for_both_days(self):
+        m = self.monitor(self.DAY)
+        self.feed(m, "gateway", "+" * 10 + "-" * 20 + "+" * 10, self.DAY + 86400 - 20 * 60)
+        now = self.DAY + 86400 + 3600
+        rows = daybook.days(m.store, 0, "2027-01-18", "2027-01-19", now)
+        self.assertEqual({k: (s, d["down"]) for k, (s, d) in rows.items()}, {"2027-01-18": ("problem", 600), "2027-01-19": ("problem", 600)})
+
+    def test_a_finished_day_stays(self):
+        m = self.monitor(self.DAY)
+        self.watch(m, self.DAY, 24)
+        daybook.make_due(m.store, self.DAY + 86400 + 60)
+        self.assertEqual(m.store.all("SELECT * FROM day"), [])                             # it has just ended; wait for the last test
+        daybook.make_due(m.store, self.DAY + 86400 + 700)
+        m.store.write(("DELETE FROM span", ()))
+        daybook.make_due(m.store, self.DAY + 3 * 86400)
+        self.assertEqual([(r["date"], r["status"]) for r in m.store.all("SELECT * FROM day")], [("2027-01-18", "healthy")])
+        self.assertEqual(daybook.month(m.store, m.names(), 0, "2027-01", self.DAY + 40 * 86400)["later"], "2027-02")
+
+    def test_a_day_of_23_hours_and_bad_dates(self):
+        start, end = daybook.bounds("2027-03-28")
+        self.assertEqual(end - start, 23 * 3600)
+        m = self.monitor()
+        for bad in ("2027-02-30", "2027-1-1", "x", "", "0000-01-01"):
+            self.assertRaises(UserError, daybook.one_day, m.store, m.names(), 0, bad, True, START)
+        for bad in ("2027-13", "1999-01", "nonsense", "2090-01"):
+            self.assertRaises(UserError, daybook.month, m.store, m.names(), 0, bad, START)
+        self.assertRaises(UserError, daybook.month, m.store, m.names(), 7, "", START)
+
+    def test_today_is_judged_while_it_lasts(self):
+        m = self.monitor(self.DAY)
+        self.watch(m, self.DAY, 6)
+        d = daybook.month(m.store, m.names(), 0, "", self.DAY + 7 * 3600)
+        self.assertEqual([(x["date"], x["status"]) for x in d["days"] if x["today"]], [("2027-01-18", "healthy")])
+        self.assertEqual(daybook.days(m.store, 0, "2027-01-18", "2027-01-18", self.DAY + 20 * 3600)["2027-01-18"][0], "untested")
 
 
 class Journal(Base):

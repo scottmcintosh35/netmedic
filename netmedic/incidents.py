@@ -41,7 +41,7 @@ def join(store, problem, cause):
     problem["cid"] = new
     if old and not store.one("SELECT 1 AS x FROM incident WHERE cid = ?", old):
         store.write(("UPDATE case_note SET cid = ? WHERE cid = ?", (new, old)), ("UPDATE cases SET acked = ifnull(acked, (SELECT acked FROM cases WHERE id = ?)), acked_by = ifnull(acked_by, (SELECT acked_by FROM cases WHERE id = ?)) WHERE id = ?", (old, old, new)),
-                    ("DELETE FROM cases WHERE id = ?", (old,)))
+                    ("UPDATE notice SET link = ? WHERE link = ?", ("#/incidents/%d" % new, "#/incidents/%d" % old)), ("DELETE FROM cases WHERE id = ?", (old,)))
     elif old:
         settle(store, old)
 

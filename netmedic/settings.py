@@ -274,7 +274,7 @@ def current():
             try:
                 out = validate({key: value}, out)
             except UserError:
-                if key in ("dns_policy", "latency_good_ms", "latency_warn_ms", "dns_good_ms", "dns_warn_ms"):
+                if key in ("dns_policy", "latency_good_ms", "latency_warn_ms", "dns_good_ms", "dns_warn_ms", "speed_on"):
                     try:                               # these depend on one another: try them together
                         out = validate({k: v for k, v in stored.items() if k in DEFAULTS}, out)
                     except UserError:

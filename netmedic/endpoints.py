@@ -7,7 +7,7 @@ import re
 import time
 from urllib.parse import unquote
 
-from . import devices, early, incidents, notices, settings
+from . import daybook, devices, early, incidents, notices, settings
 from .core import UserError
 from .permissions import allowed
 
@@ -153,7 +153,16 @@ def _devices(c, rest):
     return devices.load(c.monitor, key, s, c.now)
 
 
-ROUTES = {"incidents": _incidents, "notices": _notices, "warnings": _warnings, "devices": _devices}
+def _calendar(c, rest):
+    if c.method != "GET":
+        return MISSING
+    site = c.number("site", 0)
+    if not rest:
+        return daybook.month(c.store(), c.monitor.names(), site, c.get("month"), c.now)
+    return daybook.one_day(c.store(), c.monitor.names(), site, rest[1:], c.technical, c.now)
+
+
+ROUTES = {"incidents": _incidents, "notices": _notices, "warnings": _warnings, "devices": _devices, "calendar": _calendar}
 
 
 def route(handler, app, who, path, query):
