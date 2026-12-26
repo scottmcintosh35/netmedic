@@ -8,7 +8,7 @@ import re
 import time
 from urllib.parse import unquote
 
-from . import backup, daybook, devices, early, incidents, journal, linkroutes, notices, permissions, settings, sites, system, totp, wizard
+from . import backup, daybook, devices, early, incidents, inventory, journal, linkroutes, notices, permissions, settings, sites, system, totp, wizard
 from .access import NUMBERS, SECOND
 from .core import UserError
 from .permissions import Names, allowed
@@ -113,10 +113,15 @@ def _warnings(c, rest):
 def _devices(c, rest):
     c.need("devices")
     store, s, may_scan, m = c.store(), settings.current(), allowed(c.who, "monitoring"), re.match(r"^/(\d{1,12})(?:/(log|state)(?:/(\d{1,12}))?)?$", rest)
+
+    def page():
+        out = devices.view(c.monitor, s, c.now, may_scan)
+        inventory.decorate(c.app.links, out["devices"], allowed(c.who, "people"), c.now)
+        return out
     if c.method == "GET" and rest == "/export":
         return c.handler.send_file("devices.csv", "text/csv; charset=utf-8", devices.export(store).encode())
     if c.method == "GET" and not rest:
-        return devices.view(c.monitor, s, c.now, may_scan)
+        return page()
     if c.method == "POST" and rest == "/import":
         r = c.body(2 << 20)
         out = devices.import_csv(store, r.get("csv"), r.get("apply") is True, c.now)
@@ -130,7 +135,7 @@ def _devices(c, rest):
         if not c.monitor.on:
             raise UserError("Turn on the monitoring first.")
         c.monitor.devices.start("scan", s)
-        return devices.view(c.monitor, s, c.now, may_scan)
+        return page()
     if c.method == "POST" and not rest:
         key = devices.save(store, c.body(), now=c.now)
     elif not m:

@@ -32,7 +32,7 @@ try:
 except ImportError:                                        # optional; everything else works without it
     Fernet = None
 
-FORMAT, MAGIC = 3, b"NETMEDIC ENCRYPTED BACKUP 1\n"
+FORMAT, MAGIC = 4, b"NETMEDIC ENCRYPTED BACKUP 1\n"
 NAME = re.compile(r"^netmedic-(manual|auto|safety|upload)-\d{8}-\d{6}(?:-\d{1,3})?\.(zip|nmb)$")
 KINDS = {"manual": "Made by hand", "auto": "Made by schedule", "safety": "Made before a restore", "upload": "Uploaded"}
 PARTS = [("settings", "Settings"), ("services", "Saved services"), ("devices", "Devices and their maintenance history"), ("sites", "Locations"), ("alerts", "Email, webhook and maintenance windows"), ("accounts", "Accounts, roles and ways to sign in"), ("connections", "Connections to other systems"), ("baselines", "Known good baselines"),
@@ -163,9 +163,10 @@ class Backups:
                     if links.used():
                         other = where + ".links.db.part"
                         links.db.copy(other)
+                        if not private:
+                            _forget_people(other)
                         files["history"]["history/" + connections.FILE] = other
-                new = "connections" in files or other
-                manifest = {"format": FORMAT if new else 2, "program": "netmedic", "version": VERSION, "schema": SCHEMA, "links": connections.Links.schema, "created": time.time(), "host": socket.gethostname(), "name": settings.current()["site_name"], "kind": kind, "private": private, "files": {}, "parts": [k for k, _ in PARTS if k in files]}
+                manifest = {"format": _format(files.get("connections", {}).get("connections.json"), other), "program": "netmedic", "version": VERSION, "schema": SCHEMA, "links": connections.Links.schema, "created": time.time(), "host": socket.gethostname(), "name": settings.current()["site_name"], "kind": kind, "private": private, "files": {}, "parts": [k for k, _ in PARTS if k in files]}
                 with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f, zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
                     for content in files.values():
                         for inner, value in content.items():
@@ -457,12 +458,14 @@ class Backups:
             warn += ["The %s will be turned off until you enter %s again, because the backup does not contain it." % ("email" if x == "email" else "webhook", "its password" if x == "email" else "its address") for x in missing]
         elif part == "connections":
             links, now = self.app.links, now or {"links": [], "agents": [], "ports": []}
+            if new.get("left_out"):                        # these stay as they are
+                now = dict(now, **{k: [r for r in now.get(k, []) if r["field"] not in new["left_out"]] for k in ("facts", "ignored")})
             for x in links.all():
                 stored = new["services"].get(x.name)
                 if stored is not None or os.path.exists(x.path):
                     then = x.fitting(stored or {})[0]
                     lines += ["%s: %s" % (x.title, "turned on" if then["on"] and not x.on else "turned off" if x.on and not then["on"] else "changed")] * x.differs(stored or {})
-            lines += ["%s: %d, now %d" % (words, len(new[k]), len(now[k])) for k, words in (("links", "Devices joined with entries of other systems"), ("agents", "Devices read with SNMP"), ("ports", "Ports with settings of their own")) if [dict(r, time=0) for r in new[k]] != [dict(r, time=0) for r in now[k]]]
+            lines += ["%s: %d, now %d" % (words, len(new[k]), len(now.get(k, []))) for k, words in (("links", "Devices joined with entries of other systems"), ("agents", "Devices read with SNMP"), ("ports", "Ports with settings of their own"), ("facts", "Information about devices from GLPI"), ("ignored", "Differences to GLPI left as they are")) if k in new and [dict(r, time=0, synced=0) for r in new[k]] != [dict(r, time=0, synced=0) for r in now.get(k, [])]]
             warn += ["%s: %s to be entered again, because the backup does not contain %s." % (name, "%d passwords or tokens have" % len(m) if len(m) > 1 else "a password or token has", "them" if len(m) > 1 else "it") for name, m in links.missing(new).items()]
         elif part == "devices":
             a, b = {d["id"]: d for d in new["devices"]}, {d["id"]: d for d in (now or {"devices": []})["devices"]}
@@ -735,6 +738,29 @@ def _forget_secrets(path):
         db.execute("VACUUM")
     finally:
         db.close()
+
+
+def _forget_people(path):
+    """Who uses which device is not in the history of a backup without a password. What was read from GLPI comes back with the next synchronization."""
+    import sqlite3
+    db = sqlite3.connect(path)
+    try:
+        db.execute("PRAGMA secure_delete = ON")
+        db.execute("DELETE FROM remote WHERE service = 'glpi'")
+        for table in ("fact", "enrich", "ignored"):
+            db.execute("DELETE FROM %s WHERE field IN ('user', 'text')" % table)
+        db.commit()
+        db.execute("VACUUM")
+    finally:
+        db.close()
+
+
+def _format(links, history):
+    """The oldest format that can hold this, so that a version before can still read a backup without anything new in it."""
+    if links is None:
+        return 3 if history else 2
+    new = "glpi" in links["services"] or links.get("facts") or links.get("ignored") or "skip" in links["services"].get("netbox", {})
+    return FORMAT if new else 3
 
 
 def _rows(table, rows, fields):

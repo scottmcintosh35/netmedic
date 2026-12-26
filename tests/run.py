@@ -23,7 +23,7 @@ if os.geteuid() == 0:
 
 
 def tests():
-    for name in ("test_unit.py", "test_results.py", "test_web.py", "test_access.py", "test_signin.py", "test_monitor.py", "test_manage.py", "test_connect.py", "test_snmp.py", "test_zabbix.py", "test_netbox.py", "test_desk.py", "test_about.py",
+    for name in ("test_unit.py", "test_results.py", "test_web.py", "test_access.py", "test_signin.py", "test_monitor.py", "test_manage.py", "test_connect.py", "test_snmp.py", "test_zabbix.py", "test_netbox.py", "test_glpi.py", "test_desk.py", "test_about.py",
                  "test_restricted.py", "test_integrations.py", "test_large.py", "test_ui.py", "test_lab.py"):
         path = os.path.join(HERE, name)
         if not os.path.exists(path):

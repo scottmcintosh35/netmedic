@@ -1,7 +1,7 @@
 """The addresses under /api/ of the connections to other systems, of switch ports and of traps. See endpoints.py for how they are called."""
 import re
 
-from . import about, desk, incidents, netbox
+from . import about, desk, incidents, inventory, netbox
 from . import ports as portpages
 from .connections import MISSING
 from .core import UserError
@@ -143,6 +143,37 @@ def _netbox(c, rest):
     return n.detail(m.group(2), may)
 
 
+def _glpi(c, rest):
+    """Comparing with GLPI. Looking is part of the list of devices; taking something over needs a permission of its own, and so do the names of persons."""
+    c.need("devices")
+    c.store()
+    links, people, may = c.app.links, allowed(c.who, "people"), allowed(c.who, "glpi")
+    g, who = links.services["glpi"], c.who["name"]
+    if c.method == "GET" and rest == "/history":
+        return dict(inventory.history(links, people, c.number("page", 0, 0, 100000), c.number("device")) if links.used() else {"batches": [], "total": 0, "page": 0, "pages": 0}, now=c.now, may=may)
+    if c.method == "POST" and rest == "/undo":             # also when the connection is turned off
+        c.need("glpi")
+        return inventory.undo(links, who, c.body(), c.now)
+    _sure(g.on, "the connection to GLPI is turned off")
+    if c.method == "GET" and not rest:
+        return dict(inventory.search(links, c.get("kind", "confirmed"), c.get("q"), c.number("page", 0, 0, 100000), people, c.now), may=may, people=people)
+    if c.method == "GET" and rest == "/pair":
+        return dict(inventory.pair(links, c.number("device"), c.get("ref"), people, c.now), may=may, people=people)
+    if c.method == "POST" and rest in ("/preview", "/apply", "/ignore", "/link", "/now"):
+        c.need("glpi")
+        body = c.body(1 << 20)
+        if rest == "/preview":
+            return inventory.preview(links, body, people, c.now)[0]
+        if rest == "/apply":
+            return inventory.apply(links, who, body, c.now)
+        if rest == "/now":
+            links.hurry(g)
+        else:
+            (inventory.ignore if rest == "/ignore" else inventory.associate)(links, who, body, c.now)
+        return {"ok": True}
+    return MISSING
+
+
 def _tickets(c, rest):
     """Tickets in Zoho Desk. Reading needs the technical details, making them and writing notes a permission of its own."""
     c.need("technical details")
@@ -209,8 +240,11 @@ def _about(c, rest):
         return about.case(c.app, key, c.now)
     c.need("devices")
     if c.method == "POST":
-        about.choose(c.app, key, c.body(), c.now)
+        body = c.body()
+        if isinstance(body, dict) and body.get("service") == "glpi":
+            c.need("glpi")
+        about.choose(c.app, c.who, key, body, c.now)
     return about.device(c.app, c.who, key, c.now)
 
 
-ROUTES = {"about": _about, "connections": _connections, "ports": _ports, "traps": _traps, "zabbix": _zabbix, "netbox": _netbox, "tickets": _tickets}
+ROUTES = {"about": _about, "connections": _connections, "ports": _ports, "traps": _traps, "zabbix": _zabbix, "netbox": _netbox, "glpi": _glpi, "tickets": _tickets}

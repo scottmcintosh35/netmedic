@@ -27,7 +27,7 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import accesslog, dns, early, endpoints, guide, journal, kernel, permissions, profiles, reports, results, settings, signin, sso, summaries, workflows
+from . import accesslog, dns, early, endpoints, glpi_oauth, guide, journal, kernel, permissions, profiles, reports, results, settings, signin, sso, summaries, workflows
 from .access import Access
 from .backup import Backups
 from .connections import installed
@@ -39,7 +39,7 @@ from .permissions import MAIN, allowed
 from .privacy import HIDDEN, display_target, safe_text, safe_values
 from .wizard import Wizard
 
-SCRIPTS = ["app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "importer", "tickets", "about"]
+SCRIPTS = ["app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "importer", "tickets", "about"]
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
 ASSETS.update({"/%s.js" % n: (n + ".js", "text/javascript; charset=utf-8") for n in SCRIPTS})
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
@@ -317,10 +317,10 @@ def without_secrets(command, values):
 
 SSO_PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">%s<title>NetMedic</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css"></head>
-<body><main id="login" class="panel"><div class="brand"><img src="/icon.svg" alt="" width="40" height="40"><h1>NetMedic</h1></div><h2>%s</h2><p>%s</p><p><a class="button primary" href="/">Continue</a></p></main></body></html>
+<body><main id="login" class="panel"><div class="brand"><img src="/icon.svg" alt="" width="40" height="40"><h1>NetMedic</h1></div><h2>%s</h2><p>%s</p><p><a class="button primary" href="%s">Continue</a></p></main></body></html>
 """
-SSO_DONE = (SSO_PAGE % ('<meta http-equiv="refresh" content="0; url=/">', "You are signed in", "One moment, NetMedic opens.")).encode()
-HERE = tuple("/api/" + x for x in ("solve", "status", "jobs", "commands", "overview", "favorites", "files", "monitor", "changes", "baselines", "warnings", "devices", "services", "system", "connections", "ports", "traps", "zabbix", "netbox", "tickets", "about"))       # what is about this installation itself
+SSO_DONE = (SSO_PAGE % ('<meta http-equiv="refresh" content="0; url=/">', "You are signed in", "One moment, NetMedic opens.", "/")).encode()
+HERE = tuple("/api/" + x for x in ("solve", "status", "jobs", "commands", "overview", "favorites", "files", "monitor", "changes", "baselines", "warnings", "devices", "services", "system", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "tickets", "about"))       # what is about this installation itself
 
 
 class App:
@@ -789,7 +789,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         gone = ("Set-Cookie", "netmedic_sso=; HttpOnly; SameSite=Lax; Path=/sso; Max-Age=0" + safe)
 
         def page(code, title, text, extra=(), more=""):
-            body = SSO_PAGE % (more, title, html.escape(text))
+            body = SSO_PAGE % (more, title, html.escape(text), "/")
             self._head(code, "text/html; charset=utf-8", len(body.encode()), extra)
             self.wfile.write(body.encode())
         if path == sso.START:
@@ -814,6 +814,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # a page that leads on, not a redirect: the cookie of the session is not sent along on a way that began at another website
         self._head(200, "text/html; charset=utf-8", len(SSO_DONE), (gone, ("Set-Cookie", self._cookie(result))))
         self.wfile.write(SSO_DONE)
+
+    def _glpi(self, query):
+        """GLPI has sent the browser of an administrator back, with a code or with a reason. The cookie of the session is not there on this way, so the attempt itself is what counts, see glpi_oauth.py."""
+        app, m = self.app, re.search(r"(?:^|;\s*)%s=([\w-]{20,100})" % glpi_oauth.COOKIE, self.headers.get("Cookie", ""))
+
+        def may(token):
+            who = app.who(token, False)
+            return bool(who and who["here"] and not who.get("must") and allowed(who, "connections"))
+        try:
+            app.links.services["glpi"].access.finish({k: v[0] for k, v in query.items()}, m and m.group(1), may)
+            code, title, text = 200, "NetMedic is connected to GLPI", "It reads your assets now. You can close GLPI."
+        except UserError as e:
+            code, title, text = 400, "This did not work", str(e)[:1].upper() + str(e)[1:] + "."
+        body = (SSO_PAGE % ("", title, html.escape(text), "/#/settings/connections?show=glpi")).encode()
+        self._head(code, "text/html; charset=utf-8", len(body), (("Set-Cookie", self.short_cookie(glpi_oauth.COOKIE, "", glpi_oauth.CALLBACK, 0)),))
+        self.wfile.write(body)
+
+    def short_cookie(self, name, value, path, seconds):
+        """A cookie that comes back when another website sends the browser here, but only to this one address."""
+        return "%s=%s; HttpOnly; SameSite=Lax; Path=%s; Max-Age=%d%s" % (name, value, path, seconds, "; Secure" if self.app.secure or self.over_https() else "")
+
+    def session_token(self):
+        return self._token()
+
+    def send_json(self, data, extra=()):
+        self._json(data, extra=extra)
 
     def _cookie(self, token):
         return "netmedic_session=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d%s" % (token, 7 * 86400, "; Secure" if self.app.secure or self.over_https() else "")
@@ -889,6 +915,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._enter(result)
         if self.command == "GET" and path in (sso.START, sso.ANSWER):
             return self._sso(path, query)
+        if self.command == "GET" and path == glpi_oauth.CALLBACK:
+            return self._glpi(query)
         if self.command == "POST" and path == "/api/login/second":
             r = self._request_json()
             result = app.signin.second(r.get("ticket"), r.get("code"), self.visitor(), signin.browser_of(self.headers.get("User-Agent")))

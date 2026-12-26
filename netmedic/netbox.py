@@ -37,6 +37,7 @@ FIELDS = [
     ("compare", "compare", "flag", True, "Look for differences", "After each synchronization. Nothing is changed by it.", None),
     ("compare", "silent", "choice", 30, "An entry may be outdated when its device was not seen for", "", [(7, "7 days"), (14, "14 days"), (30, "30 days"), (60, "60 days"), (90, "90 days"), (180, "180 days")]),
     ("compare", "fields", "many", [k for k, _ in COMPARED if k != "name"], "Compare", "The names often differ on purpose, for example \"File server\" and \"srv-files-1\".", COMPARED),
+    ("compare", "skip", "many", [], "Do not report as missing in NetBox", "Many companies keep workstations in GLPI, or nowhere. Devices of these kinds are still compared if NetBox has an entry for them.", devices.CATEGORIES),
     ("write", "write", "flag", False, "Allow corrections in NetBox", "One at a time, and only after somebody has seen both sides and confirmed it.", None),
     ("write", "write_token", "secret", "", "API token for writing", "Another one than above, with \"Write enabled\". Its user needs the right to change devices, virtual machines, interfaces and IP addresses, but none to delete.", None),
 ]
@@ -357,16 +358,22 @@ class NetBox(Service):
                 maybe.setdefault(i, []).append(ref)
         outside = set().union(*[unify.names_of(r["name"]) for r in self.rows("other")] or [set()])
         taken = {r["name"]: unify.stored_json(r["data"]) for r in self.rows("ip")}
+        glpi = self.links.services.get("glpi")
+        assets, known = (glpi.assets(), unify.linked(self.links, "glpi")[1]) if glpi and glpi.on else ({}, {})
         for k, d in lonely.items():
+            if d["category"] in self.set["skip"]:
+                continue
+            a = assets.get(known.get(k))
+            also = " GLPI knows it as %s." % a["host"] if a else ""
             ip = unify.plain_ip(d["address"]) or unify.plain_ip(d["ip"])
             if k in maybe:
                 add("unclear", "", k, None, d["name"], d["name"], ", ".join(records[r]["name"] for r in maybe[k][:5]), "More than one entry fits, or one entry fits more than one device. Choose which belong together.")
             elif unify.names_of(d["name"], d["address"]) & outside or ip and (taken.get(ip, {}).get("owner") or "") and taken[ip]["owner"] not in records:
                 continue                                   # NetBox knows it; only the settings leave it out
             elif d["state"] == "known":
-                add("undocumented", "", k, None, d["name"], ip or d["address"] or d["mac"] or "", "", "NetMedic knows this device, but NetBox has no entry for it.")
+                add("undocumented", "", k, None, d["name"], ip or d["address"] or d["mac"] or "", "", "NetMedic knows this device, but NetBox has no entry for it." + also)
             else:
-                add("undocumented", "", k, None, d["name"], ip or d["mac"] or "", "", "A scan has found this device. Nobody has given it a name yet, and NetBox has no entry for it.")
+                add("undocumented", "", k, None, d["name"], ip or d["mac"] or "", "", "A scan has found this device. Nobody has given it a name yet, and NetBox has no entry for it." + also)
         for ref, r in records.items():
             if ref not in joined and ref not in unclear and r["status"] == "active" and r["address"]:
                 add("missing", "", None, ref, r["name"], "", r["address"], "NetBox calls it active, but it is not in the list of devices, so NetMedic does not look after it.")

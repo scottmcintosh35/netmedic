@@ -6,7 +6,7 @@ Each part is None if its connection is turned off, so that a page shows only wha
 import json
 import re
 
-from . import incidents, unify
+from . import incidents, inventory, unify
 from .core import UserError
 from .netbox import port_key
 from .parts import plain
@@ -22,7 +22,7 @@ def device(app, who, key, now):
     d = store.one("SELECT * FROM device WHERE id = ?", key)
     if not d:
         raise UserError("that device no longer exists")
-    return {"now": now, "id": key, "name": d["name"], "inventory": _inventory(links, d), "monitoring": _monitoring(links, d, now), "ports": _ports(links, d), "traps": _traps(links, key),
+    return {"now": now, "id": key, "name": d["name"], "badges": inventory.badges(links).get(key, []), "asset": _asset(links, who, d, now), "inventory": _inventory(links, d), "monitoring": _monitoring(links, d, now), "ports": _ports(links, d), "traps": _traps(links, key),
             "cases": [_case(c) for c, whose in unify.cases_near(links, now - DAYS * 86400, now) if key in whose][:15], "runs": _runs(app, who, d, now), "days": DAYS}
 
 
@@ -38,6 +38,15 @@ def _join(links, service, x, d):
         r = links.db.one("SELECT how FROM link WHERE service = ? AND ref = ?", service, ref)
         return {"ref": ref, "how": unify.HOW.get(r["how"], "") if r else ""}, []
     return None, sorted(([t["ref"], "%s%s" % (t["name"], " (%s)" % t["address"] if t["address"] else "")] for t in x.things() if t["ref"] not in refs), key=lambda c: c[1].lower())[:CHOICES]
+
+
+def _asset(links, who, d, now):
+    """The section of GLPI. Whoever may not see to whom a device belongs gets no name of a person."""
+    g = links.services.get("glpi")
+    if not g or not g.on or not links.used():
+        return None
+    joined, choices = _join(links, "glpi", g, d)
+    return dict(inventory.about(links, d, allowed(who, "people"), now), state=g.state(), joined=joined, choices=choices, may=allowed(who, "glpi"), people=allowed(who, "people"))
 
 
 def _inventory(links, d):
@@ -122,14 +131,19 @@ def aims(run):
     return out - {""}
 
 
-def choose(app, key, body, now):
+def choose(app, who, key, body, now):
     """Somebody says on the device page which record belongs to it, or that the present one does not."""
     links = app.links
-    if not isinstance(body, dict) or set(body) != {"service", "ref"} or body["service"] not in ("netbox", "zabbix") or not isinstance(body["ref"], (str, type(None))):
+    if not isinstance(body, dict) or set(body) != {"service", "ref"} or body["service"] not in ("netbox", "zabbix", "glpi") or not isinstance(body["ref"], (str, type(None))):
         raise UserError("bad request")
     name, ref = body["service"], body["ref"]
     if not links.services[name].on:
         raise UserError("that connection is turned off")
+    if name == "glpi":
+        ref = ref or unify.linked(links, name)[1].get(key)
+        if ref:                                            # this pair does not belong together; the asset may still belong to another device
+            inventory.associate(links, who["name"], {"ref": ref, "device": key}, now) if body["ref"] else inventory.ignore(links, who["name"], {"device": key, "ref": ref, "on": True}, now)
+        return
     if ref is None:
         now_joined = unify.linked(links, name)[1].get(key)
         if now_joined:

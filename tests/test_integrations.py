@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sim_devices  # noqa: E402
 import test_connect  # noqa: E402
 import test_desk  # noqa: E402
+import test_glpi  # noqa: E402
 import test_netbox  # noqa: E402
 import test_snmp  # noqa: E402
 import test_zabbix  # noqa: E402
@@ -104,7 +105,7 @@ class Trouble:
         self.ready()
         waits = []
         for _ in range(4):
-            waits.append(self.fails((500, {}, b""))["next"] - time.time())
+            waits.append(round(self.fails((500, {}, b""))["next"] - time.time()))
         self.assertEqual(waits, sorted(waits))
         self.assertLess(waits[-1], 3700)
         self.assertEqual(len([e for e in journal.entries() if e["source"] == self.service().title and "500" in e["text"]]), 1, "noted once, not at each try")
@@ -170,6 +171,54 @@ class NetBox(Trouble, test_netbox.Inventory):
         self.fails((403, {}, b'{"detail": "Token expired"}'), "expired")
         self.fails((403, {}, b'{"detail": "Invalid token"}'), "does not accept the API token")
         self.works()
+
+
+class Glpi(Trouble, test_glpi.Assets):
+    """With the older API and a token."""
+    tables = ("remote", "link", "fact", "enrich", "ignored")
+
+    def service(self):
+        return self.g
+
+    def way(self):
+        self.on()
+
+    def ready(self):
+        test_glpi.sim.example(self.sim)
+        self.key = self.device("PC-ACCT-10", category="other")
+        self.way()
+        self.works()
+        self.assertGreater(len(self.stored()["fact"]), 5)
+
+    def test_a_part_that_is_missing_breaks_nothing(self):
+        """The answers of GLPI depend on its version and on the rights of the user. Rows without what NetMedic expects are no reason to lose anything."""
+        self.ready()
+        whole, before = self.sim.answer, {r["field"] for r in self.stored()["fact"]}
+        for gone in ("comment", "serial", "date_mod", "_networkports", "_keys_names", "user", "group", "location", "manufacturer", "model"):
+            def less(method, path, query, headers, body):
+                status, answer, more = whole(method, path, query, headers, body)
+                return status, [{k: v for k, v in x.items() if k != gone} if isinstance(x, dict) else x for x in answer] if isinstance(answer, list) else answer, more
+            with self.subTest(gone):
+                self.sim.answer = less
+                self.works()
+                self.assertEqual({r["field"] for r in self.stored()["fact"]}, before)
+                self.assertEqual(self.monitor.store.one("SELECT name FROM device WHERE id = ?", self.key)["name"], "PC-ACCT-10")
+        self.sim.answer = whole
+        self.works()
+
+
+class GlpiOAuth(Glpi):
+    """With the new API: once while the access is valid, and once when it has to be renewed first."""
+
+    def way(self):
+        self.connect()
+
+    def fails(self, how, *words):
+        super().fails(how, *words)
+        refresh, self.g.access.now = self.g.set["refresh"], ("", 0.0, "")
+        state = super().fails(how, *words)
+        self.assertEqual(self.g.set["refresh"], refresh, "a bad day of the server does not cost the access")
+        return state
 
 
 class ZohoDesk(Trouble, test_desk.Desk):

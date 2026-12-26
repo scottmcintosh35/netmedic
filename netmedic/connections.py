@@ -51,6 +51,15 @@ CREATE TABLE trap (id INTEGER PRIMARY KEY, time REAL NOT NULL, last REAL NOT NUL
   planned INTEGER NOT NULL DEFAULT 0, incident INTEGER);
 CREATE INDEX trap_last ON trap (last);
 """]
+# Came with the connection to GLPI. The number of the schema stays, so that version 1.7 can still open the file; it does not look at these tables.
+PEOPLE = ("user", "text")                              # what GLPI says about a device and may name a person
+MORE = """
+CREATE TABLE IF NOT EXISTS fact (device INTEGER NOT NULL, born REAL NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, source TEXT NOT NULL, ref TEXT NOT NULL, time REAL NOT NULL, synced REAL NOT NULL, who TEXT NOT NULL, chosen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (device, field)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS enrich (id INTEGER PRIMARY KEY, batch TEXT NOT NULL, time REAL NOT NULL, who TEXT NOT NULL, device INTEGER NOT NULL, born REAL NOT NULL, name TEXT NOT NULL, field TEXT NOT NULL, before TEXT NOT NULL, fact TEXT, after TEXT NOT NULL, source TEXT NOT NULL, ref TEXT NOT NULL, undone REAL, undone_by TEXT);
+CREATE INDEX IF NOT EXISTS enrich_batch ON enrich (batch);
+CREATE INDEX IF NOT EXISTS enrich_device ON enrich (device, time);
+CREATE TABLE IF NOT EXISTS ignored (device INTEGER NOT NULL, born REAL NOT NULL, field TEXT NOT NULL, ours TEXT NOT NULL, theirs TEXT NOT NULL, who TEXT NOT NULL, time REAL NOT NULL, PRIMARY KEY (device, field)) WITHOUT ROWID;
+"""
 MISSING = object()                                     # an address under /api/ that does not exist
 LIMIT, TIMEOUT = 32 << 20, 20                          # bytes of an answer; seconds
 WHOLE = 3                                              # so many times TIMEOUT may one answer take from its beginning to its end
@@ -73,6 +82,12 @@ class Unsure(UserError):
 class Links(Database):
     file, schema, tables = FILE, 1, TABLES
     words = "The data of the connections"
+
+    def _open(self):
+        super()._open()
+        for sql in MORE.split(";\n"):
+            if sql.strip():
+                self.db.execute(sql)
 
     def device_links(self, service, devices):
         """{ref: device} of the links whose device still exists. devices: {id: when it was entered}; SQLite may give a number a second time."""
@@ -450,6 +465,13 @@ class Connections:
             out["links"] = mine(self.db.all("SELECT service, ref, device, born, how, time FROM link ORDER BY service, ref"))
             out["agents"] = mine(self.db.all("SELECT device, born, setup FROM agent ORDER BY device"))
             out["ports"] = self.db.all("SELECT device, name, role, watch, important, note, setup FROM nic WHERE role != '' OR watch != 0 OR important != 0 OR note != '' OR ifnull(setup, '{}') NOT IN ('{}', '{\"high\": 0}') ORDER BY device, id")
+            # what came from GLPI: only named when there is any, so that version 1.7 can read the backups of everybody else. Who uses a device stays out like a password does
+            for table, key in (("fact", "facts"), ("ignored", "ignored")):
+                rows = mine(self.db.all("SELECT * FROM %s ORDER BY device, field" % table))
+                if rows:
+                    out[key] = [r for r in rows if private or r["field"] not in PEOPLE]
+                    if not private:
+                        out["left_out"] = list(PEOPLE)
         return out
 
     def checked(self, content):
@@ -458,6 +480,11 @@ class Connections:
         number, text = (int,), (str,)
         out = {"services": {}, "links": [plain(r, {"service": text, "ref": text, "device": number, "born": (int, float), "how": text, "time": (int, float)}) for r in content["links"]], "agents": [plain(r, {"device": number, "born": (int, float), "setup": text}) for r in content["agents"]],
                "ports": [plain(r, {"device": number, "name": text, "role": text, "watch": number, "important": number, "note": text, "setup": (str, type(None))}) for r in content["ports"]]}
+        facts = {"device": number, "born": (int, float), "field": text, "value": text, "source": text, "ref": text, "time": (int, float), "synced": (int, float), "who": text, "chosen": number}
+        ignored = {"device": number, "born": (int, float), "field": text, "ours": text, "theirs": text, "who": text, "time": (int, float)}
+        out.update({k: [plain(r, kinds) for r in content[k]] for k, kinds in (("facts", facts), ("ignored", ignored)) if k in content})
+        if "left_out" in content:
+            out["left_out"] = list(PEOPLE) if content["left_out"] == list(PEOPLE) else self._bad()
         for r in out["agents"]:
             if not isinstance(json.loads(r["setup"]), dict):
                 self._bad()
@@ -482,9 +509,12 @@ class Connections:
         for x in self.all():
             if x.name in content["services"] or os.path.exists(x.path):
                 x.restore(content["services"].get(x.name))
-        if self.used() or content["links"] or content["agents"]:
+        if self.used() or content["links"] or content["agents"] or content.get("facts") or content.get("ignored"):
             born, db = self.born(), self.db
             mine = lambda rows: [r for r in rows if born.get(r["device"]) == r["born"]]
+            for table, key in (("fact", "facts"), ("ignored", "ignored")):
+                if key in content:
+                    db.write(("DELETE FROM %s%s" % (table, " WHERE field NOT IN ('user', 'text')" if content.get("left_out") else ""), ()), *[("INSERT OR REPLACE INTO %s (%s) VALUES (%s)" % (table, ", ".join(r), ", ".join("?" * len(r))), list(r.values())) for r in mine(content[key])])
             db.write(("DELETE FROM link", ()), *[("INSERT OR IGNORE INTO link VALUES (?, ?, ?, ?, ?, ?)", (r["service"], r["ref"], r["device"], r["born"], r["how"], r["time"])) for r in content["links"] if r["device"] < 0 or born.get(r["device"]) == r["born"]])
             agents = {r["device"]: r for r in mine(content["agents"])}
             for r in db.all("SELECT device FROM agent"):
@@ -604,12 +634,13 @@ class Connections:
 def installed(monitor, data, log=None):
     """The connections that this version knows."""
     from .desk import Desk
+    from .glpi import Glpi
     from .netbox import NetBox
     from .ports import Ports
     from .traps import Traps
     from .zabbix import Zabbix
     links = Connections(monitor, data, log)
-    links.services = {x.name: x for x in (Zabbix(links), NetBox(links), Desk(links))}
+    links.services = {x.name: x for x in (Zabbix(links), NetBox(links), Glpi(links), Desk(links))}
     links.ports = Ports(links)
     links.traps = Traps(links, links.ports)
     links.parts += [links.ports, links.traps]
