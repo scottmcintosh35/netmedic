@@ -6,12 +6,13 @@ import {icon} from "/icons.js";
 const PARTS = {
   zabbix: ["Zabbix", "gauge", "Show its problems here, take over its hosts, and send the measurements of NetMedic to it."],
   netbox: ["NetBox", "archive", "Take over devices from your inventory, and see where it differs from what is really there."],
+  glpi: ["GLPI", "folder", "Compare your devices with the assets of your company, and take over who uses them, their model and their serial number."],
   desk: ["Zoho Desk", "mail", "Make tickets from incidents and test results, and see how far they are."],
   snmp: ["SNMP", "local", "Read the ports and the health of switches, routers, UPSs and servers."],
   traps: ["SNMP traps", "bell", "Receive messages that devices send by themselves."],
 };
 const EXTRA = {};
-/** Another module adds something to the page of one connection. more(d, reload) gives elements. */
+/** Another module adds something to the page of one connection. more() gives {before, below: (d, reload) => elements, after: (d, read, act) => {group: element}}. */
 export const extend = (name, more) => { EXTRA[name] = more; };
 export const stepList = steps => h("ul", {class: "plainlist", role: "status"}, steps.map(x => h("li", {class: "row nowrap start"}, statusIcon(x.ok === true ? "healthy" : x.ok === false ? "problem" : "untested", 20), h("span", null, x.text))));
 export const stateBadge = x => h("span", {class: "badge " + (x.status === "untested" ? "" : x.status)}, statusIcon(x.status, 16), x.text);
@@ -97,7 +98,7 @@ async function one(box, name) {
   const devices = d.fields.some(f => f.kind === "numbers") ? (await api("/api/devices")).devices.filter(x => x.state === "known").map(x => [x.id, x.name]) : [];
   const more = EXTRA[name] ? await EXTRA[name]() : null;
   async function show(said) {
-    const error = errorLine(), done = h("span", {class: "saved", role: "status"}, said || ""), out = h("div"), after = more && more.after ? more.after(d) : {}, form = fieldsForm(d, devices, after), save = h("button", {class: "primary"}, "Save settings"), head = h("section", {class: "panel"}, h("h2", null, PARTS[name][0]), h("p", {class: "dim"}, PARTS[name][2]), stateLine(d, d.now));
+    const error = errorLine(), done = h("span", {class: "saved", role: "status"}, said || ""), out = h("div"), after = more && more.after ? more.after(d, () => form.read(), (job, text) => act(job, text)) : {}, form = fieldsForm(d, devices, after), save = h("button", {class: "primary"}, "Save settings"), head = h("section", {class: "panel"}, h("h2", null, PARTS[name][0]), h("p", {class: "dim"}, PARTS[name][2]), stateLine(d, d.now));
     const act = async (job, text) => { error.textContent = done.textContent = ""; save.disabled = true; try { d = await job(); state.me = await api("/api/session"); preferences.apply(); await show(text); say(text); } catch (e) { error.textContent = e.message; } save.disabled = false; };
     const test = d.testable && button("Test Connection", "pulse", async ev => {
       const b = ev.currentTarget; b.disabled = true; error.textContent = ""; out.replaceChildren(h("p", {class: "row", role: "status"}, statusIcon("running", 18), "Trying…"));
@@ -106,7 +107,7 @@ async function one(box, name) {
     });
     const f = h("form", {class: "stack", novalidate: true}, form.groups, h("div", {class: "savebar"}, save, test, d.syncs && d.on ? button("Synchronize now", "again", () => act(async () => { await api(`/api/connections/${name}/now`, {body: {}}); await new Promise(ok => { setTimeout(ok, 1500); }); return api("/api/connections/" + name); }, "Asked for new data")) : null, d.on || d.fields.some(x => x.set) ? confirmButton("Delete the settings", "Turn it off and delete them?", () => act(() => api("/api/connections/" + name, {method: "DELETE"}), "Deleted")) : null, done, error));
     f.addEventListener("submit", ev => { ev.preventDefault(); act(() => api("/api/connections/" + name, {body: form.read()}), "Saved"); });
-    f.addEventListener("input", () => { done.textContent = ""; });
+    f.addEventListener("input", ev => { done.textContent = ""; if (after.typed) after.typed(ev); });
     box.replaceChildren(head, more && more.before ? h("div", {class: "stack"}, await more.before(d, x => { d = x; return show("Saved"); })) : "", f, out, more && more.below ? h("div", {class: "stack"}, await more.below(d, x => { d = x; return show("Saved"); })) : "", d.writes ? await changes(name) : "");
   }
   await show();
