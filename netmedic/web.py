@@ -27,7 +27,7 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import accesslog, boards, dns, early, endpoints, glpi_oauth, guide, journal, kernel, lookroutes, permissions, profiles, reports, results, settings, signin, sso, summaries, wallboards, workflows
+from . import accesslog, boards, branding, dns, early, endpoints, glpi_oauth, guide, journal, kernel, lookroutes, permissions, profiles, reports, results, settings, signin, sso, summaries, wallboards, workflows
 from .access import Access
 from .backup import Backups
 from .connections import installed
@@ -41,8 +41,8 @@ from .profile import Recorder
 from .privacy import HIDDEN, display_target, safe_text, safe_values
 from .wizard import Wizard
 
-SCRIPTS = ["app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "importer", "tickets", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "known", "techhome", "statusview", "statuspage", "status", "map", "mapdraw", "mapside", "maplayout"]
-STYLES = ["style", "frame", "boards", "wall", "map", "device", "status"]
+SCRIPTS = ["app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "reporting", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "importer", "tickets", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "known", "techhome", "statusview", "statuspage", "status", "map", "mapdraw", "mapside", "maplayout"]
+STYLES = ["style", "frame", "boards", "wall", "map", "device", "status", "reports"]
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/wall": ("wall.html", "text/html; charset=utf-8"), "/status": ("status.html", "text/html; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
 ASSETS.update({"/%s.js" % n: (n + ".js", "text/javascript; charset=utf-8") for n in SCRIPTS})
 ASSETS.update({"/%s.css" % n: (n + ".css", "text/css; charset=utf-8") for n in STYLES})
@@ -347,7 +347,7 @@ class App:
         self._load_runs()
         self.clean_up()
         self.links, self.look = installed(self.monitor, data, self.log), Look(data)
-        self.links.ports.told = Recorder(self.look)
+        self.links.ports.told, self.monitor.alerts.letterhead = Recorder(self.look), self.letterhead
         self.backups = Backups(self)
         self.monitor.chores += [self.backups.tick, self.signin.look_again, lambda s, now: self.log.clean(self.access.rules["log_days"], now), self.links.tick]
 
@@ -542,6 +542,10 @@ class App:
     def services(self):
         return profiles.load(self.data)
 
+    def letterhead(self):
+        """What reports carry of the organization, or None."""
+        return branding.letterhead(self.look.db) if self.look.usable() else None
+
     def names(self):
         """Host names of saved services: hidden from standard users and in their reports."""
         return [workflows.split_target(s["address"])[0] for s in self.services().values()]
@@ -699,7 +703,8 @@ class App:
         if form == "text":
             return "text/plain; charset=utf-8", reports.as_text(report), name + ".txt", ()
         if form == "html":
-            return "text/html; charset=utf-8", reports.as_html(report), name + ".html" if get("download") == "1" else None, (("Content-Security-Policy", reports.CSP),)
+            brand = self.letterhead()
+            return "text/html; charset=utf-8", reports.as_html(report, brand), name + ".html" if get("download") == "1" else None, (("Content-Security-Policy", reports.policy(brand)),)
         return "application/json", json.dumps(report, indent=2, default=str), name + ".json" if get("download") == "1" else None, ()
 
     def overview(self):
@@ -1097,13 +1102,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 shutil.copyfileobj(f, self.wfile)
 
     def send_report(self, r, form, download):
-        """A report as JSON, text or a page."""
+        """A report as JSON, text, table or a page with the letterhead of the organization."""
+        brand = self.app.letterhead() if form == "html" else None
         kind, body, name = {"json": ("application/json", lambda: json.dumps(r, default=str), ".json"), "text": ("text/plain; charset=utf-8", lambda: reports.as_text(r), ".txt"),
-                            "html": ("text/html; charset=utf-8", lambda: reports.as_html(r), ".html")}.get(form) or (None, None, None)
-        if not kind:
+                            "csv": ("text/csv; charset=utf-8", lambda: reports.as_csv(r), ".csv"), "html": ("text/html; charset=utf-8", lambda: reports.as_html(r, brand), ".html")}.get(form) or (None, None, None)
+        if not kind or form == "csv" and not r.get("values"):
             raise UserError("bad request")
         data = body().encode()
-        extra = (("Content-Security-Policy", reports.CSP),) if form == "html" else ()
+        extra = (("Content-Security-Policy", reports.policy(brand)),) if form == "html" else ()
         self._head(200, kind, len(data), extra + ((("Content-Disposition", 'attachment; filename="%s%s"' % (r["id"], name)),) if download else ()))
         if self.command != "HEAD":
             self.wfile.write(data)

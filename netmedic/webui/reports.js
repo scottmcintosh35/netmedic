@@ -1,9 +1,10 @@
 // The preview of a report. What is shown here is exactly what gets copied, downloaded or printed.
 import {api, button, can, copy, errorLine, h, loading, state, statusIcon, table} from "/api.js";
 import {icon} from "/icons.js";
+import {content} from "/widgets.js";
 
 export async function reportPage(main, id) {
-  const tech = can("technical details"), error = errorLine(), page = h("article", {class: "panel paper"}, loading()), choice = {type: "user", hide: tech ? state.me.settings.redact_reports : true, output: false};
+  const tech = can("technical details"), error = errorLine(), page = h("article", {class: "panel paper reportpaper"}, loading()), choice = {type: "user", hide: tech ? state.me.settings.redact_reports : true, output: false};
   const path = (format, more = "") => `/api/jobs/${id}/report?type=${choice.type}&hide=${choice.hide ? 1 : 0}${choice.output && choice.type === "technician" ? "&output=1" : ""}&format=${format}${more}`;
   const download = (text, format) => h("a", {class: "button", "data-format": format}, icon("download", 18), h("span", null, text)), files = [download("Text file", "text"), download("JSON", "json"), download("Web page", "html")];
   const print = h("a", {class: "button", target: "_blank", rel: "noopener"}, icon("print", 18), h("span", null, "Print or save as PDF"));
@@ -37,6 +38,7 @@ function days(x) {
 }
 export function section(s) {
   const body = {pairs: () => h("dl", {class: "kv"}, s.rows.flatMap(([k, v]) => [h("dt", null, k), h("dd", null, String(v))])), status: () => h("div", {class: "verdictbox flat " + s.status}, h("div", {class: "state"}, statusIcon(s.status, 26), h("div", null, h("b", null, s.label), h("p", null, s.text)))),
-    days: () => days(s), list: () => h("ul", null, s.rows.map(x => h("li", null, x))), steps: () => h("ol", null, s.rows.map(x => h("li", null, x))), text: () => h("p", null, s.text), pre: () => h("pre", {class: "output", tabIndex: 0}, s.text), table: () => table(s.headers, s.rows.map(r => r.map(c => h("span", {class: "pre"}, String(c ?? "–")))), {label: s.title})}[s.type];
-  return h("section", null, s.title && h("h3", null, s.title), body(), s.type === "status" && s.more ? h("p", null, s.more) : null);
+    days: () => days(s), list: () => h("ul", null, s.rows.map(x => h("li", null, x))), steps: () => h("ol", null, s.rows.map(x => h("li", null, x))), part: () => null, figures: () => h("dl", {class: "figures"}, s.rows.map(f => h("div", null, h("dt", null, f.label), h("dd", null, f.text, f.note ? h("small", null, f.note) : "")))), found: () => h("ul", {class: "foundlist"}, s.rows.map(f => h("li", {class: f.status}, statusIcon(f.status, 20), h("span", null, h("b", null, f.label + ": "), f.text)))),
+    chart: () => [h("div", {class: "cardbody reportchart"}, content(s.data, 0)), s.data.note ? h("p", {class: "dim small"}, s.data.note) : ""], text: () => h("p", null, s.text), pre: () => h("pre", {class: "output", tabIndex: 0}, s.text), table: () => s.rows.length ? table(s.headers, s.rows.map(r => r.map(c => h("span", {class: "pre"}, String(c ?? "–")))), {label: s.title}) : h("p", null, s.empty || "Nothing.")}[s.type];
+  return h("section", {class: s.type === "part" ? "partline-top" : null}, s.title && h(s.type === "part" ? "h2" : "h3", null, s.title), body(), s.type === "status" && s.more ? h("p", null, s.more) : null, s.note ? h("p", {class: "dim small"}, s.note) : null);
 }

@@ -238,4 +238,4 @@ def report_of(links, kind, ref, now, run=None, names=()):
         r["hidden"] = True
     else:
         return None
-    return r["id"] + ".html", reports.as_html(r)
+    return r["id"] + ".html", reports.as_html(r, links.monitor.alerts.letterhead())

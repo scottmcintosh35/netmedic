@@ -4,7 +4,7 @@ import json
 import re
 import time
 
-from . import boards, branding, finder, known, linkroutes, profile, settings, statuspage, topology, wallboards, widgets
+from . import boards, branding, finder, known, linkroutes, profile, reporting, settings, statuspage, topology, wallboards, widgets
 from .core import UserError
 from .dashstore import only
 from .permissions import allowed
@@ -184,6 +184,23 @@ def _device(c, rest):
     return profile.build(c.app, c.who, key, c.now)
 
 
+def _reports(c, rest):
+    """The kinds of reports and what can be chosen for them, or one report: for the page, or as a file."""
+    m = re.match(r"^/([a-z]{3,20})$", rest)
+    if c.method != "GET" or rest and not m:
+        return MISSING
+    c.store()
+    if not rest:
+        return reporting.catalog(c.app, c.who, c.now, c.get("for"))
+    k = reporting.kinds().get(m.group(1))
+    if not k:
+        return MISSING
+    if not reporting.may(c.who, k):
+        raise c.handler.reply(403, {"error": "Your account may not do this."})
+    r, form, download = reporting.make(c.app, c.who, k["id"], c.get, c.now), c.get("format", "json"), c.get("download") == "1"
+    return reporting.preview(r) if form == "json" and not download else c.handler.send_report(r, form, download)
+
+
 def _known(c, rest):
     """What is known already about a problem, before somebody runs a test for it."""
     if c.method != "GET" or rest:
@@ -230,7 +247,7 @@ def status(handler, app, who):
     return handler._json(dict(d, brand=branding.public(app.look.db), signed=bool(who), settings={k: settings.current()[k] for k in ("timezone", "time_format", "theme")}))
 
 
-ROUTES = {"known": _known, "page": _page, "map": _map, "device": _device, "brand": _brand, "search": _search, "boards": _boards, "widgets": _widgets, "walls": _walls}
+ROUTES = {"reports": _reports, "known": _known, "page": _page, "map": _map, "device": _device, "brand": _brand, "search": _search, "boards": _boards, "widgets": _widgets, "walls": _walls}
 
 
 def public(handler, app, path):

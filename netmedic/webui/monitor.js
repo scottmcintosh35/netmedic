@@ -112,7 +112,7 @@ export function monitorPage(main, _, query) {
     try {
       const list = await api("/api/monitor/reports"), day = t => when(t).split(/[ ,]/)[0];
       reports.replaceChildren(list.length ? h("ul", {class: "plainlist"}, list.slice(0, 12).map(r => h("li", null, h("a", {href: "#/health/" + r.id}, r.title), h("span", {class: "dim"}, r.running ? ` This ${r.kind} so far` : ` ${day(r.start)} to ${day(r.end - 1)}`)))) : h("p", {class: "dim"}, "The first report will be here when something has been recorded."),
-        h("p", {class: "dim small"}, "NetMedic makes a report by itself at the end of each week and month."));
+        h("p", {class: "dim small"}, "NetMedic makes a report by itself at the end of each week and month. ", h("a", {href: "#/reports"}, "Other reports")));
     } catch (e) { reports.replaceChildren(h("p", {class: "dim"}, e.message)); }
   }
 
@@ -124,8 +124,8 @@ export function monitorPage(main, _, query) {
 
 /** One weekly or monthly report. */
 export async function healthPage(main, id) {
-  const page = h("article", {class: "panel paper"}, loading()), path = (format, more = "") => `/api/monitor/reports/${encodeURIComponent(id)}?format=${format}${more}`, file = (text, format) => h("a", {class: "button", href: path(format, "&download=1")}, icon("download", 18), h("span", null, text));
-  main.append(h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/monitor"}, icon("back", 16), "Back to monitoring")), h("div", {class: "pagehead"}, h("h1", null, "Network health report")),
+  const page = h("article", {class: "panel paper reportpaper"}, loading()), path = (format, more = "") => `/api/monitor/reports/${encodeURIComponent(id)}?format=${format}${more}`, file = (text, format) => h("a", {class: "button", href: path(format, "&download=1")}, icon("download", 18), h("span", null, text));
+  main.append(h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/reports"}, icon("back", 16), "All reports")), h("div", {class: "pagehead"}, h("h1", null, "Network health report")),
     h("div", {class: "row"}, h("a", {class: "button", target: "_blank", rel: "noopener", href: path("html", "&print=1")}, icon("print", 18), h("span", null, "Print or save as PDF")), file("Web page", "html"), file("Text file", "text"), file("JSON", "json")), page);
   const r = await api(path("json"));
   page.replaceChildren(h("header", null, h("h2", null, r.title), h("p", {class: "dim mono"}, r.id)), ...r.sections.map(section), h("footer", {class: "dim"}, `Made by NetMedic ${r.version}. ${statusText(r.status)}.`));

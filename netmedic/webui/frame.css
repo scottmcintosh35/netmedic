@@ -55,9 +55,9 @@
 #trail li:last-child > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 600; }
 #trail a { color: var(--dim); text-decoration: none; padding: 6px 4px; border-radius: 6px; }
 #trail a:hover { color: var(--text); text-decoration: underline; }
-#find { justify-content: flex-start; width: clamp(150px, 17vw, 320px); color: var(--dim); background: var(--sunken); border-color: var(--line); min-height: 40px; padding: 6px 10px; font-size: .9375rem; flex: 0 1000 auto; min-width: 150px; }
+#find { justify-content: flex-start; width: clamp(168px, 17vw, 320px); color: var(--dim); background: var(--sunken); border-color: var(--line); min-height: 40px; padding: 6px 10px; font-size: .9375rem; flex: 0 1000 auto; min-width: 168px; }
 #find:hover { border-color: var(--edge); }
-#find span { flex: 1; text-align: left; }
+#find span { flex: 1; text-align: left; white-space: nowrap; overflow: hidden; }
 kbd { font: 600 .75rem/1.4 var(--mono); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; background: var(--surface); color: var(--dim); white-space: nowrap; }
 #mode { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; padding: 3px; background: var(--sunken); flex: none; }
 #mode button { border: 0; background: none; min-height: 34px; padding: 4px 12px; border-radius: 6px; color: var(--dim); font-size: .9375rem; }

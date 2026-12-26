@@ -172,6 +172,13 @@ def load(db, name):
     return r and (r["kind"], bytes(r["data"]))
 
 
+def letterhead(db):
+    """What a report carries of the organization: (kind, data) of the logo, the name, one readable color, and the lines above and below."""
+    b = stored(db)
+    s = shades(b["accent"])["light"] if b["accent"] else None
+    return {"organization": b["organization"], "header": b["report_header"], "footer": b["report_footer"], "logo": load(db, "logo-light") or load(db, "logo"), "accent": s and s["accent"], "accent_text": s and s["text"]}
+
+
 def css(db):
     """A style sheet with the color of the organization. The policy of the pages allows no styles inside a page."""
     accent = stored(db)["accent"]

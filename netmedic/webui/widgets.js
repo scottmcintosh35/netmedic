@@ -10,7 +10,7 @@ export function contactLines(c, size = 18) {
 }
 const round = v => Math.abs(v) >= 100 ? String(Math.round(v)) : String(Math.round(v * 10) / 10);
 /** A number with its unit, as people write it. */
-export const amount = (v, unit) => v === null || v === undefined ? "–" : unit === "%" ? v > 99 && v < 100 ? percentText(v) : round(v) + "%" : unit === "ms" ? round(v) + " ms" : unit === "bit/s" ? bits(v) : typeof v === "number" ? (Number.isInteger(v) ? v.toLocaleString() : round(v)) + (unit ? " " + unit : "") : String(v);
+export const amount = (v, unit) => v === null || v === undefined ? "–" : unit === "%" ? v > 90 && v < 100 ? percentText(v) : v > 0 && v < .05 ? "<0.1%" : round(v) + "%" : unit === "ms" ? round(v) + " ms" : unit === "bit/s" ? bits(v) : typeof v === "number" ? (Number.isInteger(v) ? v.toLocaleString() : round(v)) + (unit ? " " + unit : "") : String(v);
 /** A time in words that grows older while the page is open: whoever shows it calls .tick(now) now and then. */
 function live(words, now, title) { const e = h("time", {title}, words(now)); e.tick = t => { const text = words(t); if (text !== e.textContent) e.textContent = text; }; return e; }
 /** A value of a table or a fact: text, a number with a unit, a time, a length of time, or a rate. */
@@ -104,10 +104,10 @@ function lines(box, d) {
   }, () => { cross.setAttribute("visibility", "hidden"); dots.forEach(e => e.setAttribute("visibility", "hidden")); });
   box.replaceChildren(svg, tip);
 }
-const label = r => r.month ? dayText(r.month + "-1", {month: "short"}) : dayText(r.date, {day: "numeric", month: "short"});
+const label = r => r.label ? r.label : r.month ? dayText(r.month + "-1", {month: "short"}) : dayText(r.date, {day: "numeric", month: "short"});
 /** Upright bars, one for each day, week or month. low: the scale begins just below the smallest one, and says so. */
 function columns(box, d) {
-  const W = Math.max(220, box.clientWidth), H = Math.max(84, box.clientHeight), n = d.rows.length, values = d.rows.map(r => r.value), text = v => amount(v, d.unit), least = Math.min(...values), base = d.low && least > 90 ? Math.floor(Math.min(least, 99.9) * 10 - .5) / 10 : 0;
+  const W = Math.max(220, box.clientWidth), H = Math.max(84, box.clientHeight), n = d.rows.length, values = d.rows.map(r => r.value ?? 0), text = v => amount(v, d.unit), least = Math.min(...values), base = d.low && least > 90 ? Math.floor(Math.min(least, 99.9) * 10 - .5) / 10 : 0;
   const max = d.unit === "%" ? 100 : nice(Math.max(4, ...values)), L = 14 + 7 * Math.max(text(max).length, text(base).length), R = 6, T = 20, B = 24, room = (W - L - R) / n, wide = Math.max(3, Math.min(46, room - 2)), y = v => T + (1 - (v - base) / (max - base)) * (H - T - B), each = Math.ceil(n / Math.max(1, Math.floor((W - L) / 58)));
   const svg = s("svg", {viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": d.rows.map(r => `${label(r)}: ${text(r.value)}`).join(", ")});
   for (const v of [base, max]) svg.append(s("line", {class: "grid", x1: L, x2: W - R, y1: y(v), y2: y(v)}), s("text", {x: L - 7, y: y(v) + 4, "text-anchor": "end"}, text(v)));
@@ -121,7 +121,7 @@ function columns(box, d) {
     if (n <= 8 && room > 44) svg.append(s("text", {class: "over", x: x + wide / 2, y: Math.max(12, H - B - high - (base ? 11 : 5)), "text-anchor": "middle"}, text(r.value)));
     if ((n - 1 - i) % each === 0) svg.append(s("text", {x: x + wide / 2, y: H - 5, "text-anchor": "middle"}, label(r)));
   });
-  pointer(box, svg, W, tip, px => { const i = Math.max(0, Math.min(n - 1, Math.floor((px - L) / room))), r = d.rows[i]; tip.replaceChildren(h("div", {class: "dim"}, (r.week ? "Week from " : "") + (r.month ? dayText(r.month + "-1", {month: "long", year: "numeric"}) : dayText(r.date))), h("b", null, text(r.value)), r.incidents !== undefined ? h("div", null, `${r.incidents} incident${r.incidents === 1 ? "" : "s"}`) : "", lack(r) ? h("div", null, lack(r)) : ""); return L + room * i; }, () => {});
+  pointer(box, svg, W, tip, px => { const i = Math.max(0, Math.min(n - 1, Math.floor((px - L) / room))), r = d.rows[i]; tip.replaceChildren(h("div", {class: "dim"}, (r.week ? "Week from " : "") + (r.label || (r.month ? dayText(r.month + "-1", {month: "long", year: "numeric"}) : dayText(r.date)))), h("b", null, text(r.value)), r.incidents !== undefined ? h("div", null, `${r.incidents} incident${r.incidents === 1 ? "" : "s"}`) : "", lack(r) ? h("div", null, lack(r)) : ""); return L + room * i; }, () => {});
   box.replaceChildren(svg, tip);
 }
 const CHARTS = {lines, columns};

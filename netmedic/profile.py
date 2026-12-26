@@ -134,7 +134,7 @@ def build(app, who, key, now):
     counts = {"incidents": app.monitor.store.one("SELECT count(*) AS n FROM cases WHERE site = 0 AND root = ? AND end IS NULL", "device:%d" % key)["n"], "notes": len(notes) + bool(d["notes"]),
               "tickets": db.one("SELECT count(DISTINCT t.id) AS n FROM ticket t JOIN ticket_about a ON a.ticket = t.id WHERE a.kind = 'device' AND a.ref = ? AND t.closed = 0 AND t.state != 'dropped'", str(key))["n"] if db and r.service("desk") else 0}
     return {"now": now, "device": {k: v for k, v in d.items() if k not in ("log", "incidents", "categories", "now")}, "categories": d["categories"], "log": d["log"], "remarks": notes, "badges": inventory.badges(r.links).get(key, []), "kind": kind, "rows": rows, "checked": checked, "checked_by": by if checked else "", "up": up, "up_from": FROM.get(up_from), "watched": bool(target), "interfaces": bool(agent), "systems": systems, "counts": counts,
-            "windows": windows(app.monitor, "device:%d" % key, now), "may": {"me": who["name"], "all": allowed(who, "accounts"), "maintenance": allowed(who, "alerts"), "ticket": bool(r.service("desk")) and allowed(who, "tickets"), "test": allowed(who, "solve"), "tools": allowed(who, "tools"), "report": allowed(who, "technical details"), "connections": allowed(who, "connections")}}
+            "windows": windows(app.monitor, "device:%d" % key, now), "may": {"me": who["name"], "all": allowed(who, "accounts"), "maintenance": allowed(who, "alerts"), "ticket": bool(r.service("desk")) and allowed(who, "tickets"), "test": allowed(who, "solve"), "tools": allowed(who, "tools"), "report": allowed(who, "devices"), "connections": allowed(who, "connections")}}
 
 
 def remarks(app, d):
