@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.6.0
+
+People can sign in with the account that they already have, and you decide more precisely who may do what. All of it is off until an administrator turns it on; accounts and the main password
+work as before. See [Upgrading](docs/administrator-guide.md#upgrading).
+
+### Added
+
+* **Active Directory and LDAP.** People use their name and password of the directory, and their groups decide the role, including groups in groups. Several servers, only over checked and encrypted connections, and a test that explains
+  each step. Whoever is disabled or loses the group is signed out within minutes. Passwords are neither stored nor logged.
+* **Single sign-on** with OpenID Connect: Microsoft Entra ID, Keycloak, Authentik and others.
+* **A second step** with an authenticator app for accounts of NetMedic, with a QR code, recovery codes, and a rule for whom it is a must.
+* **Own roles** beside the three that exist, and accounts that are limited to certain **locations**.
+* **Accounts** can be blocked, end on a date, and have to choose a new password. Everybody can change their own password.
+* **Sessions**: who is signed in, from where, and a button to end it. Everybody sees their own.
+* **Rules** for the length of passwords and sessions, for wrong tries, and for trusted proxies.
+* **Access log**: who signed in, who was refused and why, who changed what. With search and export.
+
+### Changed
+
+* **Settings → Accounts** is now **Accounts and access**, and **This browser** is now **You**.
+* Backups contain the own roles and ways to sign in. 1.5.0 cannot restore a backup made by 1.6.0; older backups can be restored in 1.6.0.
+* In 1.5.0 and earlier, accounts with a limit, an own role or a second step do not work, so that nobody gets in without them.
+
 ## 1.5.0
 
 NetMedic now looks after several locations, keeps a list of your devices, warns before some things fail, and can be backed up and restored. All of it is
