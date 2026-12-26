@@ -93,7 +93,7 @@ class Access(Base):
         a = self.get("/api/session", self.sam)
         self.assertEqual((a["name"], a["role"], sorted(a["can"])), ("Sam", "standard", ["read", "solve"]))
         self.assertEqual(self.get("/api/session", self.cookie)["role"], "administrator")            # the main password, as before
-        self.assertEqual(json.loads(self.call("GET", "/api/session")[1]), {"accounts": True})
+        self.assertEqual(json.loads(self.call("GET", "/api/session")[1]), {"accounts": True, "sso": ""})
         for name, password in (("Sam", PASSWORD), ("Sam", "wrong password"), ("Nobody", "Sam long password"), ("", "Sam long password")):
             self.assertEqual(self.call("POST", "/api/login", {"name": name, "password": password})[0], 401)
             self.sign_in()                                                                            # forget the failure again

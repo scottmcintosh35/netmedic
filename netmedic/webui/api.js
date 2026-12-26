@@ -2,7 +2,7 @@
 // Everything shown may come from the network under test, so text is only ever set with textContent.
 import {icon} from "/icons.js";
 
-export const state = {me: null, commands: {}, groups: [], favorites: [], leave: () => {}, expired: () => {}, glossary: null, mode: "simple"};
+export const state = {me: null, commands: {}, groups: [], favorites: [], leave: () => {}, expired: () => {}, again: () => {}, glossary: null, mode: "simple"};
 export const $ = id => document.getElementById(id);
 export function h(tag, props, ...kids) {
   const e = document.createElement(tag);
@@ -30,11 +30,12 @@ export async function api(path, options = {}) {
   let r;
   try { r = await fetch(path, init); } catch { const e = new Error("The NetMedic server does not answer. Check your connection to it."); e.offline = true; throw e; }
   const data = options.text ? await r.text() : await r.json().catch(() => ({}));
-  if (r.status === 401 && path !== "/api/login") { state.expired(); throw Object.assign(new Error("Please sign in"), {status: 401}); }
+  if (r.status === 401 && !path.startsWith("/api/login")) { state.expired(); throw Object.assign(new Error("Please sign in"), {status: 401}); }
   if (!r.ok) {
     let text = data.error;
     if (options.text) try { text = JSON.parse(data).error; } catch { text = ""; }
-    throw Object.assign(new Error(upper(text) || "Error " + r.status), {status: r.status});
+    if (data.must) state.again();                 // the rules have changed: something has to be done first
+    throw Object.assign(new Error(upper(text) || "Error " + r.status), {status: r.status, again: !!data.again});
   }
   return data;
 }
@@ -122,7 +123,7 @@ export function redraw(box, ...kids) {
   if (at >= 0) { const e = all()[at]; if (e) e.focus({preventScroll: true}); }
 }
 /** The pages about the monitoring belong together. */
-export const monitorTabs = here => h("nav", {class: "tabs", "aria-label": "Monitoring"}, [["monitor", "Now"], ["incidents", "Incidents"], ["warnings", "Early warnings"], ["calendar", "Calendar"], ["changes", "What changed?"]].map(([p, t]) => h("a", {href: "#/" + p, "aria-current": p === here ? "page" : null}, t)));
+export const monitorTabs = here => h("nav", {class: "tabs", "aria-label": "Monitoring"}, [["monitor", "Now"], ["incidents", "Incidents"], ["warnings", "Early warnings"], ["calendar", "Calendar"], ["changes", "What changed?"]].filter(([p]) => !state.me || state.me.here || ["incidents", "calendar"].includes(p)).map(([p, t]) => h("a", {href: "#/" + p, "aria-current": p === here ? "page" : null}, t)));
 // Fields of a form: each gives [the element, the element with its label and help].
 export const input = (id, label, value, help, props = {}) => { const e = h(props.rows ? "textarea" : "input", {id, value, autocomplete: "off", spellcheck: false, "aria-describedby": help ? id + "-help" : null, ...props}); return [e, h("div", {class: "field"}, h("label", {htmlFor: id}, label), e, help && h("small", {id: id + "-help"}, help))]; };
 export const choose = (id, label, options, now, help) => { const e = h("select", {id, "aria-describedby": help ? id + "-help" : null}, options.map(([v, t]) => h("option", {value: v, selected: v === now}, t))); return [e, h("div", {class: "field"}, h("label", {htmlFor: id}, label), e, help && h("small", {id: id + "-help"}, help))]; };

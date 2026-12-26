@@ -5,6 +5,7 @@
 // computer. NETMEDIC_URL uses a running one instead (password in NETMEDIC_PASSWORD), CHROME another browser, and
 // SCREENSHOTS a folder for pictures of the pages.
 import {spawn, spawnSync} from "node:child_process";
+import {createHmac} from "node:crypto";
 import {existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from "node:fs";
 import {createServer} from "node:http";
 import {tmpdir} from "node:os";
@@ -268,7 +269,63 @@ const TESTS = {
     return p;
   },
 };
-const PAGES = ["", "solve", "solve/website", "solve/printer", "solve/drops", "solve/report", "monitor?period=24h", "monitor?period=90d", "health/month-now", "changes", "runs", "help", "help?q=dns", "settings", "settings/server", "settings/monitoring", "settings/alerts", "settings/services", "settings/accounts", "settings/backup", "settings/system", "incidents", "incidents/3", "notices", "warnings", "calendar", "calendar?day=worst", "devices", "devices/2", "sites", ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => "setup/" + n), "tools", "run/ping", "run/mtu", "files"];
+const code = async (secret, ahead = 0) => {                       // what an authenticator app does (RFC 6238)
+  const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", bits = [...secret].map(c => A.indexOf(c).toString(2).padStart(5, "0")).join(""), key = Buffer.from(bits.match(/.{8}/g).map(b => parseInt(b, 2)));
+  const step = Buffer.alloc(8); step.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000) + ahead)); const mac = createHmac("sha1", key).update(step).digest(), at = mac[19] & 15;
+  return String((mac.readUInt32BE(at) & 0x7fffffff) % 1e6).padStart(6, "0");
+};
+Object.assign(TESTS, {
+  async "an account from a first password to the second step and a lost phone"() {
+    const admin = await open(), name = "Nora " + process.pid;
+    await admin.go("settings/accounts"); await admin.click("#main button", "Add an account"); await admin.fill("#a-name", name); await admin.fill("#a-password", "given by an admin"); await admin.fill("#a-role", "technician");
+    await admin.shot("access-account"); await admin.click("#main button", "Save account"); await admin.until(`$("#main table").innerText.includes(${JSON.stringify(name)})`, "the account in the list"); has(await admin.text(), "Has to choose a password");
+    const p = await open({session: false, width: 390, height: 844});
+    await p.until('!$("#name-field").hidden', "the field for the name"); await p.fill("#name", name); await p.fill("#password", "given by an admin"); await p.click("#login button.primary");
+    await p.until('!$("#must").hidden && $("#p-old")', "the page for a new password"); must(await p.js('return $("#shell").hidden'), "the pages are open before the password was changed"); await p.shot("access-new-password");
+    await p.fill("#p-old", "given by an admin"); await p.fill("#p-new", "four words in a row"); await p.fill("#p-again", "four words in row"); await p.click("#must button.primary"); await p.until('$("#must .error").textContent', "the difference");
+    await p.fill("#p-again", "four words in a row"); await p.click("#must button.primary"); await p.until('!$("#shell").hidden', "the pages after the change");
+    await p.go("settings"); await p.click("#main button", "Set it up"); await p.fill("#s-password", "four words in a row"); await p.click("#main button", "Continue"); await p.until('$("#main svg.qr")', "the QR code"); await p.shot("access-second-step");
+    const secret = await p.js('return $("#main .key").textContent.replace(/ /g, "")');
+    await p.fill("#s-code", await code(secret)); await p.click("#main button", "Turn it on"); await p.until('$$("#main .codes li").length === 10', "ten recovery codes"); const codes = await p.js('return $$("#main .codes li").map(e => e.textContent)'); await p.shot("access-codes");
+    await p.click("#main button", "I have kept them"); await p.until('$("#main").innerText.includes("10 recovery codes left")', "the second step is on");
+    await p.js('$("#side-logout").click()'); await p.until('!$("#login").hidden', "the sign-in page"); await p.fill("#name", name); await p.fill("#password", "four words in a row"); await p.click("#login button.primary");
+    await p.until('!$("#second").hidden', "the second step"); await p.shot("access-login-second"); await p.fill("#code", "000000"); await p.click("#second button.primary"); await p.until('$("#second-error").textContent', "a wrong number is refused");
+    await p.fill("#code", await code(secret, 1)); await p.click("#second button.primary"); await p.until('!$("#shell").hidden', "signed in with the app");
+    await p.js('$("#side-logout").click()'); await p.until('!$("#login").hidden', "the sign-in page"); await p.fill("#name", name); await p.fill("#password", "four words in a row"); await p.click("#login button.primary"); await p.until('!$("#second").hidden', "the second step");
+    await p.click("#recovery"); await p.fill("#code", codes[0]); await p.click("#second button.primary"); await p.until('!$("#shell").hidden', "signed in with a recovery code");
+    await admin.go("settings/accounts?show=sessions"); await admin.until(`$("#main table") && $("#main table").innerText.includes(${JSON.stringify(name)})`, "the session"); await admin.shot("access-sessions");
+    await admin.go("settings/accounts"); const row = `$$("#main tbody tr").find(r => r.innerText.includes(${JSON.stringify(name)}))`; await admin.until(row, "the account"); await admin.js(`const b = [...${row}.querySelectorAll("button")].find(b => b.textContent === "Remove second step"); b.click(); await wait(100); b.click()`);
+    await admin.until(`![...${row}.querySelectorAll("button")].some(b => b.textContent === "Remove second step")`, "the second step is gone"); await p.js('await fetch("/api/status")'); await p.go("help"); await p.go("runs"); await p.until('!$("#login").hidden', "the session has ended");
+    await p.fill("#name", name); await p.fill("#password", "four words in a row"); await p.click("#login button.primary"); await p.until('!$("#shell").hidden', "the password alone is enough again");
+    await admin.go("settings/accounts?show=log"); await admin.fill("#l-text", name); await admin.until('$("#main .logtable") && $("#main .logtable").innerText.includes("recovery") && !$("#main .logtable").innerText.includes("Settings changed")', "the access log"); has(await admin.text(), "Turned on the second step", "Wrong number at the second step"); await admin.shot("access-log");
+    must(!p.errors.length, "script errors: " + p.errors.slice(0, 3).join(" | ")); p.close(); await admin.js(`await fetch("/api/accounts/" + encodeURIComponent(${JSON.stringify(name)}), {method: "DELETE", headers: {"X-Netmedic": "1"}})`); return admin;
+  },
+  async "an own role, and the forms for directories, single sign-on and rules"() {
+    const p = await open(), role = "Help desk " + process.pid;
+    await p.go("settings/accounts?show=roles"); await p.click("#main button", "Add a role"); await p.fill("#r-name", role); await p.js('$("#main input[value=devices]").click()'); must(await p.js('const e = $$("#main input").find(e => e.value === "technical details"); return e.checked && e.disabled'), "what a permission needs does not come along"); await p.shot("access-role");
+    await p.click("#main button", "Save role"); await p.until(`$$("#main h2").some(e => e.textContent === ${JSON.stringify(role)})`, "the role");
+    await p.go("settings/accounts?show=directory"); await p.fill("#d-servers", "dc1.example.test"); await p.fill("#d-base", "DC=example,DC=test"); await p.fill("#d-user", "netmedic@example.test"); await p.fill("#d-password", "only for this test"); await p.js('$("#d-on").click()'); await p.click("#main button", "Save directory"); await p.until('/at least one group/.test($("#main form .savebar .error").textContent)', "without a group it cannot be turned on");
+    await p.click("#main button", "Add a group"); await p.fill(".grouprow input", "CN=IT,DC=example,DC=test"); await p.js(`const s = $(".grouprow select"); s.value = [...s.options].find(o => o.textContent === ${JSON.stringify(role)}).value`); await p.js('$("#d-on").click()'); await p.click("#main button", "Save directory"); await p.until('$("#main .savebar .saved").textContent === "Saved"', "saved while it is off"); has(await p.text(), "It is stored. Leave this empty"); await p.shot("access-directory");
+    await p.click("#main button", "Test it"); await p.until('$("#main .i-problem, #main [role=status] li")', "the test names the problem", 25); has(await p.text(), "dc1.example.test cannot be used");
+    await p.js("location.reload()"); await p.until('$("#d-servers") && $("#d-servers").value === "dc1.example.test"', "the settings after loading again"); must(await p.js('return $("#d-password").value === "" && $("#main").innerText.includes("It is stored. Leave this empty")'), "the stored password is not described, or it is shown");
+    await p.go("settings/accounts?show=sso"); await p.fill("#o-address", "https://netmedic.example.test"); await p.until('$("#main code").textContent === "https://netmedic.example.test/sso/answer"', "the redirect address"); await p.fill("#o-issuer", "https://login.microsoftonline.com/common/v2.0"); await p.click("#main button", "Save single sign-on"); await p.until('/your own tenant/.test($("#main .savebar .error").textContent)', "the wrong tenant is explained"); await p.shot("access-sso");
+    await p.go("settings/accounts?show=rules"); await p.fill("#u-idle_hours", "8"); await p.click("#main button", "Save rules"); await p.until('$("#main .savebar .saved").textContent === "Saved"', "the rules"); await p.fill("#u-idle_hours", "12"); await p.click("#main button", "Save rules"); await p.until('$("#main .savebar .saved").textContent === "Saved"', "the rules as before"); await p.shot("access-rules");
+    await p.js('const post = b => fetch("/api/access/directory", {method: "POST", headers: {"X-Netmedic": "1"}, body: JSON.stringify(b)}); await post({groups: [], servers: [], user: "", password: null, base: ""})');
+    await p.go("settings/accounts?show=roles"); await p.until(`$$("#main h2").some(e => e.textContent === ${JSON.stringify(role)})`, "the role"); await p.js(`const b = $$("#main button").find(b => b.getAttribute("aria-label") === "Delete " + ${JSON.stringify(role)}); b.click(); await wait(80); b.click()`); await p.until(`!$$("#main h2").some(e => e.textContent === ${JSON.stringify(role)})`, "the role is deleted");
+    return p;
+  },
+  async "somebody who may only see another location"() {
+    const p = await open(), site = await p.js('const r = await fetch("/api/sites", {method: "POST", headers: {"X-Netmedic": "1"}, body: JSON.stringify({name: "Far away", address: "http://127.0.0.1:1/"})}); const d = await r.json(); return d.id || JSON.stringify(d).slice(0, 300)'); must(Number(site) > 0, "the location was not made: " + site);
+    await post(p, "/api/accounts", {name: "Bert", role: "technician", password: "local-test-bert-1", sites: [site]});
+    const b = await open({session: false}); await b.until('!$("#name-field").hidden', "the field for the name"); await b.signIn("Bert", "local-test-bert-1"); await b.until('location.hash === "#/sites" && $("#main .sitecard")', "the locations"); has(await b.text(), "Far away");
+    must(!/Main office|Berlin|Lisbon|Vienna/.test(await b.text("body")), "the location that this account may not see is shown"); must((await b.text("#nav")).trim().split(/\s*\n\s*/).join() === "Locations,Incidents,Calendar,Help", "the menu shows more: " + await b.text("#nav"));
+    for (const x of ["monitor", "solve", "runs", "devices", ""]) { await b.go(x || "tools"); await b.until('location.hash === "#/sites"', "back to the locations from " + x); }
+    for (const x of ["incidents", "calendar", "notices", "settings", "help"]) { await b.go(x); await sleep(500); const bad = await b.js(LAYOUT); must(!bad.length, x + ": " + bad.join(" | ")); await b.shot("access-elsewhere-" + x); }
+    must(!b.errors.length, "script errors: " + b.errors.slice(0, 3).join(" | ")); b.close();
+    await p.js('for (const x of ["accounts/Bert", "sites/" + ' + site + ']) await fetch("/api/" + x, {method: "DELETE", headers: {"X-Netmedic": "1"}})'); return p;
+  },
+});
+const PAGES = ["", "solve", "solve/website", "solve/printer", "solve/drops", "solve/report", "monitor?period=24h", "monitor?period=90d", "health/month-now", "changes", "runs", "help", "help?q=dns", "settings", "settings/server", "settings/monitoring", "settings/alerts", "settings/services", "settings/accounts", "settings/accounts?show=roles", "settings/accounts?show=directory", "settings/accounts?show=sso", "settings/accounts?show=rules", "settings/accounts?show=sessions", "settings/accounts?show=log", "settings/backup", "settings/system", "incidents", "incidents/3", "notices", "warnings", "calendar", "calendar?day=worst", "devices", "devices/2", "sites", ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => "setup/" + n), "tools", "run/ping", "run/mtu", "files"];
 for (const [n, width] of WIDTHS.entries()) for (const mode of ["simple", "advanced"]) TESTS[`every page at ${width} pixels, ${mode}${n % 2 ? ", dark" : ""}`] = async () => {
   const p = await open({width, dark: n % 2 === 1}), bad = [];
   await p.js(`localStorage.setItem("mode", "${mode}")`); await p.cmd("Page.reload"); await p.until('$("#shell") && !$("#shell").hidden', "the page");

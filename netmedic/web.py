@@ -38,7 +38,7 @@ from .permissions import MAIN, allowed
 from .privacy import HIDDEN, display_target, safe_text, safe_values
 from .wizard import Wizard
 
-SCRIPTS = ["app", "api", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "sites", "system", "setup"]
+SCRIPTS = ["app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "sites", "system", "setup"]
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
 ASSETS.update({"/%s.js" % n: (n + ".js", "text/javascript; charset=utf-8") for n in SCRIPTS})
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
@@ -658,10 +658,10 @@ class App:
 
     def about(self, who):
         """What the page needs to know once after signing in."""
-        s = settings.current()
-        return {"name": who["name"], "label": who.get("label", ""), "role": who["role"], "how": who.get("how", ""), "must": who.get("must", ""), "role_text": who.get("role_text") or dict(r[:2] for r in permissions.ROLES)[who["role"]], "can": [k for k in permissions.NEEDS if allowed(who, k)], "here": who.get("here", True), "version": VERSION,
-                "host": socket.gethostname(), "site_name": s["site_name"], "setup": self.wizard.state if allowed(who, "setup") else None, "locations": len(self.monitor.names()) - 1, "sites": who.get("sites"), "settings": {k: s[k] for k in ("mode", "theme", "timezone", "time_format", "duration", "offline", "website_access", "redact_reports", "score")},
-                "workflows": workflows.WORKFLOWS, "services": sorted((profiles.public(x) for x in (self.services().values() if who.get("here", True) else ())), key=lambda x: (x["category"].lower(), x["name"].lower())), "statuses": results.STATUS}
+        s, here = settings.current(), who.get("here", True)              # here: may this person see this location, or only others?
+        return {"name": who["name"], "label": who.get("label", ""), "role": who["role"], "how": who.get("how", ""), "must": who.get("must", ""), "role_text": who.get("role_text") or dict(r[:2] for r in permissions.ROLES)[who["role"]], "can": [k for k in permissions.NEEDS if allowed(who, k)], "here": here, "version": VERSION,
+                "host": socket.gethostname() if here else "", "site_name": s["site_name"] if here else "", "setup": self.wizard.state if allowed(who, "setup") else None, "locations": len([k for k in self.monitor.names() if k and (who.get("sites") is None or k in who["sites"])]), "sites": who.get("sites"), "password_min": self.access.rules["password_min"], "settings": {k: s[k] for k in ("mode", "theme", "timezone", "time_format", "duration", "offline", "website_access", "redact_reports", "score")},
+                "workflows": workflows.WORKFLOWS, "services": sorted((profiles.public(x) for x in (self.services().values() if here else ())), key=lambda x: (x["category"].lower(), x["name"].lower())), "statuses": results.STATUS}
 
     def report(self, who, job, query):
         """(content type, body, file name or None, extra headers) of a report in the wanted form."""

@@ -22,9 +22,25 @@
     <input id="password" name="password" type="password" autocomplete="current-password" required>
   </div>
   <button class="primary big">Sign in</button>
+  <a id="sso" class="button big" href="/sso/start" hidden></a>
   <p id="login-error" class="error" role="alert"></p>
   <p class="dim small">No password set? The first start printed one in the container log.</p>
 </form>
+<form id="second" class="panel" hidden>
+  <div class="brand"><img src="/icon.svg" alt="" width="40" height="40"><h1>One more step</h1></div>
+  <div class="field">
+    <label for="code" id="code-label">Number from your authenticator app</label>
+    <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="20" class="onetime" autocapitalize="off" spellcheck="false" required>
+  </div>
+  <button class="primary big">Continue</button>
+  <p id="second-error" class="error" role="alert"></p>
+  <div class="row"><button type="button" id="recovery" class="quiet">I do not have my phone</button><button type="button" id="second-back" class="quiet">Back</button></div>
+  <p id="recovery-help" class="dim small" hidden>Enter one of your recovery codes. If you have none, an administrator can remove the second step of your account.</p>
+</form>
+<div id="must" class="panel" hidden>
+  <div id="must-page" class="stack"></div>
+  <div><button id="must-logout" type="button" class="quiet">Sign out</button></div>
+</div>
 <div id="shell" hidden>
   <a class="skip" href="#main" id="skip">Skip to the content</a>
   <header id="top">

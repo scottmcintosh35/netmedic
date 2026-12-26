@@ -50,7 +50,7 @@ class Page(unittest.TestCase):
         page = read("index.html")
         for name, text in dict(JS, page=page, css=read("style.css")).items():
             for url in re.findall(r"https?://[\w.-]+", text):
-                self.assertRegex(url, r"^(http://www\.w3\.org|https://\w+\.example\.com)$", name)
+                self.assertRegex(url, r"^(http://www\.w3\.org|https://\w+\.example\.com|https://login\.microsoftonline\.com)$", name)
             self.assertNotRegex(text, r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|@import|url\(", name)
         self.assertNotRegex(page, r"\son\w+=|\sstyle=|<script(?![^>]*src=)|<style")
 

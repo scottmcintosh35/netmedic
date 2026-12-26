@@ -162,7 +162,9 @@ def _devices(c, rest):
 def _calendar(c, rest):
     if c.method != "GET":
         return MISSING
-    site = c.number("site", 0)
+    if not c.names:
+        raise UserError("your account is limited to a location that no longer exists; ask an administrator")
+    site = c.number("site", 0 if 0 in c.names else min(c.names))         # without a wish: this location, or the first one that this person may see
     if not rest:
         return daybook.month(c.store(), c.names, site, c.get("month"), c.now)
     return daybook.one_day(c.store(), c.names, site, rest[1:], c.technical, c.now)
@@ -208,7 +210,8 @@ def _me(c, rest):
     """What everybody may do with their own account."""
     own, m = c.who.get("session", ""), re.match(r"^/sessions/([0-9a-f]{16})$", rest)
     if c.method == "GET" and rest == "/sessions":
-        return {"sessions": c.app.signin.list(c.who["name"], own), "now": c.now}
+        rows = c.app.signin.list(c.who["name"], own)
+        return {"sessions": rows if c.technical else [dict(s, address="") for s in rows], "now": c.now}         # standard users see no addresses, not even these
     if c.method == "DELETE" and m:
         if not c.app.signin.end(m.group(1), c.who["name"]):
             raise UserError("that session has ended already")
@@ -287,7 +290,8 @@ def _access(c, rest):
             return c.handler.send_file("netmedic-access-log.csv", "text/csv; charset=utf-8", ("\ufeff" + body).encode())
         return dict(c.app.log.search(page=c.number("page", 0, 0, 100000), **wanted), now=c.now, days=access.rules["log_days"])
     if c.method == "POST" and rest == "/roles":
-        return dict(page(), id=access.save_role(c.body()))
+        key = access.save_role(c.body())
+        return dict(page(), id=key)
     if c.method == "POST" and rest == "/rules":
         access.save_rules(c.body())
         return page()

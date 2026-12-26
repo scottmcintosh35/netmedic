@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 import re
+import socket
 import sqlite3
 import tempfile
 import threading
@@ -45,6 +46,7 @@ class Helpers(Base):
 class People(Helpers):
     def test_an_own_role_can_do_what_was_chosen_and_no_more(self):
         d = self.ok("POST", "/api/access/roles", {"name": "Help desk", "text": "First level", "can": ["incidents", "devices"]})
+        self.assertIn("Help desk", [r["label"] for r in d["roles"]], "the answer shows the roles as they are after saving")
         self.add("Hanna", d["id"])
         hanna = self.enter("Hanna")
         me = self.ok("GET", "/api/session", cookie=hanna)
@@ -100,6 +102,9 @@ class People(Helpers):
         dora, again, emil = self.enter("Dora"), self.enter("Dora"), self.enter("Emil")
         mine = self.ok("GET", "/api/me/sessions", cookie=dora)["sessions"]
         self.assertEqual(([s["name"] for s in mine], sum(s["own"] for s in mine)), (["Dora", "Dora"], 1))
+        self.assertEqual({s["address"] for s in mine}, {""})                               # a standard user sees no addresses at all
+        self.add("Tina", "technician")
+        self.assertEqual({s["address"] for s in self.ok("GET", "/api/me/sessions", cookie=self.enter("Tina"))["sessions"]}, {"127.0.0.1"})
         everything = self.ok("GET", "/api/access/sessions")["sessions"]
         self.assertTrue({"Dora", "Emil", "administrator"} <= {s["name"] for s in everything})
         self.assertNotIn(dora.split("=")[1], json.dumps(everything))                       # nothing that could be used to take over a session
@@ -187,10 +192,12 @@ class Limited(Base):
         self.assertEqual([ids("/api/sites", "sites", c) for c in (self.cookie, berta, both)], [[0, 1, 2], [1], [0, 1]])
         for path in ("/api/incidents", "/api/incidents/2", "/api/notices", "/api/sites", "/api/session"):
             text = self.call("GET", path, cookie=berta)
+            self.assertNotIn(socket.gethostname().encode(), text[1], path)                  # nor the name of the computer that they may not see
             self.assertEqual((text[0], b"Paris" in text[1]), (200, False), path)            # not even as "also down in Paris"
-        for method, path, body in (("GET", "/api/incidents/3", None), ("POST", "/api/incidents/3", {"acknowledge": True}), ("POST", "/api/notices/3/ack", {}), ("GET", "/api/calendar?site=2", None), ("GET", "/api/calendar", None)):
+        for method, path, body in (("GET", "/api/incidents/3", None), ("POST", "/api/incidents/3", {"acknowledge": True}), ("POST", "/api/notices/3/ack", {}), ("GET", "/api/calendar?site=2", None), ("GET", "/api/calendar?site=0", None)):
             self.assertEqual(self.call(method, path, body, berta)[0], 400, path)
-        self.assertEqual(self.call("GET", "/api/calendar?site=1", cookie=berta)[0], 200)
+        self.assertEqual([get(path, c)["site"] for path, c in (("/api/calendar?site=1", berta), ("/api/calendar", berta), ("/api/calendar", both), ("/api/calendar", self.cookie))], [1, 1, 0, 0])
+        self.assertEqual([x["name"] for x in get("/api/calendar", berta)["sites"]], ["Berlin"])
         for path in ("status", "jobs", "commands", "files", "monitor?period=1h", "monitor/reports", "changes", "baselines", "warnings", "devices", "system", "overview", "favorites", "services"):
             self.assertEqual(self.call("GET", "/api/" + path, cookie=berta)[0], 403, path)
         self.assertEqual(self.call("POST", "/api/solve", {"id": "internet"}, berta)[0], 403)
