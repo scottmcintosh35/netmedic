@@ -14,11 +14,12 @@ export async function setupPage(main, id) {
   main.append(h("div", {class: "pagehead"}, h("h1", null, "Set up NetMedic"), h("p", {class: "lead"}, "Eight short steps. Every one can be skipped, and everything can be changed later in the settings.")),
     h("ol", {class: "wizardsteps", "aria-label": "Steps"}, STEPS.map(([t], i) => h("li", {class: i + 1 < n ? "past" : i + 1 === n ? "now" : null}, h("a", {href: "#/setup/" + (i + 1), "aria-label": `Step ${i + 1}: ${t}`, "aria-current": i + 1 === n ? "step" : null}, h("span", {class: "number"}, i + 1), h("span", null, t))))),
     h("p", {class: "dim onlysmall"}, `Step ${n} of ${STEPS.length}: ${title}`));
-  const next = h("button", {class: "primary big"}, n === STEPS.length ? "Finish" : "Continue"), form = h("form", {class: "panel wizard", novalidate: true}, box, error, h("div", {class: "row wizardbuttons"}, n > 1 && button("Back", "back", () => go(n - 1)), next, n < STEPS.length && button("Skip this step", null, () => go(n + 1), {class: "quiet"}), h("a", {href: "#/", class: "side", onclick: later}, "Do this later")));
+  const next = h("button", {class: "primary big", disabled: true}, n === STEPS.length ? "Finish" : "Continue"), form = h("form", {class: "panel wizard", novalidate: true}, box, error, h("div", {class: "row wizardbuttons"}, n > 1 && button("Back", "back", () => go(n - 1)), next, n < STEPS.length && button("Skip this step", null, () => go(n + 1), {class: "quiet"}), h("a", {href: "#/", class: "side", onclick: later}, "Do this later")));
   main.append(form);
   let act;
   try { const v = (await api("/api/settings")).values; act = await show(box, v, {error, next}); } catch (e) { if (e.status !== 401) error.textContent = e.message; }
   if (!form.isConnected) return;
+  next.disabled = false;                             // not before: with a slow connection a click would get lost
   form.addEventListener("submit", async ev => {
     ev.preventDefault(); next.disabled = true; error.textContent = "";
     try { if (act) await act(); if (n === STEPS.length) { await setState("done"); location.hash = "#/"; say("NetMedic is set up"); } else go(n + 1); } catch (e) { error.textContent = e.message; next.disabled = false; }

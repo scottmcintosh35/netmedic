@@ -5,6 +5,7 @@
 // Needs Node 22 and Chrome, Chromium or Edge; no packages. It starts a NetMedic of its own with made-up history on this
 // computer. NETMEDIC_URL uses a running one instead (password in NETMEDIC_PASSWORD), CHROME another browser, and
 // SCREENSHOTS a folder for pictures of the pages, and PART=2/3 runs only the second third of the tests. NETMEDIC_SIM is the folder of the data of a running one with --links.
+// SLOW=400 makes every answer 400 ms slower, as on a busy computer.
 import {spawn, spawnSync} from "node:child_process";
 import {createHmac} from "node:crypto";
 import {existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync} from "node:fs";
@@ -70,17 +71,18 @@ async function open({width = 1366, height = 900, dark = false, session = true} =
     go: async hash => { await page.js(`location.hash = ${JSON.stringify("#/" + hash)}; await wait(60)`); },
     /** Click like a person: with the mouse, in the middle of the element. */
     async click(selector, text) {
-      const find = `$$(${JSON.stringify(selector)}).find(e => e.getClientRects().length && ${text ? `e.textContent.trim().includes(${JSON.stringify(text)})` : "true"})`;
+      const find = `$$(${JSON.stringify(selector)}).find(e => e.getClientRects().length && !e.disabled && ${text ? `e.textContent.trim().includes(${JSON.stringify(text)})` : "true"})`;
       await page.until(find, `${selector} ${text || ""}`);
       const p = await page.js(`const e = ${find}; e.scrollIntoView({block: "center"}); await wait(60); const r = e.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}`);
       for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await cmd("Input.dispatchMouseEvent", {type, ...p, button: type === "mouseMoved" ? "none" : "left", clickCount: type === "mouseMoved" ? 0 : 1});
       await sleep(40);
     },
-    fill: (selector, value) => page.js(`const e = $(${JSON.stringify(selector)}); if (!e) throw new Error("no field " + ${JSON.stringify(selector)}); e.focus(); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event("input", {bubbles: true})); e.dispatchEvent(new Event("change", {bubbles: true}))`),
+    fill: async (selector, value) => { await page.until(`$(${JSON.stringify(selector)})`, "the field " + selector); return page.js(`const e = $(${JSON.stringify(selector)}); if (!e) throw new Error("no field " + ${JSON.stringify(selector)}); e.focus(); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event("input", {bubbles: true})); e.dispatchEvent(new Event("change", {bubbles: true}))`); },
     text: (selector = "#main") => page.js(`return ($(${JSON.stringify(selector)}) || {innerText: ""}).innerText`),
     async signIn(name, password) { if (name) await page.fill("#name", name); await page.fill("#password", password); await page.click("#login button"); await page.until('!$("#shell").hidden', "the page after signing in"); },
     async shot(name) { if (!process.env.SCREENSHOTS) return; mkdirSync(process.env.SCREENSHOTS, {recursive: true}); const {data} = await cmd("Page.captureScreenshot", {format: "png", captureBeyondViewport: true}); writeFileSync(join(process.env.SCREENSHOTS, name + ".png"), Buffer.from(data, "base64")); },
     close: () => { root.close(); }};
+  if (process.env.SLOW) await cmd("Network.emulateNetworkConditions", {offline: false, latency: Number(process.env.SLOW), downloadThroughput: -1, uploadThroughput: -1});          // every answer takes this many milliseconds longer: finds tests that only pass on a fast computer
   await cmd("Page.navigate", {url: URL_ + "/"});
   await page.until('$("#login") && (!$("#login").hidden || !$("#shell").hidden)', "the sign-in page");
   if (session) await page.signIn(null, PASSWORD);
