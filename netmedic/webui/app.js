@@ -66,7 +66,7 @@ $("search").addEventListener("keydown", ev => { if (ev.key === "Enter") { const 
 for (const b of document.querySelectorAll("#mode button")) b.addEventListener("click", () => { if (b.dataset.mode !== state.mode) { preferences.mode(b.dataset.mode); say(b.dataset.mode === "simple" ? "Simple mode" : "Advanced mode"); } });
 function frame() {
   const me = state.me;
-  $("site").textContent = me.site_name; $("site").hidden = !me.site_name; $("host").textContent = me.host; $("host").title = "The server that runs the tests"; $("version").textContent = "Version " + me.version; $("side-host").textContent = `${me.host}, version ${me.version}`;
+  $("site").textContent = $("site").title = me.site_name; $("site").hidden = !me.site_name; $("host").textContent = me.host; $("host").title = "The server that runs the tests"; $("version").textContent = "Version " + me.version; $("side-host").textContent = `${me.host}, version ${me.version}`;
   $("mode").hidden = !can("tools"); $("logout").title = `Signed in as ${me.name}`;
   for (const b of document.querySelectorAll("#mode button")) b.setAttribute("aria-pressed", b.dataset.mode === state.mode);
   $("shell").dataset.mode = advanced() ? "advanced" : "simple"; $("tools").hidden = !advanced();

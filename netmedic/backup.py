@@ -65,8 +65,11 @@ def seal(data, password):
 def unseal(data, password):
     if not Fernet:
         raise UserError("This backup is encrypted. To open it, the Python package \"cryptography\" has to be installed on the server.")
+    token = data[len(MAGIC) + 16:]
     try:
-        return Fernet(_key(password, data[len(MAGIC):len(MAGIC) + 16])).decrypt(data[len(MAGIC) + 16:])
+        if len(token) % 4 or not re.fullmatch(rb"[A-Za-z0-9_-]+={0,2}", token):          # before 3.14, Python ignores what follows the end
+            raise InvalidToken
+        return Fernet(_key(password, data[len(MAGIC):len(MAGIC) + 16])).decrypt(token)
     except InvalidToken:
         raise UserError("The password is wrong, or the file was changed.")
 

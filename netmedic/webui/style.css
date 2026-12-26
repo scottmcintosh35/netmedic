@@ -394,7 +394,7 @@ tr:last-child td { border-bottom: 0; }
 .calday.future { background: none; border: 1px dashed var(--line); color: var(--dim); align-content: start; }
 .calday[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); border-color: var(--accent); }
 .calday .row { gap: 4px; }
-.calnote { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 1.3em; }
+.calnote { color: var(--dim); min-height: 1.3em; line-height: 1.3; }
 .side { margin-left: auto; }
 
 /* --- locations, system health, setup, backup */
@@ -468,7 +468,8 @@ p.onlysmall { display: none; }
 @media (max-width: 1100px) { #open-settings span, #logout span { display: none; } #open-settings, #logout { width: 44px; padding: 0; } }
 @media (max-width: 900px) {
   #shell { grid-template: "top" auto "side" auto "main" 1fr / minmax(0, 1fr); }
-  #menu { display: inline-flex; } #version { display: none; }
+  #menu { display: inline-flex; } #version, #site:not([hidden]) + #host { display: none; } #top { gap: 6px; padding: 8px 14px; } #hostbox { margin-left: 8px; }
+  #side-host { display: block; padding: 0 12px; overflow-wrap: anywhere; }
   #side { display: none; position: fixed; top: 62px; left: 0; bottom: 0; width: min(320px, 100vw); height: auto; background: var(--surface); z-index: 4; box-shadow: 0 8px 30px rgb(0 0 0 / .3); }
   #side.open { display: grid; }
   #main { padding: 18px 16px 48px; }
@@ -476,7 +477,7 @@ p.onlysmall { display: none; }
 @media (max-width: 640px) {
   #hostbox, #open-settings, #logout { display: none; }
   #top { padding: 8px 10px; gap: 6px; }
-  #nav a.onlysmall { display: flex; } #side-logout { display: inline-flex; justify-content: flex-start; gap: 12px; padding: 8px 12px; } #side-host { display: block; padding: 0 12px; overflow-wrap: anywhere; }
+  #nav a.onlysmall { display: flex; } #side-logout { display: inline-flex; justify-content: flex-start; gap: 12px; padding: 8px 12px; }
   .brand { flex: 1; min-width: 0; font-size: 1rem; gap: 6px; }
   #mode button { padding: 4px 8px; font-size: .875rem; min-height: 38px; }
   #theme { display: none; }

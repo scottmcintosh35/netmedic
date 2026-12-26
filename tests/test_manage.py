@@ -1371,6 +1371,21 @@ class Backup(Base):
         b.restore(name, ["accounts", "alerts", "sites"], self.PASSWORD, "Ada")
         self.assertEqual({k: v for k, v in self.state().items() if k != "history"}, {k: v for k, v in before.items() if k != "history"})
 
+    @unittest.skipUnless(backup.Fernet, "cryptography is not installed")
+    def test_every_change_of_an_encrypted_file_is_refused(self):
+        """Whatever its length: the encrypted text ends with no, one or two signs that fill it up."""
+        ends = set()
+        for size in (10, 26, 42):
+            data = b"c" * size
+            sealed = backup.seal(data, self.PASSWORD)
+            half = len(sealed) // 2
+            ends.add(len(sealed) - len(sealed.rstrip(b"=")))
+            self.assertEqual(backup.unseal(sealed, self.PASSWORD), data)
+            for changed in (sealed + b"x", sealed + b"=", sealed + b"\n", sealed + b"AAAA", sealed[:-4], sealed[:half] + (b"A" if sealed[half:half + 1] != b"A" else b"B") + sealed[half + 1:]):
+                with self.assertRaisesRegex(UserError, "password is wrong, or the file was changed"):
+                    backup.unseal(changed, self.PASSWORD)
+        self.assertEqual(ends, {0, 1, 2})
+
     def test_without_the_library(self):
         with mock.patch.object(backup, "Fernet", None):
             with self.assertRaises(UserError) as e:
