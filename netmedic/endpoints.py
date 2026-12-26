@@ -8,7 +8,7 @@ import re
 import time
 from urllib.parse import unquote
 
-from . import backup, daybook, devices, early, incidents, inventory, journal, linkroutes, lookroutes, notices, permissions, profile, settings, sites, system, totp, wizard
+from . import backup, bell, daybook, devices, early, incidents, inventory, journal, linkroutes, lookroutes, notices, permissions, profile, settings, sites, system, totp, wizard
 from .access import NUMBERS, SECOND
 from .core import UserError
 from .permissions import Names, allowed
@@ -79,20 +79,44 @@ def _incidents(c, rest):
 
 def _notices(c, rest):
     store, user, names, m = c.store(), c.who["name"], c.names, re.match(r"^/(\d{1,12})/ack$", rest)
+    new = lambda: bell.count(c.app, store, c.who, names, c.now)
     if c.method == "GET" and rest == "/count":
-        return notices.count(store, user, c.technical, names)
+        return new()
+    if c.method == "GET" and rest == "/matters":
+        f = {k: c.get(k) for k in ("kind", "severity", "place", "department")}
+        f.update({k: c.get(k) == "1" for k in ("unread", "open", "snoozed", "all")}, device=c.number("device"), start=c.number("from"), end=c.number("to"), page=c.number("page", 0, 0, 100000))
+        return dict(bell.search(c.app, store, c.who, names, f, c.now), now=c.now, held=bell.held(store, names, c.now), wishes=bell.wishes(c.app, user), choices=bell.choices(store, c.who, names), sites=[{"id": k, "name": v} for k, v in names.items()], **new())
+    if c.method == "POST" and rest in ("/snooze", "/wishes", "/ack"):
+        body = c.body()
+        if rest == "/ack":
+            c.need("incidents")
+            if not isinstance(body, dict) or set(body) != {"matter"}:
+                raise UserError("bad request")
+            bell.acknowledge(store, c.who, names, body["matter"], c.now)
+        elif not c.app.look.usable():
+            raise UserError(c.app.look.problem or "this cannot be saved at the moment")
+        elif rest == "/snooze":
+            bell.snooze(c.app, store, c.who, names, body, c.now)
+        else:
+            chosen = bell.wish(c.app, user, names, body)
+            return dict(new(), wishes=chosen)
+        return new()
     if c.method == "GET" and not rest:
         found = notices.search(store, user, c.technical, names, c.get("kind"), c.get("severity"), c.number("site"), c.number("device"), c.number("from"), c.number("to"), c.get("unread") == "1", c.number("page", 0, 0, 100000))
         about = store.all("SELECT id, name FROM device WHERE id IN (SELECT device FROM notice) ORDER BY name COLLATE NOCASE") if c.technical else []
-        return dict(found, now=c.now, sites=[{"id": k, "name": v} for k, v in names.items()], devices=about, **notices.count(store, user, c.technical, names))
+        return dict(found, now=c.now, sites=[{"id": k, "name": v} for k, v in names.items()], devices=about, **new())
     if c.method == "POST" and rest == "/read":
-        notices.mark(store, user, c.body(), names)
-        return notices.count(store, user, c.technical, names)
+        body = c.body()
+        if isinstance(body, dict) and "matters" in body:
+            bell.mark(store, c.who, names, body)
+        else:
+            notices.mark(store, user, body, names)
+        return new()
     if c.method == "POST" and m:
         c.need("incidents")
         c.body()
         notices.acknowledge(store, user, int(m.group(1)), c.now, names)
-        return notices.count(store, user, c.technical, names)
+        return new()
     return MISSING
 
 

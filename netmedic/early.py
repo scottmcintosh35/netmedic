@@ -306,6 +306,8 @@ class Early:
             open_now = {w["key"]: w for w in store.all("SELECT * FROM warning WHERE ended IS NULL") if w["key"].startswith(prefixes)}
             for key, f in found.items():
                 old, level = open_now.pop(key, None), f.get("level", 0)
+                if not old and self.monitor.alerts.maintenance("device:%d" % f["device"] if f.get("device") else key.partition(":")[2], now):
+                    continue                               # planned work: if it is still so afterwards, it is said then
                 values = (f["severity"], f["basis"], f["title"], f["text"], f.get("forecast"), f.get("detail"), f.get("link"), level, now)
                 if old:
                     worse = level > old["level"]

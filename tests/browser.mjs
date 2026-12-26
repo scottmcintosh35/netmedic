@@ -227,7 +227,7 @@ const links = linked && await import(process.argv[2] === "--look" ? "./browser_l
     await p.js('const t = new DataTransfer(), e = $("#d-file"); t.items.add(new File(["name;category;address;location\\nTest scanner;printer;192.0.2.200;Archive\\nTest kiosk;workstation;127.0.0.1;Entrance\\n"], "list.csv", {type: "text/csv"})); e.files = t.files; e.dispatchEvent(new Event("change", {bubbles: true}))');
     await p.until('$$("#main button").some(b => b.textContent.includes("Import now"))', "what the import would do"); await p.shot("devices-import"); await p.click("button", "Import now"); await p.until('$$("#main tbody a").some(a => a.textContent === "Test scanner")', "the imported device");
     const csv = await p.js('return await (await fetch("/api/devices/export")).text()'); has(csv, "Test scanner", "Entrance");
-    for (const name of ["Test scanner", "Test kiosk"]) { await p.go("devices"); await p.click("#main tbody a", name); await p.until(`$("#main h1").textContent === "${name}"`, name); await p.click("#main button", "Delete"); await p.click("#main button.danger", ""); await p.until('$$("#main tbody tr").length > 5', "the list again"); }
+    for (const name of ["Test scanner", "Test kiosk"]) { await p.go("devices"); await p.click("#main tbody a", name); await p.until(`$("#main h1").textContent === "${name}"`, name); await p.click(`[aria-label="More about ${name}"]`); await p.click("#main button", "Delete this device"); await p.click("#main button.danger", "Delete it with its history?"); await p.until('$$("#main tbody tr").length > 5', "the list again"); }
     must(!(await p.text()).includes("Test scanner"), "the device is still there"); return p;
   },
   async "locations: added, compared, and removed"() {
