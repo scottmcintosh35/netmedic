@@ -342,6 +342,18 @@ GLOSSARY = {
     "Webhook": ("An address on the internet or in your network that receives messages from programs.",
                 "Chat programs such as Slack, Microsoft Teams and Discord offer them. NetMedic can send its alerts there.",
                 "Send a test message from the alert settings. The answer shows whether the address is right and can be reached from the server."),
+    "Certificate": ("The proof that a website is the one that its address names.",
+                    "It is valid for a limited time, often 90 days, and has to be renewed before that. The TLS encryption of the website uses it.",
+                    "When it has expired, browsers show a warning to everybody, although the website itself works. Renew it, or check why the automatic renewal did not."),
+    "Incident": ("An outage, together with everything that failed because of it.",
+                 "If the router fails, the internet and the websites fail too. That is one incident with several affected parts, not several incidents.",
+                 "Technicians can acknowledge it, so that others know that somebody is working on it, and write down what the solution was."),
+    "Quiet hours": ("Times in which NetMedic keeps its messages back.",
+                    "The messages arrive when the quiet hours are over. The list of notifications shows everything at once, also during that time.",
+                    "If a message came late, look whether the quiet hours were on. An administrator can let messages about outages through."),
+    "Trend": ("A change that goes on in the same direction for days.",
+              "NetMedic compares the first days with the last ones. A single bad day is no trend.",
+              "A trend was observed. What may come next is an estimate and is always marked as one."),
 }
 TOPICS = [
     ("What NetMedic tests", "NetMedic runs on a server, and every test starts from that server. It shows whether the network, the internet or a service works from there. Your own computer may be connected in another way, for example over Wi-Fi, "
@@ -354,8 +366,16 @@ TOPICS = [
                          "delay, loss and name lookup cost more the worse they are. Parts that were not tested are left out and named. With any failure the score is at most 49, and at most 20 when the cable, the router or the internet is down. If too little was tested, there is no score."),
     ("Monitoring", "Monitoring is optional, and an administrator turns it on. NetMedic then tests the router, the internet, name lookup and the saved services by itself, for example every minute. The Monitoring page shows for the last hour up to the last 90 days when something was down, "
                    "for how long, and how fast it was. Something counts as down after several failed tests in a row, so that one lost answer is no alarm. A gap in a line means that nobody was watching."),
+    ("Incidents", "An incident begins when an outage is confirmed, and ends by itself when the part works again. Everything that failed for the same reason is in one incident. Technicians can acknowledge it, add notes and write down the solution. \"Recurring\" means that the same part had three or more incidents in 30 days. "
+                  "Every incident can be printed or saved as a report."),
+    ("Notifications", "The bell at the top shows what happened, whether or not a message was sent. Reading is personal: what you have read stays unread for others. Acknowledging counts for everybody. The same thing again within an hour does not make a second entry; the first one is counted."),
+    ("The calendar", "Each day has a color and a sign. Green: no interruption. Yellow: something was slow, or a new early warning appeared. Red: a confirmed outage. Gray: less than half of the day was watched, so NetMedic does not judge it. Planned maintenance does not make a day red. Choose a day to see what happened."),
+    ("Early warnings", "Some faults announce themselves: a certificate that expires soon, a connection that gets slower from day to day, a damaged cable, an outage that comes back again and again. Each warning says what it is based on. \"Read\" was taken directly from the system or the certificate, \"observed\" was seen over several days, "
+                       "and an estimate says what may happen if it goes on like this. An estimate can be wrong."),
+    ("Several locations", "Other installations of NetMedic can report to this one, once a minute. The page Locations then shows them side by side, and says whether an outage affects one location or several. If no report arrives, that is said clearly: the location may be down, or only its connection. The last known values are then marked as old."),
+    ("Devices", "Technicians keep a list of the devices in the network: what they are, where they stand, who looks after them, and what was repaired. Important devices are watched all the time, for others NetMedic notes when they were last there. A phone or laptop may sleep and look offline although nothing is wrong."),
     ("What Changed?", "NetMedic compares the network with a known good baseline, and explains every difference in plain words, the most important one first. It shows what is different, not who changed it. If nothing is different although something does not work, the reason is probably outside this server."),
-    ("Messages when something fails", "An administrator can have NetMedic send a message by email or to a chat when something stops working and when it works again. One cause makes one message: if the router fails, you are not told about everything behind it. Nothing is sent during planned maintenance."),
+    ("Messages when something fails", "An administrator can have NetMedic send a message by email or to a chat when something stops working and when it works again. One cause makes one message: if the router fails, you are not told about everything behind it. Nothing is sent during planned maintenance, and quiet hours keep messages back until they are over."),
     ("Private information", "Passwords and tokens in web addresses are never stored or shown. Reports for sharing hide public addresses, device numbers and the name of the server. You can read a report before you send it."),
 ]
 

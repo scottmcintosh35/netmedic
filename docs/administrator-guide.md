@@ -7,7 +7,13 @@ For whoever installs NetMedic and looks after it. Installation itself is in the 
 * [Accounts and permissions](#accounts-and-permissions)
 * [Saved services](#saved-services)
 * [Monitoring](#monitoring)
+* [Incidents](#incidents)
+* [Calendar](#calendar)
+* [Early warnings](#early-warnings)
 * [Baselines and What Changed?](#baselines-and-what-changed)
+* [Devices](#devices)
+* [Several locations](#several-locations)
+* [Notifications](#notifications)
 * [Alerts](#alerts)
 * [Settings](#settings)
 * [DNS policy](#dns-policy)
@@ -16,14 +22,23 @@ For whoever installs NetMedic and looks after it. Installation itself is in the 
 * [Results](#results)
 * [Health score](#health-score)
 * [Privacy and reports](#privacy-and-reports)
-* [Data and backup](#data-and-backup)
+* [Backup and restore](#backup-and-restore)
+* [System Health](#system-health)
+* [Data](#data)
 * [Upgrading](#upgrading)
 * [Troubleshooting](#troubleshooting)
 * [For developers](#for-developers)
 
 ## First steps
 
-1. Sign in with the main password. Whoever has it is the administrator.
+Sign in with the main password. Whoever has it is the administrator. After a new installation, NetMedic then opens the **setup assistant**: eight short
+steps for the name of the installation, the time zone, monitoring, important services, notifications, storage, a first baseline, and a test of all of it.
+Every step can be skipped, and everything can be changed later. An installation that was used before does not open it by itself; it is under
+**Settings → System health → Start the assistant**.
+
+Without the assistant:
+
+1. **Settings → Server**: enter a name for this installation and the time zone. Reports, the calendar and quiet hours use that zone.
 2. **Settings → Saved services**: add the website, printer, file server and VPN that people ask about most.
 3. **Settings → Accounts**: add an account for everybody else, usually as **Standard user**.
 4. **Settings → Server**: on a network without internet access, see [Isolated networks](#isolated-networks).
@@ -39,10 +54,13 @@ For whoever installs NetMedic and looks after it. Installation itself is in the 
 | Runs | their own | everybody's | everybody's |
 | Addresses of saved services, technical details | no | yes | yes |
 | Reports | standard, private details always hidden | both kinds | both kinds |
-| Monitoring page, health reports, What Changed? | yes, without addresses | yes | yes |
+| Monitoring, incidents, calendar, early warnings, locations, notifications | yes, without addresses and notes | yes | yes |
+| Health reports, What Changed? | yes, without addresses | yes | yes |
+| Acknowledging incidents, notes, solutions | no | yes | yes |
+| Devices, System Health | no | yes | yes |
 | Saving and deleting baselines | no | yes | yes |
 | All tools, captures, files, snapshots, favorites | no | yes | yes |
-| Settings, monitoring, alerts, saved services, accounts, deleting the history | no | no | yes |
+| Settings, monitoring, alerts, saved services, accounts, locations, backups, deleting the history | no | no | yes |
 
 The server checks this for every request. Simple and Advanced mode only change what is shown; they are not a permission.
 
@@ -87,11 +105,12 @@ result to everybody who may sign in. Standard users see names and times, but no 
 
 ![Monitoring: uptime, and a timeline of the interruptions](monitoring.jpg)
 
-* **What is tested.** The router (10 pings), the first internet address that answers (10 pings, or a TCP connection where ping is blocked), one name lookup, and
-  the saved services. In offline mode the internet and public names are left out.
+* **What is tested.** The router (10 pings), the first internet address that answers (10 pings, or a TCP connection where ping is blocked), one name lookup,
+  the saved services, and the [devices](#devices) that are marked as important. In offline mode the internet and public names are left out.
 * **When something is down.** After 3 failed tests in a row. The interruption then counts from the first of them, and ends with the first
   good test of at least 2 in a row. After a failure NetMedic looks again after 15 seconds instead of a full minute.
-* **When something is slow.** When the average of the last 5 tests is above a [threshold](#thresholds) for delay, jitter or packet loss.
+* **When something is slow.** When the average of the last 5 tests is above a [threshold](#thresholds) for delay, jitter or packet loss. Loss in a single
+  test is not enough, and the tests at the edges of an interruption are not counted.
 * **Uptime** is the share of the watched time without an interruption. Time in which NetMedic did not run is a gap; it counts neither
   as up nor as down. Interruptions during [maintenance](#alerts) are shown, but do not lower the uptime.
 * **Resources.** Measured in the container with 13 watched parts and a test every minute: 0.03 seconds of processor time per minute, no additional memory, and about 5 KB
@@ -118,7 +137,7 @@ running week and month can be opened at any time on the Monitoring page: as a pa
 |---|---|---|---|
 | Watch the network all the time | `monitor` | off | NetMedic then tests by itself and records the results. It needs very little processor time and traffic. |
 | Test every | `monitor_interval` | 1 minute | After a failure, NetMedic looks again sooner. Choices: `30`, `60`, `300`, `900`. |
-| What is watched | `monitor_parts` | all | In offline mode, the internet and public names are left out. Choices: `gateway`, `internet`, `dns`, `services`. |
+| What is watched | `monitor_parts` | all | In offline mode, the internet and public names are left out. Choices: `gateway`, `internet`, `dns`, `services`, `devices`. |
 | Saved services that are not watched | `monitor_skip` | none |  |
 | Down after this many failed tests in a row | `monitor_fail_after` | `3` | A higher number ignores short hiccups. 1 to 20. |
 | Working again after this many good tests in a row | `monitor_recover_after` | `2` | 1 to 20. |
@@ -131,6 +150,67 @@ running week and month can be opened at any time on the Monitoring page: as a pa
 | Keep weekly and monthly reports for (months) | `report_months` | `24` | 1 to 120. |
 
 NetMedic cleans up once an hour. **Settings → Monitoring** also shows the size of the history, and deletes it with its reports on request; baselines and settings are kept.
+
+## Incidents
+
+**Monitoring → Incidents.** NetMedic opens an incident by itself when an outage is confirmed, and notes when it began, when the part worked again, and how
+long it lasted. What failed for the same reason is one incident: if the router fails, the internet and the services behind it are its affected parts. If the
+same part fails again within ten minutes, the incident goes on.
+
+* **Acknowledge** tells the others that somebody takes care of it. **Notes** are kept with name and time. The **solution** closes it.
+* **Recurring** marks a part with three or more incidents in 30 days.
+* The search looks in names, and for technicians also in notes, solutions and technical reasons. It can be limited by state, location, part and time.
+* **Report** opens a page for printing, and saves it as a web page, text or JSON. Notes are only in it for technicians.
+
+Incidents are kept as long as the monthly reports (`report_months`), also when the detailed history has been deleted. Interruptions that were recorded
+before the update to 1.5.0 appear as incidents too.
+
+## Calendar
+
+**Monitoring → Calendar** has one color and one sign for each day:
+
+| | |
+|---|---|
+| Green | No interruption, and nothing was slow. |
+| Yellow | Something was slow, or a new early warning appeared. |
+| Red | A confirmed outage outside maintenance. |
+| Gray | Less than half of the day was watched, so NetMedic does not judge it. |
+
+Above it stand the uptime and the total downtime of the month. Choose a day to see its incidents and how fast everything was. With several locations,
+choose the location first. A day begins and ends in the chosen time zone.
+
+## Early warnings
+
+**Monitoring → Early warnings** lists signs that something may fail soon. It reads what was recorded anyway; only the certificates and the optional speed test
+need connections of their own.
+
+| | When it warns | Based on |
+|---|---|---|
+| Certificates of saved websites | 30, 14, 7, 3 and 1 day before they expire, and when they have expired | read |
+| Delay, packet loss, name lookup | when each of the last days was worse than each of the first ones, over 7 to 14 days | observed |
+| Speed of a network connection of this server | when it runs slower than usual, for example 100 instead of 1000 Mbit/s | read |
+| Transmission errors | when new ones were counted in each of the last three hours | observed |
+| Interruptions that come back | after three in seven days; it says so if most begin at the same time of day | observed |
+| Baseline | when the network differs in an important point from the last known good baseline | read |
+| Speed test, if turned on | when the last two results are less than half of the usual one | observed |
+
+Every warning says which of the two it is. If a value has been rising steadily for ten days or more, NetMedic also says when it would reach its limit. That is an
+**estimate** and is marked as one: it assumes that things go on as before, and they may not.
+
+**Hide** removes a warning from the list until it gets worse, or its reason goes and comes back.
+
+**The speed test** is off. It downloads a file for up to 8 seconds, never more than the amount that you set, and keeps nothing of it. Choose a file near you, best
+from your provider. No address is entered in advance, and NetMedic contacts none by itself.
+
+| Setting | Key | Default | |
+|---|---|---|---|
+| Look for early signs of trouble | `early` | on | Only while the network is watched. It mostly reads what was recorded anyway. |
+| What is looked at | `early_checks` | all | Choices: `certificates`, `trends`, `links`, `recurring`, `baseline`. |
+| Warn before a certificate expires | `cert_days` | all | Each step gives a new notification. Choices: `30`, `14`, `7`, `3`, `1`. |
+| Measure the speed of the internet connection at intervals | `speed_on` | off | It downloads a file for up to 8 seconds. Others may notice that on a slow line, and it counts towards a data limit. |
+| Address of a large file for the speed test | `speed_url` | empty | Best from your own provider, 10 MB or more. A public test by Cloudflare: https://speed.cloudflare.com/__down?bytes=50000000 |
+| Measure every | `speed_every` | 24 hours | Choices: `6`, `12`, `24`. |
+| Data for one speed test at most (MB) | `speed_mb` | `50` | 2 to 1000. |
 
 ## Baselines and What Changed?
 
@@ -145,9 +225,97 @@ Standard users see the result without addresses.
 Save a new baseline after every planned change. Up to 30 are kept. A baseline shows what is different, not who changed it, and it does not
 restore anything.
 
+## Devices
+
+**Devices** is a list of what is in the network: name, category, address, hardware address, location, department, notes, and a maintenance history.
+Technicians keep it.
+
+* **Add** a device by hand, or **import** a table as CSV. The page first shows what would be added and changed. The columns are `name`, `description`,
+  `category`, `address`, `mac`, `location`, `department`, `important`, `messages`, `expected days`, `expected from`, `expected to` and `notes`; only `name` is
+  needed. Many other headings are understood too, for example those of an export from NetBox. **Export** writes the same columns.
+* **First and last seen.** NetMedic sends one small message to each device every 15 minutes and notes when it was there. A device whose hardware address is known is
+  followed when its IP address changes.
+* **Important** devices are watched like services: with incidents, uptime and messages. Choose for each whether a message is sent.
+* **Expected hours.** A device that may be off at night is "off, as expected" then, and that is no outage. If it is on although it should be off, the notifications say so.
+* **Scan.** An administrator enters the networks that may be scanned, and starts a scan or lets it run at intervals. Without that, nothing is ever scanned.
+  Devices that a scan finds are "new" until somebody names or ignores them; if nobody does, they are forgotten 30 days after they were last there. After the first scan, a new device is a notification.
+
+A device that does not answer ping but is in the same network counts as there if it answers for its hardware address. A device behind a router that does not
+answer ping is "unknown", because silence proves nothing.
+
+There is no connection to NetBox in this version. A CSV export from it can be imported.
+
+| Setting | Key | Default | |
+|---|---|---|---|
+| Look which devices are there | `device_look` | Every 15 minutes | One small test message to each device in the list. Important devices are watched all the time. Choices: `0`, `15`, `60`. |
+| Networks that may be scanned for devices | `device_networks` | empty | For example 192.168.1.0/24. Only enter networks that you are responsible for: a scan sends a message to every address in them. At most 4096 addresses in each. |
+| Scan them by itself | `device_scan` | Never, only when somebody starts it | Choices: `0`, `1`, `6`, `24`. |
+| Tell when a scan finds an unknown device | `device_unknown` | on | In the notification center. |
+
+## Several locations
+
+One NetMedic can show the state of others. Each location needs its own installation; one of them is the **main NetMedic**.
+
+1. On the main NetMedic: **Locations → Add a location**. Enter a name and the address at which the other one reaches it, best one with `https://`.
+2. Copy the **connection code**. It is shown once, and it contains the key of that location: treat it like a password.
+3. On the other NetMedic: **Locations → Report to a main NetMedic**, paste the code, **Connect**. It sends a first report at once, and says so if that fails.
+
+From then on the location sends a report every minute. **Only the location opens connections**, so nothing has to be opened in its firewall; the main NetMedic has to
+be reachable from there, for example over your VPN. Do not make it reachable from the whole internet.
+
+**What the page shows.** For each location the state, a health score for the last 24 hours (the one on the home page is for the last health check), the values of the last day and week, open incidents, and when the last report arrived;
+all of them side by side; and whether an outage affects **one location or several**. If the last report is older than 3 minutes, the values are marked as old. After
+5 minutes the location is **offline**: that is an incident and a message. NetMedic cannot know whether the location itself has failed or only its connection, and says so.
+
+**How it is protected**
+
+* Every report is signed with the key (HMAC-SHA256 over location, time and content), and so is every answer. A changed, repeated or forged report is refused.
+* With `https://`, nobody can read the reports either. A certificate that you made yourself works: the connection code contains its fingerprint. After renewing such a certificate,
+  make a new code.
+* With `http://`, reports cannot be forged, but they can be read on the way. The location only uses it after you have allowed that.
+* A report holds names, states, times and numbers. It holds no addresses, no notes, no accounts and no error texts.
+* A location can only send its report. It cannot read anything from the main NetMedic, and the main one cannot start anything at the location.
+* **Make a new code** makes the old one worthless at once. **Remove** also deletes the incidents and the calendar of that location here.
+
+The clocks of the two servers may differ by 10 minutes at most. Up to 100 locations are possible. The main NetMedic keeps their incidents and
+calendar in its own history; notes and solutions that you write there stay there.
+
+| Setting | Key | Default | |
+|---|---|---|---|
+| Name of this installation | `site_name` | empty | For example Main office. It is shown on the pages and in messages. |
+| Description | `site_text` | empty | For example the address of the building. It is shown on the page Locations. |
+| Department | `site_department` | empty |  |
+| A location counts as offline after so many minutes without a report | `site_offline_after` | `5` | Each location reports once a minute. 3 to 1440. |
+| When something stops working at another location | `alert_sites` | on | Turn this off if the locations send their own messages. |
+
+## Notifications
+
+The bell at the top opens the list of everything that happened: outages, recoveries, early warnings, unknown devices, backups, summaries. It works without
+email or webhook, and holds nothing back. It can be filtered by kind, severity, location, device and date.
+
+* **Read** is personal. **Acknowledge** counts for everybody, and also acknowledges the incident that belongs to it.
+* The same thing again within an hour is counted in the first entry instead of making another one.
+* Notifications are deleted together with the detailed history.
+
+**Quiet hours** hold back email and webhook messages, for example at night and on weekends. They are sent when the quiet hours are over; a problem that began and ended
+in the meantime makes no message. You can let outages through.
+
+**Summaries** tell every morning, or every Monday, how the last day or week was: uptime, incidents, open warnings. They are off until you turn them on.
+
+| Setting | Key | Default | |
+|---|---|---|---|
+| Keep quiet at certain times | `quiet` | off | Messages then wait until the time is over. The notification center shows everything at once. |
+| From | `quiet_from` | `22:00` |  |
+| Until | `quiet_to` | `07:00` |  |
+| Also all day on Saturday and Sunday | `quiet_weekend` | off |  |
+| Send messages about outages even then | `quiet_urgent` | off | Everything else waits. |
+| Daily summary | `digest_daily` | off | In the notification center, and as a message if email or a webhook is turned on. |
+| Weekly summary, on Mondays | `digest_weekly` | off |  |
+| Time of the summaries | `digest_time` | `08:00` |  |
+
 ## Alerts
 
-**Settings → Alerts.** Alerts need monitoring to be on. Enter a channel, press **Save**, then **Send a test message**.
+**Settings → Alerts.** Alerts are messages by email or webhook. They need monitoring to be on. Enter a channel, press **Save**, then **Send a test message**.
 
 **Email.** A mail server with STARTTLS (port 587) or TLS (port 465). Without encryption no password is accepted. Changing the server or the user
 name asks for the password again.
@@ -163,11 +331,12 @@ name asks for the password again.
 | JSON | see below |
 
 ```json
-{"source": "netmedic", "version": "1.4.0", "host": "server1", "time": 1798761600.0, "title": "NetMedic: The router does not answer", "text": "...",
+{"source": "netmedic", "version": "1.5.0", "host": "server1", "time": 1798761600.0, "title": "NetMedic: The router does not answer", "text": "...",
  "events": [{"event": "problem", "kind": "down", "target": "Router", "part": "gateway", "start": 1798761540.0, "end": null, "also_affected": ["Internet"]}]}
 ```
 
-`event` is `problem`, `reminder` or `recovered`; `kind` is `down` or `slow`; times are seconds since 1970. With a **secret**, the header
+`event` is `problem`, `reminder` or `recovered`, with `kind` `down` or `slow`; or `warning`, `unknown device`, `unexpected` (a device is on although it should be off), `summary` or `test`,
+which have fields of their own. An event from another location also has `location`. Times are seconds since 1970. With a **secret**, the header
 `X-Netmedic-Signature` is `sha256=` and the HMAC-SHA256 of the body in hexadecimal. The receiver has to answer with a 2xx status; redirects are not followed.
 
 **What keeps the number of messages low**
@@ -191,6 +360,8 @@ messages** shows what was sent, what waits, and why.
 | When it works again | `alert_recovery` | on | Only for problems that a message was sent about. |
 | Wait before the first message (minutes) | `alert_after` | `0` | Problems that end sooner are recorded, but no message is sent. 0 to 1440. |
 | Messages about the same part per hour at most | `alert_max` | `4` | Keeps an unstable connection from filling your inbox. 1 to 60. |
+| When there is an early warning | `alert_warnings` | off | For example, a certificate that expires soon. |
+| When a scan finds an unknown device | `alert_devices` | off | For important devices, you choose in the list of devices. |
 | Remind while a problem lasts, every (hours) | `alert_remind` | `0` | 0 sends no reminders. 0 to 168. |
 | Send the weekly report by email | `alert_weekly` | off |  |
 | Send the monthly report by email | `alert_monthly` | off |  |
@@ -200,7 +371,7 @@ use an account that can do nothing but send. The settings page never shows the p
 
 ## Settings
 
-**Settings → Server.** The settings of [monitoring](#settings-of-the-monitoring) and [alerts](#alerts) have pages of their own. All are kept in `settings.json` in the data folder, where only changed ones are written, with the keys below.
+**Settings → Server.** The settings of [monitoring](#settings-of-the-monitoring), [alerts](#alerts), [devices](#devices), [locations](#several-locations) and [backups](#backup-and-restore) are on their own pages. All are kept in `settings.json` in the data folder, where only changed ones are written, with the keys below.
 The server checks each value; a damaged one falls back to its default.
 
 ### General
@@ -381,9 +552,51 @@ hosts. They become `PUBLIC-IP-1`, `MAC-1`, `HOST-1`, and stay the same within on
 in the standard report too, but stay in the technician report, because IT needs them. Read the preview before you share a report: no program recognizes every secret, for example in a description that
 somebody typed.
 
-## Data and backup
+## Backup and restore
 
-Everything is in the data folder: `/data` in the container (the `data` volume), or the folder given with `--data`.
+**Settings → Backup.** A backup is one file with everything that people entered: settings, saved services, devices with their maintenance history, locations, maintenance windows,
+baselines, accounts and favorites. The monitoring history with incidents, notifications and stored runs can be added. Captures and the main password are never in it.
+
+**Passwords are left out** unless you ask for them: those of accounts, the mailbox and the webhook, and the keys of locations. A backup with them must be encrypted.
+
+**Encryption** is done by the Python package [cryptography](https://cryptography.io) (scrypt and Fernet), with a password of at least 12 characters. The Docker image contains it. The
+single file needs it on the server, for example `apt install python3-cryptography`; without it everything else works, and encrypted backups say what is missing. An encrypted
+backup may have up to 200 MB. **Nobody can open it without the password**, so keep that somewhere else.
+
+**By schedule**: every day or every Monday, always without passwords. Old ones are deleted as set. If one fails, there is a notification, and NetMedic tries again within an hour.
+
+Backups are kept in the folder `backups` in the data folder. If that disk fails, they are gone too: download one from time to time, or put the folder on another disk with the environment variable
+`NETMEDIC_BACKUPS`. In `compose.yaml`:
+
+```yaml
+    environment:
+      NETMEDIC_BACKUPS: /backups
+    volumes:
+      - data:/data
+      - /mnt/other-disk/netmedic:/backups
+```
+
+**To restore**, choose a backup or upload one. NetMedic checks every file in it, refuses a damaged one or one from a newer version, and shows **what would change** before anything happens. Choose the
+parts that you want. The present state is saved as a **safety backup** first; if the restore fails half way, that is put back by itself. The last five safety backups stay on the server and cannot be
+downloaded, because they contain the passwords. After restoring a backup without passwords, the ones that are in use now are kept where they still fit; the page names what has to be entered again.
+
+| Setting | Key | Default | |
+|---|---|---|---|
+| Make a backup by itself | `backup_every` | Never | Without passwords. It is kept on this server; copy it elsewhere from time to time, or put the folder for backups on another disk. Choices: `0`, `1`, `7`. |
+| At | `backup_time` | `02:30` |  |
+| With the monitoring history | `backup_history` | off | The backup becomes much larger. |
+| How many of them are kept | `backup_keep` | `14` | The oldest are deleted. Backups that you make by hand stay. 1 to 365. |
+
+Copying the whole data folder works too: stop NetMedic first, or leave out `monitor.db`.
+
+## System Health
+
+**Settings → System health**, also for technicians, shows how NetMedic itself is: version, how long it has been running, whether monitoring works and when the last test was, size of the database, free disk
+space, the last backup, the locations, and its own errors and warnings of the last 60 days. The same errors are in the log of the container. For a check from outside, `/healthz` answers without signing in.
+
+## Data
+
+Everything is in the data folder: `/data` in the container (the `data` volume), or the folder given with `--data`. The files are readable only for the user that runs NetMedic.
 
 | File | Contents |
 |---|---|
@@ -393,26 +606,31 @@ Everything is in the data folder: `/data` in the container (the `data` volume), 
 | `favorites.json` | favorites |
 | `password` | the main password, only if NetMedic made it up |
 | `history/` | stored runs |
-| `monitor.db` | the monitoring history, its reports, and the messages (SQLite). `monitor.lock` next to it is empty. |
+| `monitor.db` | the monitoring history, incidents, notifications, devices, locations **with their keys**, reports and messages (SQLite). `monitor.lock` next to it is empty. |
+| `monitor-before-1.5.0.db` | a copy of `monitor.db` from before the upgrade, deleted after 30 days |
 | `baselines/` | known good baselines |
 | `alerts.json` | mail server, webhook and maintenance windows, **with their password and secret** |
+| `reporting.json` | the main NetMedic that this one reports to, **with the key** |
+| `setup.json` | whether the setup assistant is done |
+| `backups/` | backups |
 | `files/` | captures, logs and report files |
 | `netmedic/snapshots/` | snapshots |
-
-To back it up, stop NetMedic and copy the folder, or leave out `monitor.db` while it runs. The files are readable only for the user that runs NetMedic.
 
 In Docker the folder is a volume, so it survives restarts, updates and a new container. `docker compose down -v`, or removing the volume in Portainer,
 deletes it. If `monitor.db` is ever damaged, NetMedic keeps it under another name, begins a new one, and everything else goes on.
 
 ## Upgrading
 
-From 1.3.0, 1.2.0 or 1.1.0, nothing has to be converted. Everything that is stored stays where it is.
+From 1.4.0 or any earlier version, nothing has to be converted by hand. Everything that is stored stays where it is.
 
 1. **Portainer**: open the stack, **Pull and redeploy**, turn on **Re-pull image and redeploy**, then **Update**.
    **Compose**: `docker compose pull && docker compose up -d`.
    **Single file**: replace the file, or run `sudo sh install.sh` from the new version, and restart `netmedic web`.
 2. Reload the page in the browser and sign in with the same password as before.
-3. Optional: add accounts, services and settings, and turn on monitoring. It is off after the upgrade.
+3. What you turned on before stays on, and everything new that contacts somebody or sends something is off: speed test, scans, scheduled backups, summaries, quiet hours, other locations.
+
+At the first start NetMedic brings `monitor.db` to the new format in one step, after making a copy of it (`monitor-before-1.5.0.db`). If that fails, the old file is unchanged and the Monitoring page says why.
+The early warnings and the look at devices from the list run while monitoring is on. The image is larger than before (about 116 instead of 78 MB), because of the package for encrypted backups.
 
 What you may notice, coming from 1.2.0 or earlier:
 
@@ -420,8 +638,9 @@ What you may notice, coming from 1.2.0 or earlier:
 * `netmedic check URL` now tests exactly that page. It ends with exit code 1 when the page is missing or the server reports an error.
 * Runs that an older version showed are not taken over, because it kept them only in memory.
 
-To go back, deploy the old version again: set `NETMEDIC_VERSION` to `1.3.0`. It ignores the files of the monitoring, and they are still there when you return
-to 1.4.0. If you save settings in 1.3.0, those of the monitoring are lost and it is off afterwards; the history is not touched. In 1.2.0 accounts do not exist either, only the main password.
+To go back, deploy the old version again: set `NETMEDIC_VERSION` to `1.4.0`. Everything works there except the monitoring history: 1.4.0 says that it was written by a newer version, leaves it alone, and records nothing.
+It is complete again when you return to 1.5.0. To record in 1.4.0 meanwhile, stop NetMedic, move `monitor.db` (and `monitor.db-wal`, if there is one) elsewhere, and rename `monitor-before-1.5.0.db` to `monitor.db`; what was recorded since the upgrade is then missing.
+If you save settings in 1.4.0, those that only 1.5.0 knows are lost. In 1.3.0 there is no monitoring, and in 1.2.0 there are no accounts either, only the main password.
 
 ## Troubleshooting
 
@@ -434,8 +653,15 @@ to 1.4.0. If you save settings in 1.3.0, those of the monitoring are lost and it
 | A test is "Incomplete" | The result names what is missing. Often it is a privilege: the container needs `NET_RAW` and `NET_ADMIN`. |
 | "Not Tested" on the home page | No current result. Run the health check. Results count as current for 60 minutes, and only while the router and DNS servers stay the same. |
 | Monitoring has gaps | NetMedic was not running or was stopped then. A gap counts neither as up nor as down. |
+| "The history was written by a newer version of NetMedic" | An older version is running on the data of a newer one. Update it, or see [Upgrading](#upgrading). |
+| A location is offline, but works | Its NetMedic cannot reach the main one. Its page **Locations** says why: the address, the certificate, the clock, or a code that was replaced. |
+| "The clocks of the two servers differ" | Turn on time synchronization (NTP) on both. |
+| No early warning although something gets slower | A trend needs at least 7 days that were watched for more than half, and a clear difference between the first and the last days. |
+| "Encrypted backups need the Python package cryptography" | Install it on the server (`apt install python3-cryptography`, `dnf install python3-cryptography`), or use the Docker image. |
+| A phone or laptop is often "offline" | It sleeps. Do not mark it as important, or enter its expected hours. |
+| Times are wrong by some hours | Choose the time zone under **Settings → Server**. With Python 3.8, which knows no time zones, the zone of the server (`TZ`) is used. |
 | "Another NetMedic already watches with this data folder" | Two of them use the same folder. Stop one, or give it a folder of its own. |
-| An interruption, but no message | Open **Settings → Alerts → Recent messages**. Otherwise it was maintenance, had a reported cause, was over before the waiting time, or the limit per hour was reached. |
+| An interruption, but no message | Open **Settings → Alerts → Recent messages**. Otherwise it was maintenance or a quiet hour, had a reported cause, was over before the waiting time, or the limit per hour was reached. |
 | Many short interruptions of one service | Raise **Down after this many failed tests in a row**, or the time limit of that service. |
 | Everything changed in "What Changed?" | The baseline is from another server or from before a planned change. Save a new one. |
 | Healthy here, but a user has a problem | NetMedic tests from its server. Check the Wi-Fi, cable, VPN program and browser of that user. |
@@ -445,7 +671,7 @@ to 1.4.0. If you save settings in 1.3.0, those of the monitoring are lost and it
 
 ## For developers
 
-Python 3.8 or later and the standard library, nothing else. The browser part is plain ES modules without a build step.
+Python 3.8 or later and the standard library, nothing else; `cryptography` is optional and only used for encrypted backups. The browser part is plain ES modules without a build step.
 
 | Module | Job |
 |---|---|
@@ -457,9 +683,13 @@ Python 3.8 or later and the standard library, nothing else. The browser part is 
 | `profiles.py`, `settings.py`, `permissions.py` | services, settings, accounts |
 | `monitoring.py`, `store.py` | testing at intervals, deciding what is down, the SQLite file |
 | `alerts.py` | what is worth a message, maintenance, email and webhook |
+| `incidents.py`, `daybook.py`, `notices.py` | incidents, calendar, notifications with quiet hours and summaries |
+| `early.py` | early warnings and the speed test |
+| `devices.py`, `sites.py` | device list and scans, other locations and their signed reports |
+| `backup.py`, `journal.py`, `system.py`, `wizard.py` | backups, own errors, System Health, setup assistant |
 | `summaries.py`, `baselines.py`, `localtime.py` | health reports, What Changed?, time zones |
 | `privacy.py`, `reports.py`, `history.py` | removing secrets, reports, stored runs |
-| `web.py` | the server; it runs every test as a separate process |
-| `webui/` | the page: `dashboard.js`, `simple.js`, `advanced.js`, `results.js`, `reports.js`, `settings.js`, `monitor.js`, `changes.js`, `watching.js`, `help.js` and shared parts |
+| `web.py`, `endpoints.py` | the server, which runs every test as a separate process; the addresses of the pages of 1.5.0 |
+| `webui/` | the page: `dashboard.js`, `simple.js`, `advanced.js`, `results.js`, `reports.js`, `settings.js`, `monitor.js`, `changes.js`, `watching.js`, `incidents.js`, `calendar.js`, `warnings.js`, `notices.js`, `devices.js`, `sites.js`, `system.js`, `setup.js`, `help.js` and shared parts |
 
 To add an explanation, add its code to `explanations.py`; a test fails for a code without one.

@@ -298,7 +298,8 @@ class Access(Base):
     def test_help(self):
         d = self.get("/api/help", self.sam)
         words = "IP Address, DNS, DHCP, Gateway, Subnet, Router, Switch, Firewall, Port, Latency, Jitter, Packet Loss, Bandwidth, Throughput, MTU, TCP, UDP, TLS, VPN, VLAN, MAC Address".split(", ")
-        self.assertEqual({g["word"] for g in d["glossary"]}, set(words) | {"Availability", "Known good baseline", "Maintenance window", "Webhook"})
+        self.assertEqual({g["word"] for g in d["glossary"]}, set(words) | {"Availability", "Known good baseline", "Maintenance window", "Webhook", "Certificate", "Incident", "Quiet hours", "Trend"})
+        self.assertLessEqual({"Incidents", "Notifications", "The calendar", "Early warnings", "Several locations", "Devices"}, {t["title"] for t in d["topics"]})
         self.assertNotIn("tools", d)
         self.assertGreater(len(self.get("/api/help", self.toni)["tools"]), 30)
 
