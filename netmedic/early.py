@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from . import journal, kernel, localtime, notices, probe, profiles, reports, settings, workflows
 from .cmd_app import http_error, tls_inspect
 from .core import VERSION, UserError
+from .timelimit import Whole
 
 EVERY = {"links": 300, "history": 3600, "certificates": 6 * 3600, "baseline": 6 * 3600}
 TECHNICAL = ("links", "baseline", "port", "health")          # kinds that standard users do not see
@@ -65,7 +66,7 @@ def download(url, seconds, limit):
     u, start = urlsplit(url), time.perf_counter()
     try:
         con = http.client.HTTPSConnection(u.hostname, u.port, timeout=10, context=ssl.create_default_context()) if u.scheme.lower() == "https" else http.client.HTTPConnection(u.hostname, u.port, timeout=10)
-        try:
+        with Whole(con, seconds + 30):
             con.request("GET", (u.path or "/") + ("?" + u.query if u.query else ""), headers={"User-Agent": "netmedic/%s" % VERSION, "Accept": "*/*", "Cache-Control": "no-cache"})
             r = con.getresponse()
             if r.status != 200:
@@ -79,8 +80,6 @@ def download(url, seconds, limit):
                 if mark is None and time.perf_counter() - began >= 1:          # the first second is slower: the connection finds its speed
                     mark, early = time.perf_counter(), total
             end = time.perf_counter()
-        finally:
-            con.close()
     except (OSError, http.client.HTTPException) as e:
         raise UserError(http_error(e))
     took, size = (end - mark, total - early) if mark and end - mark >= 1 else (end - began, total)

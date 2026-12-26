@@ -19,6 +19,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from . import ldap
 from .core import UserError
 from .settings import web_url
+from .timelimit import Whole
 
 KINDS = [("entra", "Microsoft Entra ID"), ("other", "Another provider, such as Keycloak, Authentik or Google")]
 EMPTY = {"on": False, "kind": "entra", "label": "", "issuer": "", "client": "", "secret": "", "address": "", "claim": "groups", "groups": [], "hours": 8, "ca": ""}
@@ -123,13 +124,12 @@ def fetch(c, url, form=None, headers=None):
     if form is not None:
         head["Content-Type"] = "application/x-www-form-urlencoded"
     try:
-        con.request("GET" if form is None else "POST", (u.path or "/") + ("?" + u.query if u.query else ""), None if form is None else urlencode(form), head)
-        r = con.getresponse()
-        body = r.read(MAX_ANSWER + 1)
+        with Whole(con, 30):
+            con.request("GET" if form is None else "POST", (u.path or "/") + ("?" + u.query if u.query else ""), None if form is None else urlencode(form), head)
+            r = con.getresponse()
+            body = r.read(MAX_ANSWER + 1)
     except (OSError, http.client.HTTPException) as e:
         raise UserError("%s: %s" % (u.hostname, ldap.why_not(e) if isinstance(e, OSError) else "it sent something that is not a web page"))
-    finally:
-        con.close()
     try:
         got = json.loads(body.decode("utf-8")) if len(body) <= MAX_ANSWER else None
     except ValueError:

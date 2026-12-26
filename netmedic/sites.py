@@ -29,6 +29,7 @@ from .parts import ORDER, plain
 from .reports import when
 from .settings import web_url, write_json
 from .store import stored
+from .timelimit import Whole
 from .uptime import availability, share
 
 EVERY = 60                                             # seconds between two reports
@@ -390,13 +391,12 @@ class Sites:
                 con.close()
                 raise UserError("the certificate of the main NetMedic is not the one in the connection code. If it was renewed, make a new code there")
         try:
-            con.request("POST", u.path.rstrip("/") + "/api/sites/report", body, {"Content-Type": "application/json", "User-Agent": "netmedic", "X-Netmedic": "1", "X-Netmedic-Site": str(c["id"]), "X-Netmedic-Time": stamp, "X-Netmedic-Signature": sign(c["key"], "report", c["id"], stamp, body)})
-            r = con.getresponse()
-            status, answer, signature = r.status, r.read(65536), r.getheader("X-Netmedic-Signature", "")
+            with Whole(con, 60):
+                con.request("POST", u.path.rstrip("/") + "/api/sites/report", body, {"Content-Type": "application/json", "User-Agent": "netmedic", "X-Netmedic": "1", "X-Netmedic-Site": str(c["id"]), "X-Netmedic-Time": stamp, "X-Netmedic-Signature": sign(c["key"], "report", c["id"], stamp, body)})
+                r = con.getresponse()
+                status, answer, signature = r.status, r.read(65536), r.getheader("X-Netmedic-Signature", "")
         except http.client.HTTPException:
             raise UserError("there is no web server at the address of the main NetMedic")
-        finally:
-            con.close()
         if status == 401:
             raise UserError("the main NetMedic does not accept this connection code any more. Make a new one there")
         if not genuine(c["key"], "answer", c["id"], stamp, answer, signature):

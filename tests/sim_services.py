@@ -19,6 +19,7 @@ class Site:
 
     def __init__(self, port=0):
         self.asked, self.down, self.lock = [], None, threading.RLock()          # down: a status that every request gets, as in an outage
+        self.spoil = None                                  # a way to answer wrongly: see spoiled()
         site = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -34,11 +35,33 @@ class Site:
                     self.close_connection = True
                     return self.connection.shutdown(socket.SHUT_RDWR)
                 data = b"" if answer is None else answer if isinstance(answer, bytes) else json.dumps(answer).encode()
+                if site.spoil:
+                    return self.spoiled(site.spoil, data)
                 self.send_response(status)
                 for k, v in dict({"Content-Type": "application/json", "Content-Length": str(len(data))}, **more).items():
                     self.send_header(k, v)
                 self.end_headers()
                 self.wfile.write(data)
+
+            def spoiled(self, how, data):
+                """hangs, drips, breaks off, or sends something else: (status, headers, bytes)."""
+                self.close_connection = True
+                if how == "hangs":
+                    return time.sleep(3)
+                status, more, wrong = how if isinstance(how, tuple) else (200, {}, data)
+                self.send_response(status)
+                for k, v in dict({"Content-Type": "application/json", "Content-Length": str(len(wrong) + 500 * (how in ("drips", "breaks off")))}, **more).items():
+                    self.send_header(k, v)
+                self.end_headers()
+                try:
+                    if how == "breaks off":
+                        return self.wfile.write(wrong[:len(wrong) // 2])
+                    for n in range(40 if how == "drips" else 0):
+                        self.wfile.write(b" ")
+                        time.sleep(0.15)
+                    self.wfile.write(wrong)
+                except OSError:
+                    pass
 
             do_GET = do_POST = do_PATCH = do_DELETE = do_PUT = handle_one
 

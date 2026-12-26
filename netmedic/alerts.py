@@ -29,6 +29,7 @@ from .parts import ORDER, plain
 from .privacy import safe_text
 from .reports import when
 from .settings import host_name, web_url, write_json
+from .timelimit import Whole
 
 FORMATS = [("json", "JSON, for a program of your own"), ("text", "Slack, Mattermost or Google Chat"), ("discord", "Discord"), ("teams", "Microsoft Teams (workflow)"), ("plain", "Plain text, for example ntfy")]
 SECURITY = [("starttls", "STARTTLS (usually port 587)"), ("tls", "TLS (usually port 465)"), ("none", "None (only inside your own network)")]
@@ -236,7 +237,7 @@ def send_email(c, title, body, report=None):
         server = smtplib.SMTP_SSL(c["host"], c["port"], local_hostname=name, timeout=TIMEOUT, context=_context(c["verify"]))
     else:
         server = smtplib.SMTP(c["host"], c["port"], local_hostname=name, timeout=TIMEOUT)
-    with server:
+    with Whole(server, 8 * TIMEOUT), server:
         if c["security"] == "starttls":
             server.starttls(context=_context(c["verify"]))
         if c["user"]:
@@ -253,11 +254,9 @@ def send_webhook(c, title, body, facts, host):
     if c["format"] == "plain":
         head["Title"] = title.encode("ascii", "replace").decode()
     con = http.client.HTTPSConnection(u.hostname, u.port, timeout=TIMEOUT, context=_context(c["verify"])) if u.scheme.lower() == "https" else http.client.HTTPConnection(u.hostname, u.port, timeout=TIMEOUT)
-    try:
+    with Whole(con, 3 * TIMEOUT):
         con.request("POST", (u.path or "/") + ("?" + u.query if u.query else ""), data, head)
         status = con.getresponse().status
-    finally:
-        con.close()
     if not 200 <= status < 300:                            # a redirect is not followed: it could lead anywhere
         raise UserError("the receiver answered with status %d" % status)
 

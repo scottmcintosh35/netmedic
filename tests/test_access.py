@@ -4,6 +4,8 @@ import http.client
 import json
 import os
 import re
+import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -304,6 +306,30 @@ class Access(Base):
         self.assertGreater(len(self.get("/api/help", self.toni)["tools"]), 30)
 
 
+class Deleted(unittest.TestCase):
+    def test_at_the_moment_it_ends(self):
+        """A check could be deleted between its end and the moment its result was stored. Until 1.7.0 it was then written all the same, and was back after a restart."""
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ):
+            app = web.App("long enough password", d)
+            self.addCleanup(app.links.stop)
+            begun, go = threading.Event(), threading.Event()
+            finished = app.finished
+
+            def late(job):
+                begun.set()
+                go.wait(10)
+                finished(job)
+            app.finished = late
+            who = {"name": "Ada", "role": "admin"}
+            with mock.patch.object(web, "allowed", lambda *a: True), mock.patch.object(web.sys, "argv", [web.__file__.replace("web.py", "__main__.py")]):
+                job = app._launch(who, command="ip", argv=["ip"], env={}, saved=None, folder=d, values={})
+            self.assertTrue(begun.wait(20))
+            app.forget(job)
+            go.set()
+            time.sleep(0.2)
+            self.assertEqual((os.listdir(os.path.join(d, "history")), app.jobs), ([], {}))
+
+
 class Restart(Base):
     """What was there before is still there after an update or a restart."""
 
@@ -363,14 +389,13 @@ class Pieces(unittest.TestCase):
             self.assertFalse(permissions.allowed("nobody", what))
 
     def test_a_test_that_takes_too_long_is_incomplete(self):
-        import tempfile
         ended = []
         with tempfile.TemporaryDirectory() as d, mock.patch("sys.argv", [os.path.join(ROOT, "netmedic", "__main__.py")]):
             job = web.Job.new("ping", ["ping", "127.0.0.1", "-c", "0"], {}, None, d, {}, "x", on_end=ended.append)
             job.follow()
             time.sleep(2)
             job.stop(timed_out=True)
-            for _ in range(100):
+            for _ in range(200):                           # it is asked politely for 12 seconds, and on a busy computer the first request can get lost
                 if ended:
                     break
                 time.sleep(0.1)
@@ -378,7 +403,6 @@ class Pieces(unittest.TestCase):
 
     def test_old_results_do_not_describe_a_new_network(self):
         """The home page forgets a result when the router or DNS server has changed, or when it is too old."""
-        import tempfile
         old = {k: os.environ.get(k) for k in ("NETMEDIC_DATA", "XDG_STATE_HOME")}
         self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v) for k, v in old.items()])
         net = {"gateway": "192.0.2.1", "gateway_iface": "eth0", "dns": ["192.0.2.53"], "links": []}
@@ -403,7 +427,6 @@ class Pieces(unittest.TestCase):
                     self.assertEqual((gateway(s), s["overall"], s["server"]), ("untested", "untested", None))
 
     def test_damaged_accounts_let_nobody_in(self):
-        import tempfile
         for text in ("", "{", "7", '[{"name": "x"}]', '[{"name": "x", "role": "administrator", "hash": "", "salt": "", "rounds": 1}]'):
             with tempfile.TemporaryDirectory() as d:
                 with open(d + "/accounts.json", "w") as f:

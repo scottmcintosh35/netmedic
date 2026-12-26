@@ -331,7 +331,7 @@ class App:
         os.makedirs(self.folder, mode=0o700, exist_ok=True)
         os.environ["NETMEDIC_DATA"] = data             # and they read the settings and saved services here
         self.jobs = {}
-        self.lock = threading.Lock()
+        self.lock, self.saving = threading.Lock(), threading.Lock()          # who needs both takes saving first
         self.commands = describe_commands()
         self.favorites = self._load_favorites()
         self.access, self.log = Access(data), accesslog.AccessLog(data)
@@ -384,7 +384,9 @@ class App:
         return job.events
 
     def finished(self, job):
-        if self.history.finish(job.record(), job.events):
+        with self.saving:                              # somebody may delete it as soon as it has ended: then it must not be written any more
+            kept = self.jobs.get(job.id) is job and self.history.finish(job.record(), job.events)
+        if kept:
             with self.lock:                            # keep the output of the latest runs in memory, read the others from disk
                 mine = sorted((j for j in self.jobs.values() if j.ended and j.process and j.events is not None and not getattr(j, "stored", False)), key=lambda j: -j.started)
                 for old in mine[KEEP_JOBS:]:
@@ -393,7 +395,7 @@ class App:
     def clean_up(self):
         """Apply the settings for how long runs and files are kept."""
         s = settings.current()
-        with self.lock:
+        with self.saving, self.lock:
             for j in self.history.too_old(list(self.jobs.values())):
                 self.history.delete(j.id)
                 self.jobs.pop(j.id, None)
@@ -412,7 +414,7 @@ class App:
     def forget(self, job):
         if not job.ended:
             raise UserError("stop the test first")
-        with self.lock:
+        with self.saving, self.lock:
             self.history.delete(job.id)
             self.jobs.pop(job.id, None)
 
