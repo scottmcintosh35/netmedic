@@ -39,7 +39,7 @@ from .permissions import MAIN, allowed
 from .privacy import HIDDEN, display_target, safe_text, safe_values
 from .wizard import Wizard
 
-SCRIPTS = ["app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "importer"]
+SCRIPTS = ["app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "importer", "tickets"]
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
 ASSETS.update({"/%s.js" % n: (n + ".js", "text/javascript; charset=utf-8") for n in SCRIPTS})
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "

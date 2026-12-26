@@ -3,6 +3,7 @@ import {ago, api, button, can, choose, duration, errorLine, h, monitorTabs, page
 import {extend, stateLine} from "/connections.js";
 import {icon} from "/icons.js";
 import {importTable, pairTable} from "/importer.js";
+import {ticketBox} from "/tickets.js";
 
 const outside = (href, text) => h("a", {class: "button", href, target: "_blank", rel: "noopener noreferrer"}, icon("arrow", 18), h("span", null, text));
 export const levelBadge = p => h("span", {class: "badge " + (p.end ? "healthy" : p.status === "untested" ? "" : p.status)}, statusIcon(p.end ? "healthy" : p.status, 16), p.level);
@@ -43,7 +44,7 @@ function one(main, id) {
   const error = errorLine(), head = h("div", {class: "pagehead"}, h("h1", null, "Problem")), box = h("section", {class: "panel verdictbox"}, h("p", {class: "dim"}, "Loading…")), said = h("div"), text = h("textarea", {id: "z-ack", rows: 2, maxLength: 1500, "aria-describedby": "z-ack-help"}), send = h("button", {class: "primary"}, "Acknowledge in Zabbix");
   const form = h("form", {class: "stack tight", hidden: true}, h("div", {class: "field wide"}, h("label", {htmlFor: "z-ack"}, "What do you do about it?"), text, h("small", {id: "z-ack-help"}, "Zabbix shows this text with your name. The problem stays open there until its measurements are good again.")), h("div", {class: "row"}, send)), notes = h("section", {class: "panel"}, h("h2", null, "Notes in Zabbix"), said, form);
   let known = "";
-  main.append(h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/zabbix"}, icon("back", 16), "All problems in Zabbix")), head, error, box, notes);
+  main.append(h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/zabbix"}, icon("back", 16), "All problems in Zabbix")), head, error, box, ticketBox("zabbix", id) || "", notes);
   form.addEventListener("submit", async ev => { ev.preventDefault(); send.disabled = true; error.textContent = ""; try { draw(await api("/api/zabbix/" + id, {body: {acknowledge: text.value}})); text.value = ""; say("Sent to Zabbix"); } catch (e) { error.textContent = e.message; } send.disabled = false; });
   function draw(d) {
     const p = d.problem, target = p.host_data.address || "", now = JSON.stringify(d.problem) + Math.floor(d.now / 60);

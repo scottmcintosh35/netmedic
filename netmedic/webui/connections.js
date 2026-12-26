@@ -18,6 +18,27 @@ export const stateBadge = x => h("span", {class: "badge " + (x.status === "untes
 /** When it last worked, and what is wrong if it does not. */
 export const stateLine = (x, now) => h("div", {class: "stack tight"}, h("div", {class: "row"}, stateBadge(x), x.worked ? h("span", {class: "dim", title: when(x.worked)}, `${x.id === "traps" ? "Last message" : "Last successful"}: ${ago(x.worked, now)}`) : x.on && x.status !== "healthy" ? h("span", {class: "dim"}, "It has not worked yet") : null), x.error && h("p", {class: "error"}, x.error));
 
+/** Rules, one below the other: a condition, and what it sets. */
+function rules(f, id, read) {
+  const box = h("div", {class: "stack"}), rows = [], c = f.choices, name = Object.fromEntries(c.by);
+  const lists = ["place", "department"].map(k => h("datalist", {id: `${id}-${k}`}, c[k].map(([v]) => h("option", {value: v})))), more = ["priority", "category"].map(k => h("datalist", {id: `${id}-${k}`}, c[k].map(([v]) => h("option", {value: v}))));
+  const labelled = (text, e) => h("label", {class: "field"}, h("span", null, text), e);
+  function add(r) {
+    const by = h("select", null, c.by.map(([k, t]) => h("option", {value: k, selected: k === r.by}, t))), is = h("span"), agent = h("select", null, [["", "No change"], ...c.agent].map(([k, t]) => h("option", {value: k, selected: k === r.agent}, t))), priority = h("input", {value: r.priority, maxLength: 200, placeholder: "No change"}), category = h("input", {value: r.category, maxLength: 200, placeholder: "No change"}), row = {};
+    priority.setAttribute("list", `${id}-priority`); category.setAttribute("list", `${id}-category`);
+    let what;
+    const sync = now => { what = by.value === "kind" ? h("select", {"aria-label": name.kind}, c.kind.map(([k, t]) => h("option", {value: k, selected: k === now}, t))) : h("input", {value: now, maxLength: 200, "aria-label": name[by.value]}); if (by.value !== "kind") what.setAttribute("list", `${id}-${by.value}`); is.replaceChildren(what); };
+    by.addEventListener("change", () => sync("")); sync(r.is);
+    row.read = () => ({by: by.value, is: what.value.trim(), agent: agent.value, priority: priority.value.trim(), category: category.value.trim()});
+    row.box = h("div", {class: "inset stack", role: "group", "aria-label": "Rule"}, h("div", {class: "fields"}, labelled("If the", by), labelled("is", is), labelled("Assigned to", agent), labelled("Priority", priority), labelled("Category", category)), h("div", {class: "row"}, button("Remove this rule", null, () => { rows.splice(rows.indexOf(row), 1); row.box.remove(); })));
+    rows.push(row); box.append(row.box);
+    return by;
+  }
+  f.value.forEach(add);
+  read[f.key] = () => rows.map(r => r.read());
+  return h("div", {class: "field wide", id}, h("b", null, f.label), h("small", null, f.help), box, lists, more, h("div", {class: "row"}, button("Add a rule", "plus", () => add({by: "place", is: "", agent: "", priority: "", category: ""}).focus())));
+}
+
 /** The fields of a connection. Returns {groups: elements, read: () => values}. devices: [[id, name]] for lists of devices. */
 export function fieldsForm(d, devices = [], after = {}) {
   const read = {};
@@ -36,6 +57,16 @@ export function fieldsForm(d, devices = [], after = {}) {
     if (f.kind === "many") return list(f, id);
     if (f.kind === "numbers") return many(f, id);
     if (f.kind === "choice") { const [e, box] = choose(id, f.label, f.choices.map(([v, t]) => [String(v), t]), String(f.value), f.help); read[f.key] = () => (f.choices.find(([v]) => String(v) === e.value) || [f.value])[0]; return box; }
+    if (f.kind === "pick" && f.free) {
+      const [e, box] = input(id, f.label, f.value, f.help, {maxLength: 200}); e.setAttribute("list", id + "-list"); box.append(h("datalist", {id: id + "-list"}, f.choices.map(([v]) => h("option", {value: v})))); read[f.key] = () => e.value.trim(); return box;
+    }
+    if (f.kind === "pick") { const [e, box] = choose(id, f.label, [["", f.choices.length ? "Not chosen" : "Nothing to choose from yet"], ...(f.value && !f.choices.some(([v]) => v === f.value) ? [[f.value, f.value]] : []), ...f.choices], f.value, f.help); read[f.key] = () => e.value; return box; }
+    if (f.kind === "picks") {
+      const all = [...f.choices, ...f.value.filter(v => !f.choices.some(([k]) => k === v)).map(v => [v, v])], boxes = all.map(([k, t]) => [k, h("input", {type: "checkbox", checked: f.value.includes(k), onchange: () => count()}), t]), text = h("summary"), chosen = () => boxes.filter(b => b[1].checked).map(b => b[0]), count = () => { text.textContent = `${f.label}: ${chosen().length ? chosen().length + " chosen" : "none"}`; };
+      read[f.key] = chosen; count();
+      return h("details", {class: "wide", id}, text, all.length ? h("div", {class: "checks scroll tall"}, boxes.map(([, e, t]) => h("label", {class: "plaincheck"}, e, t))) : h("p", {class: "dim"}, "There is nothing to choose from yet."), f.help && h("small", null, f.help));
+    }
+    if (f.kind === "rules") return rules(f, id, read);
     if (f.kind === "secret") {
       const [e, box] = input(id, f.label, "", f.help, {type: "password", autocomplete: "new-password", maxLength: 1000, placeholder: f.set ? "Stored. Leave it empty to keep it." : ""}), drop = h("input", {type: "checkbox", onchange: () => { e.disabled = drop.checked; }});
       if (f.set) box.append(h("label", {class: "plaincheck small"}, drop, "Delete the stored one"));

@@ -6,6 +6,7 @@ follow its public documentation. Every token and password here is made up.
 import http.server
 import json
 import re
+import socket
 import socketserver
 import struct
 import threading
@@ -29,6 +30,9 @@ class Site:
                 with site.lock:
                     site.asked.append((self.command, u.path, parse_qs(u.query, keep_blank_values=True), dict(self.headers), body))
                     status, answer, more = (site.down, {"error": "down"}, {}) if site.down else site.answer(self.command, u.path, parse_qs(u.query, keep_blank_values=True), self.headers, body)
+                if status == 0:                            # the connection breaks after the request has been carried out
+                    self.close_connection = True
+                    return self.connection.shutdown(socket.SHUT_RDWR)
                 data = b"" if answer is None else answer if isinstance(answer, bytes) else json.dumps(answer).encode()
                 self.send_response(status)
                 for k, v in dict({"Content-Type": "application/json", "Content-Length": str(len(data))}, **more).items():
@@ -369,3 +373,97 @@ class NetBox(Site):
         self.stamp += 1
         x["last_updated"] = "2026-01-02T03:05:%09.6fZ" % (self.stamp / 1000.0)
         return None
+
+
+class Desk(Site):
+    """Zoho Desk and the server that gives access to it, as their documentation describes them."""
+    CLIENT, SECRET, CODE = "1000.TESTCLIENT", "test-secret-of-the-client", "1000.test-one-time-code"
+    ORG, IT, SALES, ADA, BOB = "60001", "70001", "70002", "80001", "80002"
+
+    def __init__(self, port=0):
+        self.codes, self.refresh, self.tokens, self.tickets, self.comments, self.files, self.next, self.wait, self.broken, self.refuse, self.scopes, self.given = {self.CODE}, set(), {}, {}, [], [], 1000, None, 0, None, {"tickets", "basic", "agents"}, 0
+        super().__init__(port)                             # wait: seconds that every request is told to wait; broken: how many tickets are made while the connection breaks; refuse: (status, errorCode, fields)
+
+    def _token(self, form):
+        get = lambda k: (form.get(k) or [""])[0]
+        if get("client_id") != self.CLIENT:
+            return 200, {"error": "invalid_client"}, {}
+        if get("client_secret") != self.SECRET:
+            return 200, {"error": "invalid_client_secret"}, {}
+        self.given += 1
+        token, out = "1000.test-access-%d" % self.given, {"api_domain": "https://www.zohoapis.example", "token_type": "Bearer", "expires_in": 3600}
+        if get("grant_type") == "authorization_code":
+            if get("code") not in self.codes:
+                return 200, {"error": "invalid_code"}, {}
+            self.codes.discard(get("code"))
+            out["refresh_token"] = "1000.test-refresh-%d" % self.given
+            self.refresh.add(out["refresh_token"])
+        elif get("refresh_token") not in self.refresh:
+            return 200, {"error": "invalid_code"}, {}
+        self.tokens[token] = time.time() + 3600
+        return 200, dict(out, access_token=token), {}
+
+    def error(self, status, code, message, **more):
+        return status, dict({"errorCode": code, "message": message}, **more), {}
+
+    def answer(self, method, path, query, headers, body):
+        if path == "/oauth/v2/token" and method == "POST":
+            return self._token(parse_qs(body.decode()))
+        if not path.startswith("/api/v1/"):
+            return self.error(404, "URL_NOT_FOUND", "The URL given is wrong")
+        if self.wait is not None:
+            return 429, {"errorCode": "THRESHOLD_EXCEEDED", "message": "You have exceeded the number of requests"}, {"Retry-After": str(self.wait)}
+        kind, _, token = (headers.get("Authorization") or "").partition(" ")
+        if kind != "Zoho-oauthtoken" or self.tokens.get(token, 0) < time.time():
+            return self.error(401, "INVALID_OAUTH", "The OAuth Token you provided is invalid.")
+        path, get = path[7:], lambda k, d="": (query.get(k) or [d])[0]
+        if path == "/organizations":
+            return 200, {"data": [{"id": int(self.ORG), "companyName": "Example Company", "portalName": "example", "isDefault": True}]}, {}
+        if headers.get("orgId") != self.ORG:
+            return self.error(403, "OAUTH_ORG_MISMATCH", "The organization and the token do not match")
+        if self.refuse and method == "POST":
+            return self.error(self.refuse[0], self.refuse[1], "The data is invalid", errors=[{"fieldName": "/" + f, "errorType": "invalid"} for f in self.refuse[2]])
+        if path == "/departments":
+            return 200, {"data": [{"id": self.IT, "name": "IT support", "isDefault": True}, {"id": self.SALES, "name": "Sales"}]}, {}
+        if path == "/agents":
+            return (200, {"data": [{"id": self.ADA, "firstName": "Ada", "lastName": "Example", "emailId": "ada@example.com"}, {"id": self.BOB, "firstName": "", "lastName": "Bob", "emailId": "bob@example.com"}]}, {}) if "agents" in self.scopes else self.error(403, "SCOPE_MISMATCH", "No scope")
+        if path == "/organizationFields":
+            return 200, {"data": [{"apiName": "priority", "allowedValues": [{"value": v} for v in ("-None-", "High", "Medium", "Low")]}, {"apiName": "category", "allowedValues": [{"value": v} for v in ("Network", "Hardware")]}]}, {}
+        if path == "/tickets" and method == "POST":
+            return self._make(json.loads(body))
+        if path == "/tickets":
+            return 200, {"data": sorted(self.tickets.values(), key=lambda t: -int(t["id"]))[:int(get("limit", "10"))]}, {}
+        if path == "/tickets/search":
+            found = [t for t in self.tickets.values() if t["ticketNumber"] == get("ticketNumber")]
+            return (200, {"data": found, "count": len(found)}, {}) if found else (204, None, {})
+        m = re.match(r"^/tickets/(\d+)(/comments|/attachments)?$", path)
+        t = m and self.tickets.get(m.group(1))
+        if not t:
+            return self.error(404, "URL_NOT_FOUND", "The URL given is wrong")
+        if method == "GET" and not m.group(2):
+            agent = {self.ADA: {"id": self.ADA, "firstName": "Ada", "lastName": "Example"}, self.BOB: {"id": self.BOB, "firstName": "", "lastName": "Bob"}}.get(t["assigneeId"])
+            return 200, dict(t, assignee=agent), {}
+        if method == "POST" and m.group(2) == "/comments":
+            self.comments.append((t["id"], json.loads(body)))
+            return 200, {"id": str(len(self.comments))}, {}
+        if method == "POST" and m.group(2) == "/attachments":
+            self.files.append((t["id"], get("isPublic"), headers.get("Content-Type"), body))
+            return 200, {"id": str(len(self.files)), "name": "file"}, {}
+        raise AssertionError("NetMedic must never do this: %s %s" % (method, path))
+
+    def _make(self, d):
+        if not d.get("subject") or d.get("departmentId") not in (self.IT, self.SALES) or not (d.get("contact") or {}).get("email"):
+            return self.error(422, "INVALID_DATA", "The data is invalid", errors=[{"fieldName": "/subject", "errorType": "missing"}])
+        self.next += 1
+        now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+        t = dict(d, id=str(9000000 + self.next), ticketNumber=str(self.next), webUrl="%s/support/example/ShowHomePage.do#Cases/dv/%d" % (self.url, 9000000 + self.next), status="Open", statusType="Open", priority=d.get("priority"), assigneeId=d.get("assigneeId"), createdTime=now, modifiedTime=now, closedTime=None)
+        self.tickets[t["id"]] = t
+        if self.broken:
+            self.broken -= 1
+            return 0, None, {}
+        return 200, t, {}
+
+    def change(self, number, **more):
+        """Somebody works on a ticket in Zoho Desk."""
+        t = next(t for t in self.tickets.values() if t["ticketNumber"] == str(number))
+        t.update(more, modifiedTime=time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()))

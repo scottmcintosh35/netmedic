@@ -50,8 +50,8 @@ function one(main, id) {
   function option(o) {
     const card = (...inside) => h("div", {class: "inset stack"}, h("div", null, h("h3", null, o.label), h("p", {class: "dim"}, o.text)), ...inside);
     if (o.do === "create") return card(create(o.form));
-    if (o.do === "link") { const e = h("select", {id: "nb-link", "aria-label": "Entry in NetBox"}, o.choices.map(([k, t]) => h("option", {value: k}, t))); return card(o.choices.length ? h("div", {class: "row"}, e, button(o.label, "healthy", ev => act({do: "link", ref: e.value}, ev.currentTarget), {class: "primary"})) : h("p", null, "No entry fits any more. Synchronize again.")); }
-    return card(steps(o), h("div", {class: "row"}, o.do === "write" ? confirmButton(o.label, "Change this entry in NetBox?", () => act({do: "write"}), {class: "primary"}) : button(o.label, "healthy", ev => act({do: o.do}, ev.currentTarget), {class: "primary"})));
+    if (o.do === "link") { const e = h("select", {id: "nb-link", "aria-label": "Entry in NetBox"}, o.choices.map(([k, t]) => h("option", {value: k}, t))); return card(o.choices.length ? h("div", {class: "row"}, e, button(o.label, null, ev => act({do: "link", ref: e.value}, ev.currentTarget), {class: "primary"})) : h("p", null, "No entry fits any more. Synchronize again.")); }
+    return card(steps(o), h("div", {class: "row"}, o.do === "write" ? confirmButton(o.label, "Change this entry in NetBox?", () => act({do: "write"}), {class: "primary"}) : button(o.label, null, ev => act({do: o.do}, ev.currentTarget), {class: "primary"})));
   }
   function create(f) {
     const [name, fName] = input("nb-name", "Name", f.name, "", {maxLength: 64}), pick = (key, label, rows, now) => choose("nb-" + key, label, [["", "Choose"], ...rows], now || ""), [type, fType] = pick("type", "Device type", f.types), [role, fRole] = pick("role", "Role", f.roles, f.role), [site, fSite] = pick("site", "Site", f.sites, f.site), [tenant, fTenant] = choose("nb-tenant", "Tenant", [["", "None"], ...f.tenants], f.tenant);

@@ -7,6 +7,7 @@ import {icon} from "/icons.js";
 import {watchLine} from "/monitor.js";
 import {runsTable, scoreDetails} from "/results.js";
 import {problemCards} from "/simple.js";
+import {ticketsWidget} from "/tickets.js";
 import {zabbixWidget} from "/zabbix.js";
 
 const CARD = {network: ["local"], internet: ["internet"], dns: ["dns", "DNS"], gateway: ["gateway", "Gateway"], latency: ["gauge", "Latency"], loss: ["chart", "Packet Loss"], stability: ["pulse"], website: ["browser"]};
@@ -55,7 +56,7 @@ export function homePage(main) {
     if (error.dataset.poll) { error.textContent = ""; delete error.dataset.poll; }
   }, 5000, failed)];
   // Of other systems, if an administrator wants them here.
-  const widgets = h("div", {class: "widgets"}), shown = {zabbix: ["technical details", zabbixWidget]};
+  const widgets = h("div", {class: "widgets"}), shown = {zabbix: ["technical details", zabbixWidget], desk: ["technical details", ticketsWidget]};
   for (const name of state.me.widgets || []) if (shown[name] && can(shown[name][0])) { const box = h("div"); widgets.append(box); stops.push(poll(async () => { await shown[name][1](box); }, 30000, e => { if (e.status !== 401) redraw(box, h("section", {class: "panel"}, h("p", {class: "error"}, e.message))); })); }
   if (widgets.children.length) summary.after(widgets);
   if (tech) stops.push(liveNetwork(extra, error, failed));

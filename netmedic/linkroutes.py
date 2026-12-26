@@ -1,7 +1,7 @@
 """The addresses under /api/ of the connections to other systems, of switch ports and of traps. See endpoints.py for how they are called."""
 import re
 
-from . import netbox
+from . import desk, incidents, netbox
 from . import ports as portpages
 from .connections import MISSING
 from .core import UserError
@@ -143,4 +143,58 @@ def _netbox(c, rest):
     return n.detail(m.group(2), may)
 
 
-ROUTES = {"connections": _connections, "ports": _ports, "traps": _traps, "zabbix": _zabbix, "netbox": _netbox}
+def _tickets(c, rest):
+    """Tickets in Zoho Desk. Reading needs the technical details, making them and writing notes a permission of its own."""
+    c.need("technical details")
+    store, d = c.store(), c.app.links.services["desk"]
+    _sure(d.on, "the connection to Zoho Desk is turned off")
+    names, may = c.names if c.names.only is not None else None, allowed(c.who, "tickets")
+    if rest in ("/draft", "/about", "", "/link") and (rest or c.method == "POST"):
+        body = c.body(LONG) if c.method == "POST" else {"kind": c.get("kind"), "ref": c.get("ref")}
+        _sure(isinstance(body, dict) and isinstance(body.get("ref"), str) and body.get("kind") in desk.tickettext.KINDS)
+        kind, ref, run = body["kind"], body["ref"], None
+        if kind == "run":
+            job = c.app.jobs.get(ref)
+            _sure(job and job.ended and (allowed(c.who, "all runs") or job.owner == c.who["name"]), "that run is no longer available")
+            run = job.record()
+        if kind == "case":
+            _sure(re.match(r"^\d{1,12}$", ref))
+            incidents.visible(store, int(ref), c.names)
+        if c.method == "GET":
+            if rest == "/about":
+                return dict(d.related(kind, ref, c.now, run), may=may)
+            c.need("tickets")
+            return d.draft(kind, ref, c.now, run) if rest else MISSING
+        c.need("tickets")
+        if rest == "/link":
+            _sure(set(body) == {"kind", "ref", "number"})
+            return d.detail(d.link(c.who["name"], kind, ref, body["number"], c.now, run))
+        return d.detail(d.create(c.who["name"], body, c.now, run)) if not rest else MISSING
+    if c.method == "GET" and not rest:
+        state = c.get("state", "open")
+        _sure(state in ("open", "closed", "all", "unsent"))
+        return dict(d.search(c.names, c.get("q"), state, c.number("device"), c.number("page", 0, 0, 100000), c.now), may=may)
+    if c.method == "GET" and rest == "/widget":
+        return d.widget(c.names)
+    m = re.match(r"^/(\d{1,12})$", rest)
+    if not m or c.method not in ("GET", "POST"):
+        return MISSING
+    tid = int(m.group(1))
+    page = lambda: dict(d.detail(tid, names), may=may)
+    if c.method == "POST":
+        page()                                             # may this person see it?
+        c.need("tickets")
+        body = c.body()
+        _sure(isinstance(body, dict) and len(body) == 1)
+        if "note" in body:
+            d.note(c.who["name"], tid, body["note"], c.now)
+        elif body.get("look") is True:
+            d.look_at(d.one(tid), c.now) if d.one(tid)["ref"] else None
+        elif body.get("withdraw") is True:
+            d.withdraw(c.who["name"], tid, c.now)
+        else:
+            _sure(False)
+    return page()
+
+
+ROUTES = {"connections": _connections, "ports": _ports, "traps": _traps, "zabbix": _zabbix, "netbox": _netbox, "tickets": _tickets}

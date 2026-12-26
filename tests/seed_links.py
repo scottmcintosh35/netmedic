@@ -4,7 +4,7 @@
     python3 tests/seed_links.py DATA [SECONDS]
 
 It stays running, because NetMedic really talks to what is simulated here. "ready" means that NetMedic can be started with
-the folder. A line in the file DATA/sim-commands changes something: "plug 3 0", "errors 5 400", "battery", "power".
+the folder, and with the lines before it in the environment. A line in the file DATA/sim-commands changes something: "plug 3 0", "errors 5 400", "battery", "power", "wait 60".
 """
 import json
 import os
@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sim_devices as sim  # noqa: E402
 import sim_services  # noqa: E402
-from netmedic import connections, devices, monitoring, ports, unify  # noqa: E402
+from netmedic import connections, desk, devices, monitoring, ports, unify  # noqa: E402
 
 FOLDER, H, D = sys.argv[1], 3600.0, 86400
 
@@ -116,6 +116,31 @@ def netbox(links, now):
     return n
 
 
+def zoho(links, now):
+    """A help desk with tickets in every state. NetMedic has to be started with its address in the environment."""
+    z, store = sim_services.Desk(), links.monitor.store
+    os.environ[desk.SERVER] = z.url
+    x = links.services["desk"]
+    links.hurry = lambda name: None
+    x.save({"on": True, "client_id": z.CLIENT, "client_secret": z.SECRET, "code": z.CODE, "email": "network@example.com", "agent": z.ADA, "category": "Network", "widget": True,
+            "rules": [{"by": "place", "is": "Warehouse", "agent": z.BOB, "priority": "", "category": ""}, {"by": "kind", "is": "server", "agent": "", "priority": "High", "category": "Hardware"}]})
+    x.run()
+
+    def make(kind, ref, **more):
+        d = x.draft(kind, str(ref), now)
+        return x.create("Ada Example", dict({k: d[k] for k in ("kind", "ref", "mark", "subject", "text", "agent", "priority", "category", "email", "attach")}, **more), now)
+    cases = store.all("SELECT id, end FROM cases WHERE planned = 0 AND site = 0 ORDER BY end IS NOT NULL, start DESC LIMIT 4")
+    done = [make("case", c["id"]) for c in cases[:3]]
+    make("device", store.one("SELECT id FROM device WHERE name = 'UPS server room'")["id"], subject="Replace the battery of the UPS", priority="Low")
+    x.note("Ada Example", done[0], "The provider was called. A technician is on the way.", now)
+    x.note("Bob", done[1], "Looked at the cable, it was loose.", now)
+    z.change(1002, status="Closed", statusType="Closed", closedTime=time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()))
+    x.run()
+    if x.state()["error"]:
+        raise SystemExit("Zoho Desk: " + x.state()["error"])
+    return z
+
+
 def main():
     now, end = time.time(), time.time() + float(sys.argv[2] if len(sys.argv) > 2 else 3600)
     os.environ["NETMEDIC_DATA"] = FOLDER
@@ -125,9 +150,10 @@ def main():
     old_traps(links, now, {d["name"]: d["id"] for d in monitor.store.all("SELECT id, name FROM device")})
     z = zabbix(links, now)
     netbox(links, now)
+    d = zoho(links, now)
     links.stop()
     monitor.store.close()
-    print("ready", flush=True)
+    print("%s=%s\nready" % (desk.SERVER, d.url), flush=True)
     path = os.path.join(FOLDER, "sim-commands")
     while time.time() < end:
         time.sleep(0.3)
@@ -143,6 +169,8 @@ def main():
                 switch.rows[int(words[1])]["in_errors"] += int(words[2])
             elif words[0] in ("battery", "power"):
                 ups.output, ups.charge, ups.minutes = (3, 64, 17) if words[0] == "battery" else (2, 100, 42)
+            elif words[0] == "wait":                       # Zoho Desk asks to wait this long, or not any more
+                d.wait = int(words[1]) or None
             elif words[0] == "over":                       # every problem in Zabbix is over
                 for k in [k for k, e in z.events.items() if e.get("r_eventid") == "0"]:
                     z.recover(k)

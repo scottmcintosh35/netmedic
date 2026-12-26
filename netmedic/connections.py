@@ -86,11 +86,12 @@ class Links(Database):
 
 
 # --- settings ----------------------------------------------------------------------------------------------------------------
-# A field is (group, key, kind, default, label, help, choices or limits), as in settings.py. More kinds here: "secret", "pem", "text" (several lines), "address" and "numbers" (of devices).
+# A field is (group, key, kind, default, label, help, choices or limits), as in settings.py. More kinds here: "secret", "pem", "text" (several lines), "address", "numbers" (of devices),
+# "pick" and "picks" (one or several of what the other side knows, see Service.picks), "rules" (rows that the service checks itself) and "kept" (never on the page, and never taken from it).
 
 def clean(fields, data, old):
     """The settings as they are stored. Raises UserError and changes nothing if anything is wrong."""
-    known = {f[1]: f for f in fields}
+    known = {f[1]: f for f in fields if f[2] != "kept"}
     if not isinstance(data, dict) or set(data) - set(known):
         raise UserError("bad request")
     out = dict(old)
@@ -112,6 +113,15 @@ def clean(fields, data, old):
             if not isinstance(v, list) or len(v) > 2000 or any(isinstance(n, bool) or not isinstance(n, int) for n in v):
                 raise UserError("bad choice for %s" % label)
             out[key] = sorted(set(v))
+        elif kind in ("pick", "picks"):
+            for x in [v] if kind == "pick" else v if isinstance(v, list) and len(v) <= 1000 else [None]:
+                if not isinstance(x, str) or len(x) > 200 or re.search(r"[\x00-\x1f\x7f]", x):
+                    raise UserError("bad choice for %s" % label)
+            out[key] = v.strip() if kind == "pick" else list(dict.fromkeys(x for x in v if x))
+        elif kind == "rules":
+            if not isinstance(v, list) or len(v) > 100 or any(not isinstance(r, dict) or any(not isinstance(x, str) or len(x) > 200 for x in r.values()) for r in v):
+                raise UserError("bad request")
+            out[key] = v
         else:
             out[key] = settings._clean(kind, v, extra, label)
     return out
@@ -135,7 +145,9 @@ def form(fields, values):
     """The fields for the page, with the values that may be shown."""
     out = []
     for g, key, kind, default, label, text, extra in fields:
-        f = {"group": g, "key": key, "kind": kind, "default": default, "label": label, "help": text, "choices": [list(c) for c in extra] if kind in ("choice", "many") else None, "range": list(extra) if kind == "number" else None}
+        if kind == "kept":
+            continue
+        f = {"group": g, "key": key, "kind": kind, "default": default, "label": label, "help": text, "choices": [list(c) for c in extra] if kind in ("choice", "many") else None, "range": list(extra) if kind == "number" else None, "free": extra == "free"}
         out.append(dict(f, set=bool(values[key])) if kind == "secret" else dict(f, value=values[key]))
     return out
 
@@ -228,7 +240,7 @@ class Service:
         return s
 
     def secrets(self):
-        return [f[1] for f in self.fields if f[2] == "secret"]
+        return [f[1] for f in self.fields if f[2] in ("secret", "kept")]
 
     def cleaned(self, data):
         out = clean(self.fields, data, self.set)
@@ -240,7 +252,11 @@ class Service:
 
     def save(self, data):
         with self.lock:
-            out = self.cleaned(data)
+            self.keep(self.cleaned(data))
+
+    def keep(self, out):
+        """Store settings that were checked, and use them from now on."""
+        with self.lock:
             settings.write_json(self.path, {k: v for k, v in out.items() if v != {f[1]: f[3] for f in self.fields}[k]})
             moved = [out[k] for k in self.where] != [self.set[k] for k in self.where]
             self.set, self.damaged = out, False
@@ -270,8 +286,13 @@ class Service:
         status, words = ("problem", "The settings are damaged; save them again") if self.damaged else ("untested", "Turned off") if not self.on else ("problem" if not r.get("worked") or late else "attention", "Does not work now") if r.get("error") else ("untested", "Not tried yet") if not r.get("worked") else ("healthy", "Connected")
         return {"id": self.name, "title": self.title, "on": self.on, "status": status, "text": words, "worked": r.get("worked"), "tried": r.get("tried"), "error": r.get("error"), "next": r.get("next"), "busy": self.busy, "info": json.loads(r["info"]) if r.get("info") else {}}
 
+    def picks(self, key):
+        """[[value, name]] to choose from for a field of the kind "pick", "picks" or "rules"."""
+        return []
+
     def view(self):
-        return dict(self.state(), damaged=self.damaged, groups=self.groups, testable=hasattr(self, "try_settings"), syncs=self.name in self.links.services, writes=self.writes, fields=form(self.fields, self.set))
+        fields = [dict(f, choices=self.picks(f["key"])) if f["kind"] in ("pick", "picks", "rules") else f for f in form(self.fields, self.set)]
+        return dict(self.state(), damaged=self.damaged, groups=self.groups, testable=hasattr(self, "try_settings"), syncs=self.name in self.links.services, writes=self.writes, fields=fields)
 
     # --- in the background
 
@@ -451,12 +472,13 @@ class Connections:
 
 def installed(monitor, data, log=None):
     """The connections that this version knows."""
+    from .desk import Desk
     from .netbox import NetBox
     from .ports import Ports
     from .traps import Traps
     from .zabbix import Zabbix
     links = Connections(monitor, data, log)
-    links.services = {x.name: x for x in (Zabbix(links), NetBox(links))}
+    links.services = {x.name: x for x in (Zabbix(links), NetBox(links), Desk(links))}
     links.ports = Ports(links)
     links.traps = Traps(links, links.ports)
     links.parts += [links.ports, links.traps]

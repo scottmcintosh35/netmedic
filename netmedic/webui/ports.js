@@ -3,6 +3,7 @@ import {$, ago, api, bits, button, check, choose, confirmButton, duration, error
 import {portCharts} from "/charts.js";
 import {stepList} from "/connections.js";
 import {icon} from "/icons.js";
+import {ticketBox} from "/tickets.js";
 
 const LOOK = {connected: ["healthy", "Connected"], warning: ["attention", "Connected, with a warning"], fault: ["problem", "Fault"], empty: ["untested", "Not connected"], off: ["stopped", "Turned off in the switch"]};
 const nothing = "Not reported";
@@ -66,7 +67,7 @@ export async function portsPage(main, id, query) {
         redraw(past, x.events.length ? [h("h3", null, "What happened at this port"), h("ul", {class: "plainlist"}, x.events.slice(0, 20).map(e => h("li", null, h("span", {class: "dim small"}, when(e.time)), h("br"), e.text)))] : null);
       }};
       const data = h("details", {ontoggle: () => detail.parts.load().catch(failed)}, h("summary", null, "Show as a table"), values);
-      detail.replaceChildren(top, h("div", {class: "row spread"}, h("h3", null, "History"), choice), plot, data, past, portForm(p));
+      detail.replaceChildren(top, h("div", {class: "row spread"}, h("h3", null, "History"), choice), plot, data, past, ticketBox("port", p.id, true) || "", portForm(p));
       detail.parts.load().catch(failed);
     }
     const missing = k => d.missing.includes(k) ? nothing + " by this device" : null, watched = p.counts ? "Yes: if it loses its link, that is an outage" : p.watch ? "Yes, for its load and errors" : "No";
