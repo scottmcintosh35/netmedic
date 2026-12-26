@@ -651,7 +651,7 @@ class App:
             if not m.on:
                 return {"on": False, "problem": m.problem if settings.current()["monitor"] else None}
             status, headline, text = m.overall()
-            return {"on": True, "status": status, "headline": headline, "text": text, "problem": m.problem, "services": [t.state() for t in m.targets.values() if t.service and (t.down or t.slow)]}
+            return {"on": True, "status": status, "headline": headline, "text": text, "problem": m.problem, "services": [t.state() for t in m.targets.values() if t.kind in ("service", "device") and (t.down or t.slow)]}
 
     def compare(self, who, key):
         """What changed since a baseline. One comparison at a time, and its result serves everybody who asks within ten seconds."""
@@ -758,9 +758,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise Reply(413, {"error": "that is too large (limit %d MB)" % (limit >> 20 or 1)})
         return int(length)
 
-    def _request_json(self):
+    def _request_json(self, limit=65536):
         try:
-            data = json.loads(self.rfile.read(self._body(65536)).decode())
+            data = json.loads(self.rfile.read(self._body(limit)).decode())
             if not isinstance(data, dict):
                 raise ValueError
             return data
@@ -940,6 +940,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not key:
             return self._json(summaries.listing(store, now))
         self.send_report(summaries.render(summaries.load(store, key, now), technical), form, query.get("download") == ["1"])
+
+    def send_file(self, name, kind, body):
+        """Something made for a download."""
+        self._head(200, kind, len(body), (("Content-Disposition", 'attachment; filename="%s"' % name),))
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def send_report(self, r, form, download):
         """A report as JSON, text or a page."""

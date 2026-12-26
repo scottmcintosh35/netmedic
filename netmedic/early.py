@@ -225,7 +225,7 @@ class Early:
             if self.due[name] <= now and name not in self.busy:
                 self.due[name] = now + every
                 self.busy.add(name)
-                self.monitor.basic.submit(self._run, name, s)
+                self.monitor.side.submit(self._run, name, s)
 
     def _run(self, name, s):
         try:

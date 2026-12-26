@@ -16,10 +16,10 @@ CHECKS = [("internet", "Internet access"), ("ipv6", "IPv6"), ("dns", "Name looku
 
 EARLY = [("certificates", "Certificates of saved websites that expire soon"), ("trends", "Delay, packet loss and name lookup that get worse over days"), ("links", "Speed and errors of the network connections of this server"),
          ("recurring", "Interruptions that come back again and again"), ("baseline", "Differences from the last known good baseline")]
-PARTS = [("gateway", "Router"), ("internet", "Internet"), ("dns", "Name lookup"), ("services", "Saved services")]
+PARTS = [("gateway", "Router"), ("internet", "Internet"), ("dns", "Name lookup"), ("services", "Saved services"), ("devices", "Important devices")]
 
 GROUPS = [("general", "General"), ("diagnostics", "Diagnostics"), ("limits", "Thresholds"), ("privacy", "Privacy"),
-          ("monitoring", "Monitoring"), ("early", "Early warnings"), ("storage", "How long the history is kept"), ("alerts", "When to send a message"),
+          ("monitoring", "Monitoring"), ("early", "Early warnings"), ("devices", "Devices"), ("storage", "How long the history is kept"), ("alerts", "When to send a message"),
           ("quiet", "Quiet hours"), ("digest", "Summaries")]
 # (group, key, kind, default, label, help, choices or (lowest, highest))
 SCHEMA = [
@@ -73,6 +73,10 @@ SCHEMA = [
     ("early", "speed_url", "url", "", "Address of a large file for the speed test", "Best from your own provider, 10 MB or more. A public test by Cloudflare: https://speed.cloudflare.com/__down?bytes=50000000", "optional"),
     ("early", "speed_every", "choice", 24, "Measure every", "", [(6, "6 hours"), (12, "12 hours"), (24, "24 hours")]),
     ("early", "speed_mb", "number", 50, "Data for one speed test at most (MB)", "", (2, 1000)),
+    ("devices", "device_look", "choice", 15, "Look which devices are there", "One small test message to each device in the list. Important devices are watched all the time.", [(0, "Never"), (15, "Every 15 minutes"), (60, "Every hour")]),
+    ("devices", "device_networks", "networks", [], "Networks that may be scanned for devices", "For example 192.168.1.0/24. Only enter networks that you are responsible for: a scan sends a message to every address in them. At most 4096 addresses in each.", None),
+    ("devices", "device_scan", "choice", 0, "Scan them by itself", "", [(0, "Never, only when somebody starts it"), (1, "Every hour"), (6, "Every 6 hours"), (24, "Every day")]),
+    ("devices", "device_unknown", "flag", True, "Tell when a scan finds an unknown device", "In the notification center.", None),
     ("storage", "monitor_days", "number", 90, "Keep the history for (days)", "Every single test is kept for 2 days, and quarter-hour values after that.", (7, 1100)),
     ("storage", "monitor_max_mb", "number", 200, "Size of the history at most (MB)", "If it grows larger, the oldest part is deleted.", (10, 5000)),
     ("storage", "report_months", "number", 24, "Keep weekly and monthly reports for (months)", "", (1, 120)),
@@ -80,6 +84,7 @@ SCHEMA = [
     ("alerts", "alert_slow", "flag", False, "When a connection is slow or loses data", "", None),
     ("alerts", "alert_recovery", "flag", True, "When it works again", "Only for problems that a message was sent about.", None),
     ("alerts", "alert_warnings", "flag", False, "When there is an early warning", "For example, a certificate that expires soon.", None),
+    ("alerts", "alert_devices", "flag", False, "When a scan finds an unknown device", "For important devices, you choose in the list of devices.", None),
     ("alerts", "alert_after", "number", 0, "Wait before the first message (minutes)", "Problems that end sooner are recorded, but no message is sent.", (0, 1440)),
     ("alerts", "alert_max", "number", 4, "Messages about the same part per hour at most", "Keeps an unstable connection from filling your inbox.", (1, 60)),
     ("alerts", "alert_remind", "number", 0, "Remind while a problem lasts, every (hours)", "0 sends no reminders.", (0, 168)),
@@ -131,6 +136,18 @@ def _destination(text):
     return host_name(text)
 
 
+def _own_network(text):
+    try:
+        net = ipaddress.ip_network(text, strict=False)
+    except ValueError:
+        raise UserError("%s is not a network such as 192.168.1.0/24" % text[:60])
+    if net.version != 4 or net.num_addresses > 4096:
+        raise UserError("%s is too large to scan; the limit is a /20 with 4096 addresses" % text[:60])
+    if net.is_global or net.is_multicast or net.is_loopback:
+        raise UserError("%s is not a private network" % text[:60])
+    return str(net)
+
+
 def web_url(text, schemes=("http", "https")):
     try:
         u = urlsplit(text)
@@ -171,12 +188,12 @@ def _clean(kind, value, extra, label):
         if not isinstance(value, list) or len(value) > 1000 or not all(isinstance(v, str) and re.match(r"^[0-9a-f]{12}$", v) for v in value):
             raise UserError("bad choice for %s" % label)
         return list(dict.fromkeys(value))
-    if kind in ("addresses", "domains", "destinations"):
+    if kind in ("addresses", "domains", "destinations", "networks"):
         if isinstance(value, str):
             value = re.split(r"[\s,;]+", value.strip())
         if not isinstance(value, list) or len(value) > 100 or not all(isinstance(v, str) for v in value):
             raise UserError("%s must be a list" % label)
-        convert = {"addresses": _address, "domains": lambda t: host_name(t.lstrip("*").lstrip("."), "domain"), "destinations": _destination}[kind]
+        convert = {"addresses": _address, "domains": lambda t: host_name(t.lstrip("*").lstrip("."), "domain"), "destinations": _destination, "networks": _own_network}[kind]
         try:
             return list(dict.fromkeys(convert(v.strip()) for v in value if v.strip()))
         except UserError as e:

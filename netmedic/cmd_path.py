@@ -302,25 +302,8 @@ def cmd_mtu(args):
     return out, 0
 
 
-def cmd_sweep(args):
-    """Find live hosts: ping every address, then add those that only answered ARP."""
-    if args.network:
-        try:
-            net = ipaddress.ip_network(args.network, strict=False)
-        except ValueError as e:
-            raise UserError(str(e))
-    else:
-        iface = pick_iface()
-        a = [a for a in kernel.addresses() if a["iface"] == iface and a["family"] == 4]
-        if not a:
-            raise UserError("no IPv4 address on %s; name a network such as 192.168.1.0/24" % iface)
-        net = ipaddress.ip_interface("%s/%d" % (a[0]["address"], a[0]["prefix"])).network
-    if net.version != 4:
-        raise UserError("IPv6 subnets are too large to sweep; use `netmedic neigh` for IPv6 neighbours")
-    if net.num_addresses > 65536:
-        raise UserError("%s has %d addresses; the limit is a /16" % (net, net.num_addresses))
-    hosts = [str(h) for h in net.hosts()]
-    ui.head("Sweeping %s (%d addresses)" % (net, len(hosts)))
+def sweep(hosts, timeout, pause=0):
+    """{address: {"ip", "ms", "via"}} of those that answer ping or, in the own network, only ARP. pause: seconds after each address."""
     found = {}
     try:
         echo = probe.Echo(hosts[0], connect=False)
@@ -348,11 +331,11 @@ def cmd_sweep(args):
                         elif e.errno in (errno.EACCES, errno.EPERM, errno.EHOSTUNREACH, errno.ECONNREFUSED):
                             break
                         elif e.errno == errno.ENETUNREACH:
-                            raise UserError("no route to %s" % net)
+                            raise UserError("no route to %s" % h)
                         else:
                             break
-                collect(0.002 if i % 4 == 0 else 0)
-            end = time.perf_counter() + args.timeout
+                collect(pause or (0.002 if i % 4 == 0 else 0))
+            end = time.perf_counter() + timeout
             while time.perf_counter() < end:
                 collect(end - time.perf_counter())
     neigh = {n["ip"]: n for n in kernel.neighbours() if n["mac"] and n["state"] not in ("FAILED", "INCOMPLETE")}
@@ -360,6 +343,30 @@ def cmd_sweep(args):
     for ip, n in neigh.items():
         if ip in wanted:
             found.setdefault(ip, {"ip": ip, "ms": None, "via": "ARP only (blocks ping)"})
+    return found
+
+
+def cmd_sweep(args):
+    """Find live hosts: ping every address, then add those that only answered ARP."""
+    if args.network:
+        try:
+            net = ipaddress.ip_network(args.network, strict=False)
+        except ValueError as e:
+            raise UserError(str(e))
+    else:
+        iface = pick_iface()
+        a = [a for a in kernel.addresses() if a["iface"] == iface and a["family"] == 4]
+        if not a:
+            raise UserError("no IPv4 address on %s; name a network such as 192.168.1.0/24" % iface)
+        net = ipaddress.ip_interface("%s/%d" % (a[0]["address"], a[0]["prefix"])).network
+    if net.version != 4:
+        raise UserError("IPv6 subnets are too large to sweep; use `netmedic neigh` for IPv6 neighbours")
+    if net.num_addresses > 65536:
+        raise UserError("%s has %d addresses; the limit is a /16" % (net, net.num_addresses))
+    hosts = [str(h) for h in net.hosts()]
+    ui.head("Sweeping %s (%d addresses)" % (net, len(hosts)))
+    found = sweep(hosts, args.timeout)
+    neigh = {n["ip"]: n for n in kernel.neighbours() if n["mac"]}
     own = {a["address"] for a in kernel.addresses()}
     rows = sorted(found.values(), key=lambda h: ipaddress.ip_address(h["ip"]))
     if not args.no_names:

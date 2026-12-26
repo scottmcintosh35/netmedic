@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from netmedic import early, incidents, journal, localtime, monitoring, notices, profiles, reports, settings, store, summaries  # noqa: E402
+from netmedic import devices, early, incidents, journal, localtime, monitoring, notices, profiles, reports, settings, store, summaries  # noqa: E402
 from netmedic.core import UserError  # noqa: E402
 from test_monitor import BAD, GOOD, START, Base  # noqa: E402
 
@@ -566,6 +566,181 @@ class Early(Base):
         profiles.delete(self.dir, next(iter(profiles.load(self.dir))))
         m.early._certificates(settings.current(), self.NOW + 120)
         self.assertEqual((m.store.all("SELECT * FROM certificate"), m.store.all("SELECT * FROM warning WHERE ended IS NULL")), ([], []))
+
+
+class Devices(Base):
+    config = {"monitor_parts": ["gateway", "internet", "devices"], "timezone": "Europe/Berlin"}
+    MONDAY = 1800255600.0                                                                  # 18 January 2027, 08:00 in Berlin
+
+    def add(self, m, **data):
+        key = devices.save(m.store, dict({"name": "Printer", "address": "192.0.2.50"}, **data), now=START)
+        m.sync(settings.current(), START)
+        return key
+
+    def answer(self, there, **more):
+        return dict({"ok": there, "words": "x", "ms": 2.0 if there else None, "loss": 0.0 if there else 100.0, "jitter": 0.1 if there else None, "ip": "192.0.2.50", "skip": False, "rest": False, "early": False}, **more)
+
+    def test_what_is_accepted(self):
+        good = devices.clean({"name": " Printer ", "mac": "00-1A-2B-3C-4D-5E", "address": "Printer.example.com", "notes": "password=hunter2\nthird floor", "schedule": {"days": [4, 0, 0], "from": "8:00", "to": "18:30"}})
+        self.assertEqual((good["name"], good["mac"], good["address"], good["category"], good["tell"]), ("Printer", "00:1a:2b:3c:4d:5e", "printer.example.com", "other", 1))
+        self.assertEqual(good["schedule"], {"days": [0, 4], "from": "08:00", "to": "18:30", "strict": False})
+        self.assertNotIn("hunter2", good["notes"])
+        for bad in ({}, {"name": ""}, {"name": "x" * 61}, {"name": "a\nb"}, {"name": "x", "id": 3}, {"name": "x", "category": "spaceship"}, {"name": "x", "mac": "00:1a"}, {"name": "x", "mac": "ff:ff:ff:ff:ff:ff"}, {"name": "x", "address": "a b"}, {"name": "x", "important": "yes"},
+                    {"name": "x", "important": True}, {"name": "x", "schedule": {"days": [], "from": "08:00", "to": "09:00"}}, {"name": "x", "schedule": {"days": [1], "from": "08:00", "to": "08:00"}}, {"name": "x", "schedule": {"days": [7], "from": "08:00", "to": "09:00"}},
+                    {"name": "x", "schedule": {"days": [1], "from": "25:00", "to": "09:00"}}, {"name": "x", "schedule": {"days": [True], "from": "08:00", "to": "09:00"}}, "x", None):
+            self.assertRaises(UserError, devices.clean, bad)
+
+    def test_an_important_device_is_watched(self):
+        m = self.monitor()
+        key = self.add(m, important=True)
+        self.assertIn("device:%d" % key, m.targets)
+        end = self.feed(m, "device:%d" % key, [self.answer(x == "+") for x in "++----++"])
+        case = m.store.one("SELECT * FROM cases")
+        self.assertEqual((case["root"], case["name"], case["part"], case["end"] - START), ("device:%d" % key, "Printer", "device", 360))
+        d = m.store.one("SELECT * FROM device")
+        self.assertEqual((d["first"], d["last"], d["ip"]), (START, end - 60, "192.0.2.50"))
+        self.assertEqual(devices.load(m, key, settings.current(), end)["incidents"][0]["id"], case["id"])
+        devices.save(m.store, {"name": "Printer", "address": "192.0.2.50"}, key)           # not important any more
+        m.sync(settings.current(), end)
+        self.assertNotIn("device:%d" % key, m.targets)
+
+    def test_off_as_expected_is_no_outage(self):
+        plan = {"days": [0, 1, 2, 3, 4], "from": "08:00", "to": "18:00"}
+        self.assertEqual([devices.expected(plan, self.MONDAY + h * 3600) for h in (-1, 0, 9.9, 10, 24 * 5)], [False, True, True, False, False])
+        night = {"days": [0], "from": "22:00", "to": "06:00"}
+        self.assertEqual([devices.expected(night, self.MONDAY + h * 3600) for h in (-3, 13, 14, 21, 22, 38)], [False, False, True, True, False, False])      # Monday 22:00 to Tuesday 06:00
+        m = self.monitor()
+        key = self.add(m, important=True, schedule=plan)
+        self.feed(m, "device:%d" % key, [self.answer(False)] * 4 + [self.answer(False, skip=True, rest=True)] * 3)
+        i = m.store.one("SELECT * FROM incident")
+        self.assertEqual((i["cut"], i["end"] - START, m.targets["device:%d" % key].state()), (1, 240, "untested"))
+        d = m.store.one("SELECT * FROM device")
+        with mock.patch.object(devices, "look", return_value=(False, "gone", None, None)):
+            with mock.patch.object(devices.time, "time", return_value=self.MONDAY + 20 * 3600):
+                self.assertEqual([devices.check(d)[k] for k in ("skip", "rest")], [True, True])
+            with mock.patch.object(devices.time, "time", return_value=self.MONDAY + 2 * 3600):
+                self.assertEqual([devices.check(d)[k] for k in ("ok", "skip", "rest")], [False, False, False])
+        self.assertEqual(devices.show(d, m, settings.current(), self.MONDAY + 20 * 3600)["status"], "resting")
+
+    def test_on_although_it_should_be_off(self):
+        m = self.monitor()
+        key = self.add(m, important=True, schedule={"days": [0], "from": "08:00", "to": "18:00", "strict": True})
+        self.feed(m, "device:%d" % key, [self.answer(True, early=True)] * 5)
+        rows = m.store.all("SELECT * FROM notice")
+        self.assertEqual([(n["title"], n["device"], n["link"]) for n in rows], [("Printer is on although it should be off", key, "#/devices/%d" % key)])                      # once a day
+
+    def test_messages_only_if_wanted(self):
+        m = self.monitor()
+        keys = [self.add(m, name=n, address="192.0.2.%d" % a, important=True, tell=t) for n, a, t in (("Quiet", 51, False), ("Loud", 52, True))]
+        for key in keys:
+            self.feed(m, "device:%d" % key, [self.answer(False)] * 4)
+        m.alerts.webhook = dict(m.alerts.webhook, on=True, url="http://127.0.0.1:9/")
+        with mock.patch.object(m, "cause", return_value=(None, False)):
+            for n in range(3):                                                             # they are collected for a moment
+                m.alerts.tick(m, settings.current(), START + 600 + n * 20)
+        self.assertEqual([re.search(r"Quiet|Loud", x["title"]).group() for x in m.store.all("SELECT title FROM message")], ["Loud"])
+        self.assertEqual(sorted(x["title"].split()[0] for x in m.store.all("SELECT title FROM notice")), ["Loud", "Quiet"])
+
+    def test_what_a_scan_finds(self):
+        m, s = self.monitor(), settings.current()
+        own = self.add(m, name="Server", address="192.0.2.10")
+        found = [("192.0.2.10", "00:1a:2b:00:00:10", "server.lan"), ("192.0.2.77", "00:1a:2b:00:00:77", "camera.lan"), ("192.0.2.9", None, None)]
+        m.devices.enter(found, s, START)
+        rows = {d["name"]: d for d in m.store.all("SELECT * FROM device")}
+        self.assertEqual((sorted(rows), rows["camera"]["state"], rows["Server"]["state"], rows["Server"]["last"]), (["Device 192.0.2.9", "Server", "camera"], "new", "known", START))
+        self.assertEqual(m.store.one("SELECT title FROM notice")["title"], "2 devices were found")
+        m.devices.enter([("192.0.2.80", "00:1a:2b:00:00:77", None)], s, START + 60)        # the same device with another address
+        self.assertEqual((m.store.one("SELECT ip FROM device WHERE name = 'camera'")["ip"], m.store.one("SELECT count(*) AS n FROM device")["n"]), ("192.0.2.80", 3))
+        m.devices.enter([("192.0.2.99", "00:1a:2b:00:00:99", None)], s, START + 7200)
+        self.assertEqual(m.store.one("SELECT title, severity, technical FROM notice ORDER BY id DESC LIMIT 1"), {"title": "An unknown device is in the network", "severity": "attention", "technical": 1})
+        key = m.store.one("SELECT id FROM device WHERE ip = '192.0.2.99'")["id"]
+        devices.set_state(m.store, key, "ignored")
+        self.assertRaises(UserError, devices.set_state, m.store, own, "ignored")
+        m.devices.enter([("192.0.2.99", "00:1a:2b:00:00:99", None)], s, START + 9000)      # nobody hears about it again
+        self.assertEqual(m.store.one("SELECT count(*) AS n FROM notice")["n"], 2)
+
+    def test_only_named_private_networks_are_scanned(self):
+        for bad in ("8.8.8.0/24", "10.0.0.0/8", "127.0.0.0/24", "fd00::/64", "0.0.0.0/0", "nonsense"):
+            self.assertRaises(UserError, self.set, device_networks=[bad])
+        self.set(device_networks=["192.168.1.5/24", "10.1.0.0/20"])
+        self.assertEqual(settings.current()["device_networks"], ["192.168.1.0/24", "10.1.0.0/20"])
+        m = self.monitor()
+        m.devices.tick(settings.current(), START)
+        self.assertEqual(sorted(m.devices.due), ["look"])                                  # a scan by itself only if somebody chose it
+        self.set(device_scan=6)
+        with mock.patch.object(m.devices, "start") as start:
+            for minutes in (0, 5, 60, 364, 366):
+                m.devices.tick(settings.current(), START + 100 + minutes * 60)
+        self.assertEqual([c[0][0] for c in start.call_args_list].count("scan"), 2)                    # after 5 minutes, and 6 hours later
+        with mock.patch.object(devices.cmd_path, "sweep", return_value={"10.1.0.7": {}}) as sweep, mock.patch.object(devices.kernel, "neighbours", return_value=[]), mock.patch.object(devices.kernel, "addresses", return_value=[]), mock.patch.object(devices.dns, "resolvers", return_value=[("192.0.2.53", "x")]), \
+                mock.patch.object(devices.dns, "permitted", return_value=False), mock.patch.object(devices.probe, "reverse") as reverse:
+            m.devices._scan(settings.current(), START)
+        self.assertEqual((len(sweep.call_args_list[0][0][0]), len(sweep.call_args_list), reverse.called), (254, 2, False))          # and no names from a DNS server that is not allowed
+        self.assertEqual(m.store.one("SELECT ip FROM device")["ip"], "10.1.0.7")
+
+    def test_looking_for_devices_that_nobody_watches(self):
+        m = self.monitor()
+        a, b = self.add(m), self.add(m, name="UPS", address="192.0.2.51")
+        with mock.patch.object(devices.kernel, "neighbours", return_value=[]), mock.patch.object(devices, "look", lambda d, *x: (d["name"] == "UPS", "", None, d["address"])):
+            m.devices._look(settings.current(), START + 900)
+        rows = {d["id"]: devices.show(d, m, settings.current(), START + 960) for d in m.store.all("SELECT * FROM device")}
+        self.assertEqual((rows[a]["status"], rows[a]["last"], rows[b]["status"], rows[b]["last"]), ("unknown", None, "online", START + 900))
+        rows = {d["id"]: devices.show(d, m, settings.current(), START + 90000) for d in m.store.all("SELECT * FROM device")}
+        self.assertEqual(rows[b]["status"], "unknown")                                     # an old answer is not passed off as a new one
+
+    def test_another_device_took_the_address(self):
+        d = {"mac": "00:1a:2b:00:00:01", "address": "192.0.2.50", "ip": None}
+        other = {"ip": "192.0.2.50", "mac": "00:1a:2b:00:00:02", "state": "REACHABLE", "iface": "eth0"}
+        good = mock.Mock(received=3, avg=1.0, loss=0.0, jitter=0.1)
+        with mock.patch.object(devices.probe, "ping", return_value=good) as ping, mock.patch.object(devices.kernel, "route_get", return_value={"gateway": None, "iface": "eth0"}), mock.patch.object(devices.kernel, "neighbour", return_value=other):
+            there, words, _, _ = devices.look(d, [])
+            self.assertEqual((there, "another device" in words), (False, True))
+            there, _, _, ip = devices.look(d, [dict(other, ip="192.0.2.61", mac=d["mac"])])
+        self.assertEqual(ping.call_args[0][0], "192.0.2.61")                               # it is followed to its new address
+        with mock.patch.object(devices.probe, "ping", return_value=mock.Mock(received=0)), mock.patch.object(devices.kernel, "route_get", return_value={"gateway": "192.0.2.1", "iface": "eth0"}):
+            self.assertIsNone(devices.look(d, [])[0])                                      # behind a router, silence proves nothing
+
+    def test_csv_there_and_back(self):
+        m = self.monitor()
+        self.add(m, name="=cmd()", text="Büro, 2nd floor", category="ups", mac="00:1a:2b:00:00:01", location="Berlin", important=True, tell=False, schedule={"days": [0, 6], "from": "08:00", "to": "18:00"}, notes="one\ntwo")
+        text = devices.export(m.store)
+        self.assertIn("'=cmd()", text)                                                     # a spreadsheet would run it
+        same = devices.import_csv(m.store, text, True, START)
+        self.assertEqual((same["added"], same["changed"], same["same"], same["errors"]), (0, 0, 1, []))
+        before = m.store.all("SELECT name, text, category, address, mac, location, important, tell, schedule, notes FROM device")
+        devices.delete(m.store, 1)
+        self.assertEqual(devices.import_csv(m.store, text, True, START)["added"], 1)
+        self.assertEqual(m.store.all("SELECT name, text, category, address, mac, location, important, tell, schedule, notes FROM device"), before)
+
+    def test_csv_from_other_programs(self):
+        m = self.monitor()
+        text = "Name;Role;IP Address;Site;Tenant;Comments\nsw-01;Switches;10.0.0.2/24;Berlin;IT;rack 3\n\nap-01;Access Point;10.0.0.3/24;Bonn;;\n"
+        out = devices.import_csv(m.store, text, False, START)
+        self.assertEqual((out["added"], out["done"], m.store.all("SELECT * FROM device")), (2, False, []))        # only a look
+        devices.import_csv(m.store, text, True, START)
+        self.assertEqual([(d["name"], d["category"], d["address"], d["location"], d["department"], d["notes"]) for d in m.store.all("SELECT * FROM device")], [("sw-01", "switch", "10.0.0.2", "Berlin", "IT", "rack 3"), ("ap-01", "access_point", "10.0.0.3", "Bonn", "", "")])
+
+    def test_csv_with_mistakes_changes_nothing(self):
+        m = self.monitor()
+        out = devices.import_csv(m.store, "name,mac,category,expected days,expected from,expected to\nA,00:1a:2b:00:00:01,server,,,\nB,zz,,,,\nC,,rocket,,,\nD,,,someday,08:00,09:00\nE,00-1a-2b-00-00-01,,,,\n,,ups,,,\n", True, START)
+        self.assertEqual(([e["line"] for e in out["errors"]], out["done"]), ([3, 4, 5, 6, 7], False))
+        self.assertIn("same device as in line 2", out["errors"][3]["error"])
+        self.assertEqual(m.store.all("SELECT * FROM device"), [])
+        for bad in ("", "address\n1.2.3.4\n", None, 5):
+            self.assertRaises(UserError, devices.import_csv, m.store, bad, True, START)
+
+    def test_maintenance_history(self):
+        m = self.monitor()
+        key = self.add(m)
+        devices.add_log(m.store, key, "Ann", {"text": "New toner. password: abc", "time": START - 86400}, START)
+        devices.add_log(m.store, key, "Bob", {"text": "Cleaned"}, START)
+        log = devices.load(m, key, settings.current(), START)["log"]
+        self.assertEqual([(e["author"], e["time"] - START) for e in log], [("Bob", 0), ("Ann", -86400)])
+        self.assertNotIn("abc", log[1]["text"])
+        for bad in ({"text": ""}, {"text": "x", "time": START + 9e5}, {"text": 5}, {"text": "x", "author": "Eve"}):
+            self.assertRaises(UserError, devices.add_log, m.store, key, "Ann", bad, START)
+        devices.delete(m.store, key)
+        self.assertEqual(m.store.all("SELECT * FROM device_log"), [])
 
 
 class Journal(Base):

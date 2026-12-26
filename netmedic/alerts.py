@@ -140,7 +140,7 @@ def clean_window(data):
         raise UserError("enter when the maintenance begins")
     if not isinstance(days, list) or any(isinstance(d, bool) or d not in range(7) for d in days) or out["repeat"] == "weekly" and not days:
         raise UserError("choose at least one day of the week")
-    if not isinstance(targets, list) or len(targets) > 200 or not all(isinstance(t, str) and re.match(r"^(gateway|internet|dns|service:[0-9a-f]{12})$", t) for t in targets):
+    if not isinstance(targets, list) or len(targets) > 200 or not all(isinstance(t, str) and re.match(r"^(gateway|internet|dns|service:[0-9a-f]{12}|(device|site):\d{1,9})$", t) for t in targets):
         raise UserError("unknown target")
     return dict(out, start=start, minutes=int(minutes), days=sorted(set(days)) if out["repeat"] == "weekly" else [], targets=list(dict.fromkeys(targets)))
 
@@ -401,6 +401,8 @@ class Alerts:
         """Why no message is sent about this open problem yet, or None. Also notes the part that caused it."""
         if self.maintenance(t.key, now):
             return "maintenance"
+        if t.kind == "device" and not t.what["tell"]:
+            return "not wanted"
         if self.rests(i, s, now):
             return "quiet"
         cause, early = monitor.blame(t, i, s)

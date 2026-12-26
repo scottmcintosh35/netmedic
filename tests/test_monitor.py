@@ -203,9 +203,9 @@ class Offline(Base):
         m = self.monitor()
         self.assertEqual(set(m.targets), {"gateway", "service:" + cloud["id"], "service:" + files["id"]})
         with mock.patch.object(monitoring.workflows, "measure_service", return_value=dict(GOOD, ok=False)) as measured:
-            r = monitoring.check_service(m.targets["service:" + cloud["id"]].service)
+            r = monitoring.check_service(m.targets["service:" + cloud["id"]].what)
             self.assertEqual((r["ok"], r["skip"], measured.called), (None, True, False))
-            self.assertFalse(monitoring.check_service(m.targets["service:" + files["id"]].service)["skip"])
+            self.assertFalse(monitoring.check_service(m.targets["service:" + files["id"]].what)["skip"])
             self.assertTrue(measured.called)
         for n in range(6):
             m.finished(m.targets["service:" + cloud["id"]], r, START + n * 60)

@@ -7,7 +7,7 @@ import re
 import time
 from urllib.parse import unquote
 
-from . import early, incidents, notices
+from . import devices, early, incidents, notices, settings
 from .core import UserError
 from .permissions import allowed
 
@@ -31,8 +31,8 @@ class Call:
             raise UserError(self.monitor.problem or "there is no monitoring history")
         return self.monitor.store
 
-    def body(self):
-        return self.handler._request_json()
+    def body(self, limit=65536):
+        return self.handler._request_json(limit)
 
     def get(self, key, default=""):
         return self.query.get(key, [default])[0]
@@ -104,7 +104,56 @@ def _warnings(c, rest):
     return MISSING
 
 
-ROUTES = {"incidents": _incidents, "notices": _notices, "warnings": _warnings}
+def _devices(c, rest):
+    c.need("devices")
+    store, s, may_scan, m = c.store(), settings.current(), allowed(c.who["role"], "monitoring"), re.match(r"^/(\d{1,12})(?:/(log|state)(?:/(\d{1,12}))?)?$", rest)
+    if c.method == "GET" and rest == "/export":
+        return c.handler.send_file("devices.csv", "text/csv; charset=utf-8", devices.export(store).encode())
+    if c.method == "GET" and not rest:
+        return devices.view(c.monitor, s, c.now, may_scan)
+    if c.method == "POST" and rest == "/import":
+        r = c.body(2 << 20)
+        out = devices.import_csv(store, r.get("csv"), r.get("apply") is True, c.now)
+        c.monitor.refresh()
+        return out
+    if c.method == "POST" and rest == "/scan":
+        c.need("monitoring")                               # it sends something to every address of a network
+        c.body()
+        if not s["device_networks"]:
+            raise UserError("Enter the networks that may be scanned in the settings first.")
+        if not c.monitor.on:
+            raise UserError("Turn on the monitoring first.")
+        c.monitor.devices.start("scan", s)
+        return devices.view(c.monitor, s, c.now, may_scan)
+    if c.method == "POST" and not rest:
+        key = devices.save(store, c.body(), now=c.now)
+    elif not m:
+        return MISSING
+    else:
+        key, what, entry = int(m.group(1)), m.group(2), m.group(3)
+        if c.method == "POST" and not what:
+            devices.save(store, c.body(), key, now=c.now)
+        elif c.method == "DELETE" and not what:
+            devices.delete(store, key)
+            c.monitor.refresh()
+            return {"ok": True}
+        elif c.method == "POST" and what == "state" and not entry:
+            devices.set_state(store, key, c.body().get("state"))
+        elif c.method == "POST" and what == "log" and not entry:
+            devices.add_log(store, key, c.who["name"], c.body(), c.now)
+        elif c.method == "DELETE" and what == "log" and entry:
+            old = store.one("SELECT author FROM device_log WHERE id = ? AND device = ?", int(entry), key)
+            if old and old["author"] != c.who["name"]:
+                c.need("accounts")
+            store.write(("DELETE FROM device_log WHERE id = ? AND device = ?", (int(entry), key)))
+        elif c.method != "GET" or what:
+            return MISSING
+    if c.method != "GET":
+        c.monitor.refresh()
+    return devices.load(c.monitor, key, s, c.now)
+
+
+ROUTES = {"incidents": _incidents, "notices": _notices, "warnings": _warnings, "devices": _devices}
 
 
 def route(handler, app, who, path, query):

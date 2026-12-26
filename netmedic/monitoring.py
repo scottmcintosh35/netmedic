@@ -14,7 +14,7 @@ import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
-from . import dns, incidents, journal, kernel, notices, probe, profiles, settings, workflows
+from . import devices, dns, incidents, journal, kernel, notices, probe, profiles, settings, workflows
 from .alerts import Alerts
 from .cmd_link import is_there
 from .core import UserError
@@ -106,8 +106,8 @@ def availability(watched, downs):
 # --- one target ---------------------------------------------------------------------------------------------
 
 class Target:
-    def __init__(self, id, key, name, kind, icon, service=None):
-        self.id, self.key, self.name, self.kind, self.icon, self.service = id, key, name, kind, icon, service
+    def __init__(self, id, key, name, kind, icon, what=None):
+        self.id, self.key, self.name, self.kind, self.icon, self.what = id, key, name, kind, icon, what       # what: the saved service or the device
         self.due, self.busy, self.misses, self.goods, self.first_miss, self.first_good = 0.0, False, 0, 0, None, None
         self.down, self.slow, self.window, self.last, self.time, self.worked = None, None, deque(), None, None, None
         self.ip, self.back = None, 0.0                     # the last known address; when it recovered (monotonic)
@@ -127,9 +127,11 @@ class Monitor:
     def __init__(self, data):
         self.data, self.lock, self.queue = data, threading.RLock(), queue.Queue()
         self.targets, self.running, self.problem, self.store, self.held = {}, False, None, None, None
+        self.side = None                                   # threads for slow work, so that the tests never wait for it
         self.basic, self.pool, self.synced, self.cleaned, self.stopping, self.thread = None, None, 0.0, 0.0, False, None
         self.beat, self.tested, self.told = None, None, 0.0       # when the loop last went round, and when a test last ended
         self.on, self.alerts, self.early = False, Alerts(data), Early(self)          # on: the network of this installation is watched
+        self.devices = devices.Devices(self)
         self.open_store()
 
     def open_store(self):
@@ -195,6 +197,8 @@ class Monitor:
         out = [(key, name, key, icon, None) for key, name, icon in BASIC if key in s["monitor_parts"] and not (s["offline"] and key != "gateway")]
         if "services" in s["monitor_parts"]:
             out += [("service:" + i, x["name"], "service", x["icon"], x) for i, x in profiles.load(self.data).items() if i not in s["monitor_skip"]]
+        if "devices" in s["monitor_parts"] and self.store:
+            out += [("device:%d" % d["id"], d["name"], "device", d["category"], d) for d in devices.watched(self.store)]
         return out
 
     def _claim(self):
@@ -226,27 +230,27 @@ class Monitor:
             return
         first, self.running, self.on, wanted = not self.running, True, s["monitor"], self._wanted(s)
         if first:
-            self.basic, self.pool = self.basic or ThreadPoolExecutor(3), self.pool or ThreadPoolExecutor(8)
+            self.basic, self.pool, self.side = self.basic or ThreadPoolExecutor(3), self.pool or ThreadPoolExecutor(8), self.side or ThreadPoolExecutor(3)
             self.problem = None
         for key in set(self.targets) - {w[0] for w in wanted}:
             self._drop(self.targets[key], now, True)
         opened = {(i["target"], i["kind"]): i for i in self.store.all("SELECT * FROM incident WHERE end IS NULL")} if first else {}
-        for n, (key, name, kind, icon, service) in enumerate(wanted):
+        for n, (key, name, kind, icon, what) in enumerate(wanted):
             t = self.targets.get(key)
             if not t:
                 t = self.targets[key] = Target(self.store.target(key, name, kind, icon, now), key, name, kind, icon)
                 t.due = time.monotonic() + n * 0.3
-                for what in ("down", "slow"):
-                    i = opened.pop((t.id, what), None)
+                for trouble in ("down", "slow"):
+                    i = opened.pop((t.id, trouble), None)
                     if i and now - i["seen"] <= RESUME and i["seen"] <= now:
-                        setattr(t, what, i)
+                        setattr(t, trouble, i)
                     elif i:
                         self._end(i, i["seen"], True)
             elif (t.name, t.icon) != (name, icon):
                 self.store.target(key, name, kind, icon, now)
-            if t.service and service and t.service["address"] != service["address"]:
+            if t.what and t.what["address"] != what["address"]:
                 t.ip = None
-            t.name, t.icon, t.service = name, icon, service
+            t.name, t.icon, t.what = name, icon, what
         for i in opened.values():                          # its target is no longer watched
             self._end(i, i["seen"], True)
 
@@ -272,13 +276,14 @@ class Monitor:
             for t in self.targets.values():
                 if not t.busy and t.due <= mono:
                     t.busy, t.due = True, mono + s["monitor_interval"]
-                    (self.pool if t.service else self.basic).submit(self._test, t)
+                    (self.basic if t.kind in CHECKS else self.pool).submit(self._test, t)
             self.alerts.tick(self, s, now)
             if mono - self.told > 60 or not self.told:
                 self.told = mono
                 notices.digest(self, self.alerts, s, now)
             if self.on:
                 self.early.tick(s, now)
+                self.devices.tick(s, now)
             if mono - self.cleaned > 3600 or not self.cleaned:
                 self.cleaned = mono
                 self.store.clean_up(now, s["monitor_days"], s["monitor_max_mb"], s["report_months"])
@@ -289,7 +294,7 @@ class Monitor:
     def _test(self, t):
         began = time.time()
         try:
-            r = check_service(t.service) if t.service else check_gateway(t.pinged is not None) if t.kind == "gateway" else CHECKS[t.kind]()
+            r = check_service(t.what) if t.kind == "service" else devices.check(t.what) if t.kind == "device" else check_gateway(t.pinged is not None) if t.kind == "gateway" else CHECKS[t.kind]()
         except (OSError, UserError, dns.DnsError, ValueError) as e:
             r = _result(False, str(e))
         except Exception as e:
@@ -307,6 +312,12 @@ class Monitor:
             if t.kind == "gateway" and r["ip"] and (r["ms"] is not None or r["ip"] != t.ip):
                 t.pinged = r["ip"] if r["ms"] is not None else None        # another router may be one that ignores ping
             t.last, t.time, t.ip = r, now, r["ip"] or t.ip
+            if t.kind == "device":
+                self.devices.noticed(t, r, now, s)
+                if r.get("rest"):                              # it may be off now: that is no outage, and one that was there ends openly
+                    if t.down:
+                        self._end(t.down, now, True)
+                    t.down, t.misses, t.goods = None, 0, 0
             if r["ok"] is None and not r["skip"] and t.worked is None:
                 t.worked = bool(self.store.one("SELECT 1 AS x FROM slot WHERE target = ? AND tests > failed LIMIT 1", t.id))
             if r["skip"] or r["ok"] is None and not t.worked:
@@ -343,7 +354,9 @@ class Monitor:
                 t.due = min(t.due, mono + 60)
 
     def _judge_speed(self, t, r, ok, s, now, planned):
-        """Is it slow or lossy, on average over the last tests? One lost packet alone says nothing."""
+        """Is it slow or lossy, on average over the last tests? One lost packet alone says nothing. A phone may doze: devices are not judged."""
+        if t.kind in ("device", "site"):
+            return
         t.window.append((now, r))
         while len(t.window) > s["monitor_slow_after"]:
             t.window.popleft()
@@ -393,7 +406,7 @@ class Monitor:
                 keys = ["gateway", "internet"] if ip.is_global else ["gateway"] if kernel.route_get(str(ip))["gateway"] else []
             except (ValueError, OSError):
                 keys = ["gateway", "internet"]
-            host = workflows.split_target(t.service["address"])[0] if t.service else ""
+            host = workflows.split_target(t.what["address"])[0] if t.what and t.what["address"] else t.ip or ""
             try:
                 ipaddress.ip_address(host)
             except ValueError:
