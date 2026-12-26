@@ -901,7 +901,7 @@ class Application(Lab):
 class Packets(Lab):
     def test_capture_and_analyse(self):
         path = self.tmp + "/c.pcap"
-        p = self.spawn("client", sys.executable, TOOL, "capture", "-i", "eth0", "-t", "4", "-w", path, "-q", "--json")
+        p = self.spawn("client", sys.executable, TOOL, "capture", "-i", "eth0", "-t", "9", "-w", path, "-q", "--json")
         time.sleep(1)
         self.nm("http", "http://web.lab/")
         self.nm("port", WEB + ":81")

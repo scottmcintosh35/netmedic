@@ -284,9 +284,11 @@ class Job:
         if self.ended or self.stopped or self.timed_out:
             return
         self.stopped, self.timed_out = not timed_out, timed_out
+        # A command that is still starting may not hear it, so ask again. Once it has shown something, a second time would cut off its summary.
+        asking = ((signal.SIGINT, 12),) if self.events else ((signal.SIGINT, 1),) * 12
 
         def work():
-            for sig, wait in ((signal.SIGINT, 12), (signal.SIGKILL, 5)):
+            for sig, wait in asking + ((signal.SIGKILL, 5),):
                 try:
                     os.killpg(self.process.pid, sig)
                 except OSError:
