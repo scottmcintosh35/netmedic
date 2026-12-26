@@ -12,9 +12,10 @@ import time
 from . import localtime, notices, reports, results, settings
 from .core import VERSION, UserError, ui
 from .localtime import lasting as _span
-from .monitoring import PERIODS, availability
+from .monitoring import PERIODS
 from .parts import ORDER, plain
 from .store import Store
+from .uptime import availability
 
 KINDS = {"week": "Weekly network health report", "month": "Monthly network health report"}
 DELAY = {"gateway": "Delay to the router", "internet": "Delay to the internet", "dns": "Name lookup", "service": "Response of %s", "device": "Delay to %s", "port": "Delay to %s"}

@@ -94,8 +94,9 @@ def view(app, now=None):
     # --- the other locations
     there = [x for x in sites.view(m, s, True, False, now)["sites"] if not x["own"]] if m.store else []
     if there:
-        lost = [x["name"] for x in there if x["stale"] or not x["seen"]]
-        row("sites", "Connected locations", "attention" if lost else "healthy", "%d of %d" % (len(there) - len(lost), len(there)), "No current report from %s." % ", ".join(lost[:5]) if lost else "All of them send their reports.", "#/sites")
+        lost = [x for x in there if x["stale"] or not x["seen"]]
+        named = ", ".join("%s (%s)" % (x["name"], x["status_text"].lower() if x["seen"] else "never reported") for x in lost[:5]) + (" and %d more" % (len(lost) - 5) if len(lost) > 5 else "")
+        row("sites", "Connected locations", "attention" if lost else "healthy", "%d of %d" % (len(there) - len(lost), len(there)), "No current report from %s." % named if lost else "All of them send their reports.", "#/sites")
     r = m.sites.state()
     if r["on"] or r["damaged"]:
         row("reporting", "Reports to the main NetMedic", "problem" if r["damaged"] else "attention" if r["error"] else "healthy" if r["last"] else "untested", ago(r["last"]) if r["last"] else "None yet", r["error"] or "", "#/sites")

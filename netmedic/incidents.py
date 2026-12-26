@@ -7,7 +7,7 @@ Incidents of other locations arrive with their reports and are kept in the same 
 import json
 import time
 
-from . import localtime, reports, results
+from . import localtime, reports, results, settings
 from .core import VERSION, UserError
 from .parts import plain
 from .privacy import safe_note
@@ -152,6 +152,9 @@ def show(store, c, names, technical, now):
     out = {"id": c["id"], "site": c["site"], "site_name": names.get(c["site"]), "title": head, "meaning": meaning, "name": c["name"], "part": c["part"], "start": c["start"], "end": c["end"], "planned": bool(c["planned"]), "cut": bool(c["cut"]),
            "state": state(c), "acked": c["acked"], "resolved": c["resolved"], "repeat": before(store, c), "affected": [{k: p.get(k) for k in (("key", "name", "part", "kind", "start", "end", "detail") if technical else ("name", "part", "kind", "start", "end"))} for p in parts],
            "elsewhere": [dict(x, site_name=names.get(x["site"])) for x in elsewhere(store, c, now, names)], "reported": where_silent(store, c, names, now), "notes": store.one("SELECT count(*) AS n FROM case_note WHERE cid = ?", c["id"])["n"]}
+    r = store.one("SELECT seen FROM site WHERE id = ?", c["site"]) if c["site"] and not c["end"] else None
+    if r and r["seen"] and now - r["seen"] > settings.current()["site_late_after"] * 60:
+        out["asof"] = r["seen"]                            # whether it is still going on is not known: the location does not report
     if technical:
         out.update(acked_by=c["acked_by"], resolved_by=c["resolved_by"], resolution=c["resolution"])
     return out

@@ -21,6 +21,7 @@ from .cmd_link import is_there
 from .core import CannotTest, UserError
 from .early import Early
 from .sites import Sites
+from .uptime import availability, share
 from .parts import BASIC, ORDER, REPORTED, plain
 from .store import FILE, Store, StoreError
 
@@ -104,19 +105,6 @@ CHECKS = {"gateway": check_gateway, "internet": check_internet, "dns": check_dns
 
 
 # --- arithmetic with time ---------------------------------------------------------------------------------
-
-def overlap(a, b):
-    """Seconds that are in both lists of (start, end)."""
-    return sum(max(0.0, min(e, y) - max(s, x)) for s, e in a for x, y in b)
-
-
-def availability(watched, downs):
-    """(percent or None, seconds watched, seconds down). Only 100 when nothing at all was missing."""
-    seen, down = sum(e - s for s, e in watched), overlap(watched, downs)
-    if not seen:
-        return None, 0.0, 0.0
-    return (100.0 if not down else min(99.999, int(100000 * (1 - down / seen)) / 1000.0)), seen, down
-
 
 # --- one target ---------------------------------------------------------------------------------------------
 
@@ -547,7 +535,7 @@ class Monitor:
             percent, seen, lost = availability(watched, downs)
             mean, (st, tested, since, last) = means.get(t["id"], {}), state.get(t["id"], ("untested", None, None, None))
             real = [i for i in mine if i["kind"] == "down" and not i["planned"]]
-            row = {"key": t["key"], "name": t["name"], "kind": t["kind"], "icon": t["icon"], "watched_now": t["id"] in live, "status": st, "tested": tested, "since": since, "uptime": percent, "watched_seconds": round(seen),
+            row = {"key": t["key"], "name": t["name"], "kind": t["kind"], "icon": t["icon"], "watched_now": t["id"] in live, "status": st, "tested": tested, "since": since, "uptime": percent, "watched_seconds": round(seen), "share": share(seen + sum(b - a for a, b in planned), length),
                    "down_seconds": round(lost), "outages": len(real), "longest": round(max([(i["end"] or now) - i["start"] for i in real] or [0])), "ms": mean.get("ms"), "loss": mean.get("loss"), "jitter": mean.get("jitter"),
                    "watched": [[round(a), round(b)] for a, b in merge(watched, length / 400.0)], "planned": [[round(a), round(b)] for a, b in merge(planned, length / 400.0)],
                    "events": [{"kind": i["kind"], "start": i["start"], "end": i["end"], "planned": bool(i["planned"])} for i in reversed(mine)][-400:]}

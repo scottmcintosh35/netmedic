@@ -374,6 +374,7 @@ class Alerts:
         return {"email": dict({k: v for k, v in e.items() if k != "password"}, password_set=bool(e["password"])), "damaged": self.damaged, "zone": localtime.zone_name(now), "link": self.link, "details": self.details,
                 "webhook": {"on": w["on"], "format": w["format"], "verify": w["verify"], "secret_set": bool(w["secret"]), "url_set": bool(w["url"]), "url_host": urlsplit(w["url"]).hostname if w["url"] else None},
                 "formats": FORMATS, "security": SECURITY, "repeat": REPEAT, "windows": sorted(shown, key=lambda x: x["next"][0] if x["next"] else 0),
+                "sites": [{"key": "site:%d" % r["id"], "name": r["name"]} for r in self.store.all("SELECT id, name FROM site ORDER BY name COLLATE NOCASE")] if self.store else [],
                 "messages": self.store.all("SELECT id, created, channel, kind, title, tries, next, sent, error FROM message ORDER BY id DESC LIMIT 50") if self.store else []}
 
     def windows_now(self, now):
@@ -383,13 +384,13 @@ class Alerts:
         return [{"name": w["name"], "start": o[0], "end": o[1], "targets": w["targets"]} for w, o in found if o and o[0] <= now]
 
     def maintenance(self, key, now):
-        """The maintenance window in which this target is right now, or None."""
+        """The maintenance window in which this target is right now, with its end as "until", or None."""
         with self.lock:
             for w in self.windows:
                 if not w["targets"] or key in w["targets"]:
                     o = occurrences(w, now)
                     if o and o[0] <= now:
-                        return w
+                        return dict(w, until=o[1])
         return None
 
     def channels(self):

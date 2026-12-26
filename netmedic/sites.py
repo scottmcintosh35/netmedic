@@ -29,12 +29,16 @@ from .parts import ORDER, plain
 from .reports import when
 from .settings import web_url, write_json
 from .store import stored
+from .uptime import availability, share
 
-EVERY, LATE = 60, 180                                  # seconds between two reports; from when on the page calls the values old
+EVERY = 60                                             # seconds between two reports
 FULL = 3600                                            # how often a report also holds the days and the older incidents
 MAX_SITES, MAX_REPORT, CLOCK = 100, 1 << 20, 600       # CLOCK: seconds that two clocks may differ
 STATES = ("healthy", "attention", "problem", "untested")
-STATUS = {"online": "Online", "degraded": "Degraded", "offline": "Offline", "unknown": "Unknown"}
+# online, degraded: it reports, and everything there works or not. delayed: its reports are late, so its values are old. offline: they
+# have stopped for so long that this is an outage. unknown: it has never reported, or has no results. disabled: nobody watches there.
+STATUS = {"online": "Online", "degraded": "Degraded", "delayed": "Delayed reporting", "offline": "Offline", "unknown": "Unknown", "disabled": "Monitoring disabled", "maintenance": "Maintenance"}
+LIVE = ("online", "degraded", "maintenance")           # states in which the values can be those of now
 PARTS = ("gateway", "internet", "dns", "service", "device")
 KEPT = {"on": False, "address": "", "id": 0, "key": "", "fingerprint": "", "plain": False}
 
@@ -79,7 +83,6 @@ def describe(monitor, s, now, full=False):
         live = [(t.id, t.key, t.name, t.kind, t.state(), (t.down or t.slow or {}).get("start")) for t in monitor.targets.values() if t.kind != "site"]
         states = {d["id"]: devices.status(d, monitor.targets.get("device:%d" % d["id"]), s, now) for d in store.all("SELECT * FROM device WHERE state = 'known'")}
     live.sort(key=lambda t: (ORDER[t[3]], t[2].lower()))
-    from .monitoring import availability
     parts, periods = [], []
     for length in (1, 7):
         since = now - length * 86400
@@ -88,18 +91,19 @@ def describe(monitor, s, now, full=False):
             if i["kind"] == "down":
                 downs.setdefault(i["target"], []).append((i["start"], i["end"] or now))
         spans = store.spans(since, now)
-        periods.append({t[0]: (availability(spans.get(t[0], ([], []))[0], downs.get(t[0], []))[0], means.get(t[0], {})) for t in live})
+        periods.append({t[0]: (availability(spans.get(t[0], ([], []))[0], downs.get(t[0], [])), means.get(t[0], {})) for t in live})
     for key, name, label, kind, state, since in live[:200]:
         mean = periods[0][key][1]
-        parts.append({"key": name, "name": label, "part": stored(kind), "status": state, "since": since, "day": periods[0][key][0], "week": periods[1][key][0], "ms": mean.get("ms") and round(mean["ms"], 2), "loss": mean.get("loss") and round(mean["loss"], 3)})
+        parts.append({"key": name, "name": label, "part": stored(kind), "status": state, "since": since, "day": periods[0][key][0][0], "week": periods[1][key][0][0], "share": share(periods[1][key][0][1], 7 * 86400), "ms": mean.get("ms") and round(mean["ms"], 2), "loss": mean.get("loss") and round(mean["loss"], 3)})
     cases = store.all("SELECT * FROM cases WHERE site = 0 AND part != 'site' AND (end IS NULL OR end > ?) ORDER BY end IS NOT NULL, start DESC LIMIT 200", now - 30 * 86400 if full else start)
-    out = {"format": 1, "version": VERSION, "time": now, "watching": monitor.on, "status": status, "headline": headline, "text": text, "parts": parts,
+    window = monitor.alerts.maintenance("site:0", now)
+    out = {"format": 1, "version": VERSION, "time": now, "watching": monitor.on, "maintenance": window and window["until"], "status": status, "headline": headline, "text": text, "parts": parts,
            "devices": {k: sum(1 for x in states.values() if x[0] == k) for k in ("online", "offline", "resting", "unknown")},
            "warnings": store.all("SELECT kind, severity, title FROM warning WHERE ended IS NULL AND dismissed IS NULL ORDER BY severity = 'problem' DESC, first DESC LIMIT 20"),
            "incidents": [{"id": c["id"], "root": c["root"], "name": c["name"], "part": stored(c["part"]), "start": c["start"], "end": c["end"], "planned": bool(c["planned"]), "cut": bool(c["cut"]),
                           "parts": [dict({k: p[k] for k in ("name", "kind", "start", "end")}, part=stored(p["part"])) for p in incidents.parts_of(store, c)[:30]]} for c in cases]}
-    if full:
-        out["days"] = [dict(data, date=date, status=state) for date, (state, data) in sorted(daybook.days(store, 0, daybook.date_of(now - 40 * 86400), daybook.date_of(now), now).items())]
+    # today belongs to every report: the main NetMedic counts with it
+    out["days"] = [dict(data, date=date, status=state) for date, (state, data) in sorted(daybook.days(store, 0, daybook.date_of(now - 40 * 86400 if full else now), daybook.date_of(now), now).items())]
     return out
 
 
@@ -147,8 +151,8 @@ def clean_report(d, now):
     time_of = lambda x, key, needed=False: _number(x, key, 0, now + CLOCK, needed)
     percent, flag = lambda x, key: _number(x, key, 0, 100), lambda x, key: x.get(key) is True
     devices = d.get("devices") if isinstance(d.get("devices"), dict) else {}
-    out = {"version": _text(d, "version", 20), "time": time_of(d, "time", True), "watching": flag(d, "watching"), "status": _one_of(d, "status", STATES), "headline": _text(d, "headline", 200), "text": _text(d, "text", 1000),
-           "parts": [{"key": _text(p, "key", 40), "name": _text(p, "name", 100), "part": _one_of(p, "part", PARTS), "status": _one_of(p, "status", STATES), "since": time_of(p, "since"), "day": percent(p, "day"), "week": percent(p, "week"),
+    out = {"version": _text(d, "version", 20), "time": time_of(d, "time", True), "watching": flag(d, "watching"), "maintenance": _number(d, "maintenance", 0, now + 366 * 86400), "status": _one_of(d, "status", STATES), "headline": _text(d, "headline", 200), "text": _text(d, "text", 1000),
+           "parts": [{"key": _text(p, "key", 40), "name": _text(p, "name", 100), "part": _one_of(p, "part", PARTS), "status": _one_of(p, "status", STATES), "since": time_of(p, "since"), "day": percent(p, "day"), "week": percent(p, "week"), "share": _number(p, "share", 0, 1),
                       "ms": _number(p, "ms", 0, 1e6), "loss": percent(p, "loss")} for p in _list(d, "parts", 200)],
            "devices": {k: _number(devices, k, 0, 1e5) or 0 for k in ("online", "offline", "resting", "unknown")},
            "warnings": [{"kind": _text(w, "kind", 20), "severity": _one_of(w, "severity", STATES), "title": _text(w, "title", 200)} for w in _list(d, "warnings", 20)],
@@ -158,7 +162,7 @@ def clean_report(d, now):
         _bad("incidents")
     if "days" in d:
         out["days"] = [{"date": x["date"] if re.match(r"^\d{4}-\d\d-\d\d$", str(x.get("date"))) else _bad("date"), "status": _one_of(x, "status", STATES),
-                        "data": dict({k: _number(x, k, 0, 1e6) or 0 for k in ("watched", "down", "outages", "slow", "warnings")}, uptime=percent(x, "uptime"),
+                        "data": dict({k: _number(x, k, 0, 1e6) or 0 for k in ("watched", "down", "outages", "slow", "warnings")}, **{k: _number(x, k, 0, limit) for k, limit in (("possible", 1e6), ("begun", 1e6), ("start", now + CLOCK)) if x.get(k) is not None}, uptime=percent(x, "uptime"),
                                      parts=[{"name": _text(p, "name", 100), "part": _one_of(p, "part", PARTS), "watched": _number(p, "watched", 0, 1e6), "down": _number(p, "down", 0, 1e6), "uptime": percent(p, "uptime"), "ms": _number(p, "ms", 0, 1e6), "loss": percent(p, "loss")} for p in _list(x, "parts", 60)])}
                        for x in _list(d, "days", 60)]
     return out
@@ -432,30 +436,58 @@ class Sites:
 
 # --- the page --------------------------------------------------------------------------------------------------------------------------------------------------------
 
-def judge(d, seen, limit, now):
-    """(online, degraded, offline or unknown; words) of a location."""
+def judge(d, seen, s, now, since=0.0, until=None):
+    """(one of STATUS, what it means in words, are the values those of now?) of a location.
+
+    seen: when its last report arrived. since: when this NetMedic was started; nobody could report to it before. until: the end of the maintenance that is going on."""
     if d is None or not seen:
-        return "unknown", "It has never reported"
-    if now - seen > limit:
-        return "offline", "No report for %s" % localtime.lasting(now - seen)
-    if not d["watching"]:
-        return "unknown", "Monitoring is turned off there"
-    if d["status"] == "untested":
-        return "unknown", "There are no results yet"
-    return ("online" if d["status"] == "healthy" else "degraded"), d["headline"]
+        return "unknown", "It has never reported", False
+    age, fresh = now - seen, now - seen <= s["site_late_after"] * 60
+    if now - max(seen, since) > s["site_offline_after"] * 60:
+        found = "offline", "No report for %s" % localtime.lasting(age)
+    elif not fresh:
+        found = "delayed", "No report for %s" % localtime.lasting(age) + (". This NetMedic was started %s ago, and nothing has arrived since" % localtime.lasting(now - since) if seen < since else "")
+    elif not d["watching"]:
+        found = "disabled", "Monitoring is turned off there"
+    elif d["status"] == "untested":
+        found = "unknown", d["headline"] or "There are no results yet"
+    else:
+        found = "online" if d["status"] == "healthy" else "degraded", d["headline"]
+    if until:
+        found = "maintenance", "Planned maintenance until %s. %s" % (when(until), found[1])
+    return found + (fresh,)
 
 
-def _row(store, key, name, text, department, d, seen, limit, technical, now):
-    status, words = judge(d, seen, limit, now)
-    live = status in ("online", "degraded")
-    days = [json.loads(r["data"]) for r in store.all("SELECT data FROM day WHERE site = ? AND date >= ?", key, daybook.date_of(now - 29 * 86400))]
-    watched, down = sum(x.get("watched") or 0 for x in days), sum(x.get("down") or 0 for x in days)
+def brief(monitor, key, d, seen, s, now):
+    """The state of one location, the same on every page. key 0: this installation, which is always up to date."""
+    window = monitor.alerts.maintenance("site:%d" % key, now)
+    until = max([x for x in (window and window["until"], d and d.get("maintenance")) if x and x > now] or [0]) or None
+    status, words, fresh = judge(d, seen, s, now, monitor.sites.since if key else 0.0, until)
+    return {"status": status, "status_text": STATUS[status], "words": words, "seen": seen, "stale": bool(key and seen and not fresh), "current": fresh and status in LIVE and d["watching"] and d["status"] != "untested"}
+
+
+def read(row):
+    try:
+        return json.loads(row["report"]) if row["report"] else None
+    except ValueError:
+        return None
+
+
+def state_of(monitor, key, s, now):
+    """The state of another location for the calendar, or None."""
+    r = key and monitor.store.one("SELECT * FROM site WHERE id = ?", key)
+    return dict(brief(monitor, key, read(r), r["seen"], s, now), name=r["name"]) if r else None
+
+
+def _row(monitor, key, name, text, department, d, seen, s, technical, now):
+    store, about = monitor.store, brief(monitor, key, d, seen, s, now)
+    live, month = about["current"], daybook.last_days(store, key, 30, now)
     found = store.all("SELECT * FROM cases WHERE site = ? AND planned = 0 AND part != 'site' AND ifnull(end, ?) > ? ORDER BY start DESC", key, now, now - 30 * 86400)
-    out = {"id": key, "name": name, "text": text, "department": department, "own": not key, "status": status, "status_text": STATUS[status], "words": words, "seen": seen, "stale": bool(key and seen and now - seen > LATE), "month": daybook.uptime(watched, down), "month_down": down,
-           "incidents": len(found), "open": [{"id": c["id"], "title": plain("down", c["part"], c["name"])[0], "start": c["start"]} for c in found if not c["end"]] if status != "unknown" else [],
-           "score": health.watched_score(d["parts"], now) if live else {"score": None, "why": words}, "parts": [], "devices": None, "warnings": []}
+    out = dict(about, id=key, name=name, text=text, department=department, own=not key, month=month["uptime"], month_down=month["down"], month_share=month["share"],
+               incidents=len(found), open=[{"id": c["id"], "title": plain("down", c["part"], c["name"])[0], "start": c["start"]} for c in found if not c["end"]] if about["status"] not in ("unknown", "disabled") else [],
+               score=health.watched_score(d["parts"], now) if live else {"score": None, "why": about["words"]}, parts=[], devices=None, warnings=[])
     if d:
-        out.update(parts=[{k: p[k] for k in ("name", "part", "status", "since", "day", "week", "ms", "loss")} for p in d["parts"]], devices=d["devices"], warnings=[w["title"] for w in d["warnings"] if technical or w["kind"] not in ("links", "baseline")])
+        out.update(parts=[{k: p.get(k) for k in ("name", "part", "status", "since", "day", "week", "share", "ms", "loss")} for p in d["parts"]], devices=d["devices"], warnings=[w["title"] for w in d["warnings"] if technical or w["kind"] not in ("links", "baseline")])
         if technical:
             out["version"] = d["version"]
     return out
@@ -463,24 +495,16 @@ def _row(store, key, name, text, department, d, seen, limit, technical, now):
 
 def view(monitor, s, technical, may_manage, now, only=None):
     """All locations, this one first, and whether what is wrong now concerns one of them or several."""
-    store, limit = monitor.store, s["site_offline_after"] * 60
-    names = monitor.names()
-    own = describe(monitor, s, now)
-    rows = [_row(store, 0, names[0] or "This location", s["site_text"], s["site_department"], own, now, limit, technical, now)]
-    for r in store.all("SELECT * FROM site ORDER BY name COLLATE NOCASE"):
-        try:
-            d = json.loads(r["report"]) if r["report"] else None
-        except ValueError:
-            d = None
-        rows.append(_row(store, r["id"], r["name"], r["text"], r["department"], d, r["seen"], limit, technical, now))
-    rows = [r for r in rows if only is None or r["id"] in only]
-    return {"now": now, "sites": rows, "spread": spread(store, rows, now), "offline_after": s["site_offline_after"], "manage": may_manage}
+    store, names = monitor.store, monitor.names()
+    rows = [_row(monitor, 0, names[0] or "This location", s["site_text"], s["site_department"], describe(monitor, s, now), now, s, technical, now)] if only is None or 0 in only else []
+    rows += [_row(monitor, r["id"], r["name"], r["text"], r["department"], read(r), r["seen"], s, technical, now) for r in store.all("SELECT * FROM site ORDER BY name COLLATE NOCASE") if only is None or r["id"] in only]
+    return {"now": now, "sites": rows, "spread": spread(store, rows, now), "late_after": s["site_late_after"], "offline_after": s["site_offline_after"], "manage": may_manage}
 
 
 def spread(store, rows, now):
     """Does an outage affect one location or several? One line for each kind of open problem."""
     names, out = {r["id"]: r["name"] for r in rows}, []
-    talking = [r for r in rows if r["status"] in ("online", "degraded")]
+    talking = [r for r in rows if r["current"]]
     silent = [r["name"] for r in rows if r["status"] == "offline"]
     if silent:
         own = next((r for r in rows if r["own"]), None)
