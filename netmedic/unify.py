@@ -258,7 +258,9 @@ def cases_near(links, start, end):
     if not store:
         return []
     near = store.all("SELECT * FROM cases WHERE site = 0 AND start < ? AND ifnull(end, 9e15) > ? ORDER BY start DESC LIMIT 300", end + EARLY, start - EARLY)
-    keys = {c["id"]: keys_of(store, c) for c in near}
+    keys = {c["id"]: {c["root"]} for c in near}
+    for r in store.all("SELECT DISTINCT i.cid, t.key FROM incident i JOIN target t ON t.id = i.target WHERE i.cid IN (%s)" % ",".join(map(str, keys))) if near else ():
+        keys[r["cid"]].add(r["key"])
     whose = devices_of(links, set().union(*keys.values() or [set()]))
     return [(c, set().union(*[whose[k] for k in keys[c["id"]]])) for c in near]
 

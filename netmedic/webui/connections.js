@@ -95,7 +95,7 @@ async function overview(box) {
 }
 async function one(box, name) {
   let d = await api("/api/connections/" + name);
-  const devices = d.fields.some(f => f.kind === "numbers") ? (await api("/api/devices")).devices.filter(x => x.state === "known").map(x => [x.id, x.name]) : [];
+  const devices = d.fields.some(f => f.kind === "numbers") ? (await api("/api/devices?brief=1")).devices.filter(x => x.state === "known").map(x => [x.id, x.name]) : [];
   const more = EXTRA[name] ? await EXTRA[name]() : null;
   async function show(said) {
     const error = errorLine(), done = h("span", {class: "saved", role: "status"}, said || ""), out = h("div"), after = more && more.after ? more.after(d, () => form.read(), (job, text) => act(job, text)) : {}, form = fieldsForm(d, devices, after), save = h("button", {class: "primary"}, "Save settings"), head = h("section", {class: "panel"}, h("h2", null, PARTS[name][0]), h("p", {class: "dim"}, PARTS[name][2]), stateLine(d, d.now));

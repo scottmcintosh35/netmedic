@@ -105,15 +105,20 @@ def no_snmp(r):
 
 def nics(r, found):
     """{device: [(row, state)]} of the real ports that the devices still have."""
-    ids = [d["id"] for d, _, _ in found]
-    out = {}
-    if ids:
-        read = {d["id"]: (st.get("read") or 0) for d, _, st in found}
-        for n in r.links.db.all("SELECT * FROM nic WHERE device IN (%s) AND state IS NOT NULL ORDER BY ifindex, id" % ",".join(map(str, ids))):
+    ids, read = [d["id"] for d, _, _ in found], {d["id"]: (st.get("read") or 0) for d, _, st in found}
+
+    def rows(cond):
+        out = {}
+        for n in r.links.db.all("SELECT * FROM nic WHERE state IS NOT NULL%s ORDER BY ifindex, id" % cond):
             st = json.loads(n["state"])
-            if st.get("port") and n["seen"] >= read[n["device"]] - 1:
+            if st.get("port"):
                 out.setdefault(n["device"], []).append((n, st))
-    return out
+        return out
+    if not ids:
+        return {}
+    every = rows(" AND device IN (%s)" % ",".join(map(str, ids))) if len(ids) < 4 and "nics" not in r.kept else r.once("nics", lambda: rows(""))          # several widgets of one page ask for the same
+    mine = {k: [(n, st) for n, st in every.get(k, ()) if n["seen"] >= read[k] - 1] for k in ids}
+    return {k: v for k, v in mine.items() if v}
 
 
 def chosen_ports(r, found):

@@ -26,8 +26,8 @@ export async function devicePage(main, id, query, part = "") {
   main.append(h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/devices"}, icon("back", 16), "All devices")), head, error, editor, body);
 
   async function change() {
-    const all = await api("/api/devices").catch(() => ({devices: []})), u = k => [...new Set(all.devices.map(x => x[k]).filter(Boolean))].sort();
-    place(editor, form(d.device, d.categories, {locations: u("location"), departments: u("department")}, async b => { await api("/api/devices/" + id, {body: b}); editor.replaceChildren(); await load(); }, () => editor.replaceChildren()));
+    const all = await api("/api/devices?brief=1").catch(() => ({locations: [], departments: []}));
+    place(editor, form(d.device, d.categories, {locations: all.locations, departments: all.departments}, async b => { await api("/api/devices/" + id, {body: b}); editor.replaceChildren(); await load(); }, () => editor.replaceChildren()));
   }
   function drawHead() {
     const x = d.device, target = x.address || x.ip, more = dropdown("More about " + x.name), item = (pic, text, href, props = {}) => h("a", {href, ...props}, icon(pic, 18), text), going = d.windows.find(w => w.now);

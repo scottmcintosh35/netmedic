@@ -2,6 +2,7 @@
 import {bits, h, s} from "/api.js";
 import {shape} from "/icons.js";
 import {NODE, arrange, bounds, fit} from "/maplayout.js";
+import {LOTS, covers, crosses, crowd, frame, hit, within} from "/mapmany.js";
 
 export const PICTURE = {internet: "internet", firewall: "firewall", router: "router", core: "switch", switch: "switch", access_point: "wifi", server: "server", vm: "cube", hypervisor: "app", storage: "archive", backup: "history", workstation: "browser", printer: "printer", phone: "phone", ups: "battery", camera: "camera", site: "destination", other: "cube"};
 const LINE = {verified: null, defined: "14 5", inferred: "6 6", unknown: "1.5 7"}, LEAST = .08, MOST = 3;
@@ -27,22 +28,25 @@ const mark = (status, x, y, size = 20) => { const g = s("g", {class: "mark s-" +
  * box: the element it is drawn into. chosen(what): something was selected ({node}, {link}, {group} or null). moved(places): somebody has dragged something. fold(key): a group was opened or closed.
  */
 export function mapView(box, {chosen, moved, fold}) {
-  const lines = s("g", {class: "lines"}), areas = s("g", {class: "areas"}), heads = s("g", {class: "heads"}), things = s("g", {class: "things"}), view = s("g", {class: "view"}, areas, lines, heads, things);
+  const lines = s("g", {class: "lines"}), areas = s("g", {class: "areas"}), heads = s("g", {class: "heads"}), things = s("g", {class: "things"}), all = crowd(mark), view = s("g", {class: "view"}, areas, all.g, lines, heads, things), hint = h("p", {class: "maphint", hidden: true});
   const svg = s("svg", {class: "mapsvg", role: "group", "aria-label": "Network map. Use the arrow keys to go from one device to the next, and Enter to select it.", tabindex: "0"}, view);
-  box.replaceChildren(svg);
+  box.replaceChildren(svg, hint);
   let k = 1, ox = 0, oy = 0, plan = {at: new Map(), boxes: [], links: [], ways: new Map()}, show = {}, picked = null, still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const nodes = new Map(), links = new Map(), groups = new Map();
-  const place = () => { view.setAttribute("transform", `translate(${ox} ${oy}) scale(${k})`); svg.classList.toggle("far", k < .36); };
+  let every = [], part = null, whole = false, due = 0, least = LEAST, stamp = {};          // every: all that is on the map; part: what of it is drawn, if it is too much for drawing all of it
+  const many = () => every.length > LOTS && !whole;
+  const place = () => { view.setAttribute("transform", `translate(${ox} ${oy}) scale(${k})`); svg.classList.toggle("far", k < .36); if (many() && !due) due = requestAnimationFrame(() => { due = 0; look(); }); };
   const size = () => { const r = svg.getBoundingClientRect(); return {w: r.width || 1, h: r.height || 1, x: r.left, y: r.top}; };
-  const spot = id => { const p = plan.at.get(id); if (p) return p; const b = plan.boxes.find(b => "group:" + b.key === id); return b ? {x: b.x + b.w / 2, y: b.y + b.h / 2, w: b.w, h: b.h} : null; };
+  const spot = id => { const p = plan.at.get(id); if (p) return p; const b = id.startsWith("group:") && plan.boxes.find(b => "group:" + b.key === id); return b ? {x: b.x + b.w / 2, y: b.y + b.h / 2, w: b.w, h: b.h} : null; };
 
+  /** The way of a line and the place for its words, worked out without asking the browser: it would have to lay out the page again for each line. */
   function wire(l) {
-    const a = spot(l.from), b = spot(l.to), way = [l.from, l.to].map((x, i, both) => { const w = plan.ways.get(x); return w && w.to === both[1 - i] ? w : null; }).find(Boolean); if (!a || !b) return "";
-    if (way) return corners(way.points);
+    const a = spot(l.from), b = spot(l.to), way = [l.from, l.to].map((x, i, both) => { const w = plan.ways.get(x); return w && w.to === both[1 - i] ? w : null; }).find(Boolean), half = (d, x1, y1, x2, y2) => ({d, x: (x1 + x2) / 2, y: (y1 + y2) / 2}); if (!a || !b) return {d: "", x: 0, y: 0};
+    if (way) { const [x, y] = way.points.at(-1), [px, py] = way.points.at(-2), n = Math.hypot(x - px, y - py) || 1, back = Math.min(n / 2, 13) / n; return {d: corners(way.points), x: x + (px - x) * back, y: y + (py - y) * back}; }
     const [p, q] = a.y <= b.y ? [a, b] : [b, a], ph = (p.h || NODE.h) / 2, qh = (q.h || NODE.h) / 2, gap = q.y - qh - (p.y + ph);
-    if (gap > 8) { const y1 = p.y + ph, y2 = q.y - qh, bend = Math.min(60, gap / 2); return `M${p.x} ${y1}C${p.x} ${y1 + bend} ${q.x} ${y2 - bend} ${q.x} ${y2}`; }
+    if (gap > 8) { const y1 = p.y + ph, y2 = q.y - qh, bend = Math.min(60, gap / 2); return half(`M${p.x} ${y1}C${p.x} ${y1 + bend} ${q.x} ${y2 - bend} ${q.x} ${y2}`, p.x, y1, q.x, y2); }
     const [u, v] = a.x <= b.x ? [a, b] : [b, a], x1 = u.x + (u.w || NODE.w) / 2, x2 = v.x - (v.w || NODE.w) / 2;
-    return x2 > x1 ? `M${x1} ${u.y}L${x2} ${v.y}` : `M${a.x} ${a.y}L${b.x} ${b.y}`;
+    return x2 > x1 ? half(`M${x1} ${u.y}L${x2} ${v.y}`, x1, u.y, x2, v.y) : half(`M${a.x} ${a.y}L${b.x} ${b.y}`, a.x, a.y, b.x, b.y);
   }
   function words(l) {
     if (l.all.length > 1) return l.all.length + " connections";
@@ -50,10 +54,9 @@ export function mapView(box, {chosen, moved, fold}) {
     return l.used === null || l.used === undefined ? bits(Math.max(l.input || 0, l.output || 0)) : (l.used < 1 ? "under 1" : Math.round(l.used)) + "% used";
   }
   function dressLink(e, l) {
-    const d = wire(l), bad = l.health === "problem" || l.health === "attention", text = words(l);
+    const {d, x, y} = wire(l), bad = l.health === "problem" || l.health === "attention", text = words(l);
     e.g.setAttribute("class", `link b-${l.basis} s-${l.health}`); e.l = l;
     for (const p of e.paths) p.setAttribute("d", d);
-    let x = 0, y = 0; try { const line = e.paths[1], n = line.getTotalLength(), p = line.getPointAtLength(d.includes("Q") ? n - Math.min(n / 2, 13) : n / 2); x = p.x; y = p.y; } catch { /* a browser that has not drawn it yet */ }
     e.more.replaceChildren(...[bad ? mark(l.health, x, y) : null, text ? s("g", {class: "words", transform: `translate(${x} ${y + (bad ? 24 : 0)})`}, s("rect", {x: -(text.length * 3.6 + 7), y: -10, width: text.length * 7.2 + 14, height: 20, rx: 6}), s("text", {y: 4, "text-anchor": "middle"}, text)) : null].filter(Boolean));
   }
   function drawLink(l) {
@@ -76,9 +79,9 @@ export function mapView(box, {chosen, moved, fold}) {
       ...(b.closed ? [s("text", {class: "said", x: 40, y: 58}, b.words)] : []), ...(b.closed && b.status !== "untested" ? [mark(b.status, b.w - 5, 5)] : []));
   }
   /** Bring what is drawn in line with "plan"; what is there already stays. */
-  function sync(map, layer, list, key, make, dress) {
+  function sync(map, layer, list, key, make, dress, only) {
     const old = new Set(map.keys());
-    for (const x of list) { const id = key(x); let e = map.get(id); if (!e) { e = make(x); map.set(id, e); layer.append(e.g); } old.delete(id); dress(e, x); }
+    for (const x of list) { const id = key(x); let e = map.get(id); const there = !!e; if (!e) { e = make(x); map.set(id, e); layer.append(e.g); } old.delete(id); if (!there || !only) dress(e, x); }
     for (const id of old) { const e = map.get(id); e.g.remove(); if (e.top) e.top.remove(); map.delete(id); }
   }
   function makeNode(n) { const g = s("g", {tabindex: "-1", role: "button"}); return drag({g, key: n.id}, () => pick({node: n.id})); }
@@ -91,8 +94,21 @@ export function mapView(box, {chosen, moved, fold}) {
     paint(list);
   }
   function paint(list) {
-    const seen = (list || [...nodes.values()].map(e => e.n)).filter(n => plan.at.has(n.id));
-    sync(groups, areas, plan.boxes, b => b.key, makeGroup, dressGroup); sync(links, lines, plan.links, l => l.from + "|" + l.to, drawLink, (e, l) => { e.paths[1].toggleAttribute("stroke-dasharray", !!LINE[l.basis]); if (LINE[l.basis]) e.paths[1].setAttribute("stroke-dasharray", LINE[l.basis]); dressLink(e, l); }); sync(nodes, things, seen, n => n.id, makeNode, dressNode);
+    if (list) every = list.filter(n => plan.at.has(n.id)); stamp = {}; part = null;
+    sync(groups, areas, plan.boxes, b => b.key, makeGroup, dressGroup); if (many()) look(); else { all.clear(); hint.hidden = true; fill(every, plan.links); }
+  }
+  /** Too much for drawing all of it: with details only what is in the window and a little around it, or everything from far away. */
+  function look() {
+    const r = size(), now = frame(r, k, ox, oy); if (!many()) return;
+    if (part && !part.far && covers(part, now) && (now.right - now.x) * 5 > part.right - part.x) return;
+    const keep = new Set([picked && picked.node, ...[...nodes].filter(([, e]) => e.g === document.activeElement || e.g.classList.contains("held")).map(([id]) => id)]), again = !!part, far = within(every, plan.at, now).length > LOTS;
+    let f = frame(r, k, ox, oy, .4); if (!far && within(every, plan.at, f).length > LOTS * 1.5) f = now;
+    part = {...f, far}; hint.hidden = !far; if (far) hint.textContent = `${every.length.toLocaleString()} devices. Zoom in or select one to see the names.`;
+    if (far) all.draw(every, plan.at, plan.links, wire, lit, k, stamp); else all.clear();
+    fill(every.filter(n => keep.has(n.id) || !far && within([n], plan.at, f).length), far ? [] : plan.links.filter(l => crosses(spot(l.from), spot(l.to), f)), again);
+  }
+  function fill(seen, wires, only) {
+    sync(links, lines, wires, l => l.from + "|" + l.to, drawLink, (e, l) => { e.paths[1].toggleAttribute("stroke-dasharray", !!LINE[l.basis]); if (LINE[l.basis]) e.paths[1].setAttribute("stroke-dasharray", LINE[l.basis]); dressLink(e, l); }, only); sync(nodes, things, seen, n => n.id, makeNode, dressNode, only);
     light(); const first = things.querySelector('[tabindex="0"]') || things.firstElementChild; if (first) first.setAttribute("tabindex", "0"); for (const e of groups.values()) e.head.setAttribute("tabindex", "0");
   }
 
@@ -106,11 +122,14 @@ export function mapView(box, {chosen, moved, fold}) {
     for (const e of groups.values()) for (const g of [e.g, e.top]) g.classList.toggle("dim", !!lit && !e.b.nodes.some(n => lit.has(n.id)));
   }
   function pick(what, quiet) { picked = what; light(); if (!quiet) chosen(what); }
-  svg.addEventListener("click", ev => { if (ev.target === svg && !slid) pick(null); });
+  svg.addEventListener("click", ev => {
+    if (slid) return; const r = size(), id = part && part.far && !ev.target.closest(".node, .link, .head") ? hit(every, plan.at, (ev.clientX - r.x - ox) / k, (ev.clientY - r.y - oy) / k, 12 / k) : null;
+    if (id) { pick({node: id}); goTo(id); } else if (ev.target === svg) pick(null);
+  });
 
   // --- zooming and moving -----------------------------------------------------------------------------------------------------------
-  function zoom(f, x, y) { const r = size(); x = x ?? r.w / 2; y = y ?? r.h / 2; const n = Math.min(MOST, Math.max(LEAST, k * f)); ox = x - (x - ox) * n / k; oy = y - (y - oy) * n / k; k = n; place(); }
-  function fitAll() { const b = bounds(plan), r = size(), left = r.w > 600 ? 70 : 20, n = Math.min(1.25, Math.max(LEAST, Math.min((r.w - left - 20) / b.w, (r.h - 40) / b.h))); k = n; ox = Math.max(left, (r.w - b.w * k) / 2) - b.x * k; oy = Math.max(20, (r.h - b.h * k) / 2) - b.y * k; place(); }
+  function zoom(f, x, y) { const r = size(); x = x ?? r.w / 2; y = y ?? r.h / 2; const n = Math.min(MOST, Math.max(least, k * f)); ox = x - (x - ox) * n / k; oy = y - (y - oy) * n / k; k = n; place(); }
+  function fitAll() { const b = bounds(plan), r = size(), left = r.w > 600 ? 70 : 20, room = r.h - (every.length > LOTS ? 60 : 0), n = Math.min(1.25, (r.w - left - 20) / b.w, (room - 40) / b.h); least = Math.min(LEAST, n); k = n; ox = Math.max(left, (r.w - b.w * k) / 2) - b.x * k; oy = Math.max(20, (room - b.h * k) / 2) - b.y * k; place(); }
   function goTo(id, near = .8) { const p = spot(id), r = size(); if (!p) return; k = Math.max(k, near); ox = r.w / 2 - p.x * k; oy = r.h / 2 - p.y * k; if (!still) { view.classList.add("glide"); setTimeout(() => view.classList.remove("glide"), 350); } place(); }
   function reveal(id) { const p = spot(id), r = size(); if (!p) return; const x = p.x * k + ox, y = p.y * k + oy, m = 70; if (x < m || y < m || x > r.w - m || y > r.h - m) goTo(id, k); }
   svg.addEventListener("wheel", ev => { ev.preventDefault(); const r = size(); zoom(Math.exp(-ev.deltaY * (ev.deltaMode ? .05 : .0016)), ev.clientX - r.x, ev.clientY - r.y); }, {passive: false});
@@ -156,10 +175,12 @@ export function mapView(box, {chosen, moved, fold}) {
   /** The next device in this direction. */
   function toward(from, [dx, dy]) {
     const p = from ? plan.at.get(from) : null; let best = null, far = Infinity;
-    for (const [id, q] of plan.at) { if (id === from || !nodes.has(id)) continue; const x = p ? q.x - p.x : q.x, y = p ? q.y - p.y : q.y, along = x * dx + y * dy, off = Math.abs(x * dy) + Math.abs(y * dx); if (p && along <= 4) continue; const d = p ? along + off * 2.2 : q.y * 10 + q.x; if (d < far) { far = d; best = id; } }
+    for (const [id, q] of plan.at) { if (id === from) continue; const x = p ? q.x - p.x : q.x, y = p ? q.y - p.y : q.y, along = x * dx + y * dy, off = Math.abs(x * dy) + Math.abs(y * dx); if (p && along <= 4) continue; const d = p ? along + off * 2.2 : q.y * 10 + q.x; if (d < far) { far = d; best = id; } }
     if (best) focus(best);
   }
-  function focus(id) { const e = nodes.get(id); if (!e) return; for (const x of things.querySelectorAll('[tabindex="0"]')) x.setAttribute("tabindex", "-1"); e.g.setAttribute("tabindex", "0"); reveal(id); e.g.focus({preventScroll: true}); }
+  function focus(id) {
+    if (!plan.at.has(id)) return; if (many() && !nodes.has(id)) { goTo(id, .6); look(); } const e = nodes.get(id); if (!e) return; for (const x of things.querySelectorAll('[tabindex="0"]')) x.setAttribute("tabindex", "-1"); e.g.setAttribute("tabindex", "0"); reveal(id); e.g.focus({preventScroll: true});
+  }
   svg.addEventListener("keydown", ev => {
     const by = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[ev.key];
     if (ev.key === "+" || ev.key === "=") zoom(1.25); else if (ev.key === "-") zoom(.8); else if (ev.key === "0") fitAll(); else if (ev.key === "Escape") pick(null); else if (by && ev.target === svg) toward(null, by); else return; ev.preventDefault();
@@ -178,10 +199,13 @@ export function mapView(box, {chosen, moved, fold}) {
     return {out, w, h: high};
   }
   const save = (blob, name) => { const a = h("a", {href: URL.createObjectURL(blob), download: name}); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); };
-  function asSvg(title, name) { save(new Blob([new XMLSerializer().serializeToString(file(title).out)], {type: "image/svg+xml"}), name + ".svg"); }
+  /** For a picture and for paper everything has to be there, also what is outside of the window. */
+  function complete(on) { if (every.length <= LOTS || whole === on) return; whole = on; paint(); }
+  const copied = title => { complete(true); try { return file(title); } finally { complete(false); } };
+  function asSvg(title, name) { save(new Blob([new XMLSerializer().serializeToString(copied(title).out)], {type: "image/svg+xml"}), name + ".svg"); }
   /** The page may not load pictures from anywhere, not even from itself as data. So the shapes are drawn one by one. */
   async function asPng(title, name) {
-    const {out, w, h: high} = file(title), f = Math.min(2, 12000 / w, 12000 / high), holder = h("div", {class: "offscreen", "aria-hidden": "true"}); out.style.position = "absolute"; holder.append(out); document.body.append(holder);
+    const {out, w, h: high} = copied(title), f = Math.min(2, 12000 / w, 12000 / high), holder = h("div", {class: "offscreen", "aria-hidden": "true"}); out.style.position = "absolute"; holder.append(out); document.body.append(holder);
     try {
       const c = h("canvas"); c.width = Math.ceil(w * f); c.height = Math.ceil(high * f); const x = c.getContext("2d"), back = out.getScreenCTM().inverse();
       for (const e of out.querySelectorAll("rect, path, circle, text")) {
@@ -195,6 +219,6 @@ export function mapView(box, {chosen, moved, fold}) {
     } finally { holder.remove(); }
   }
   place();
-  return {svg, draw, zoom, fit: fitAll, goTo, focus, asSvg, asPng, select: what => pick(what, true), highlight: set => { lit = set; light(); }, has: id => nodes.has(id), print: () => { const b = bounds(plan), keep = [k, ox, oy]; svg.setAttribute("viewBox", `${b.x - 20} ${b.y - 20} ${b.w + 40} ${b.h + 40}`); k = 1; ox = oy = 0; place(); return () => { svg.removeAttribute("viewBox"); [k, ox, oy] = keep; place(); }; },
-    end: () => { removeEventListener("pointermove", move); removeEventListener("pointerup", lift); removeEventListener("pointercancel", lift); }};
+  return {svg, draw, zoom, fit: fitAll, goTo, focus, asSvg, asPng, select: what => pick(what, true), highlight: set => { lit = set; stamp = {}; if (many()) { part = null; look(); } else light(); }, print: () => { complete(true); const b = bounds(plan), keep = [k, ox, oy]; svg.setAttribute("viewBox", `${b.x - 20} ${b.y - 20} ${b.w + 40} ${b.h + 40}`); k = 1; ox = oy = 0; place(); return () => { svg.removeAttribute("viewBox"); [k, ox, oy] = keep; complete(false); place(); }; },
+    end: () => { cancelAnimationFrame(due); removeEventListener("pointermove", move); removeEventListener("pointerup", lift); removeEventListener("pointercancel", lift); }};
 }

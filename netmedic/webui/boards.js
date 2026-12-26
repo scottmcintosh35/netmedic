@@ -13,12 +13,12 @@ export const filterChoices = async again => { if (!choices || again) choices = a
 
 /** A box above the page. The rest of the page rests until it is closed. */
 export function dialog(title, content, props = {}) {
-  const close = () => { d.close(); }, d = h("dialog", {class: "dialog " + (props.class || ""), "aria-label": title}, h("header", {class: "row spread nowrap"}, h("h2", {class: "big"}, title), h("button", {type: "button", class: "quiet square", "aria-label": "Close", onclick: () => close()}, icon("close", 20))), content);
+  const close = () => { d.close(); }, away = () => { if (d.open) close(); }, d = h("dialog", {class: "dialog " + (props.class || ""), "aria-label": title}, h("header", {class: "row spread nowrap"}, h("h2", {class: "big"}, title), h("button", {type: "button", class: "quiet square", "aria-label": "Close", onclick: () => close()}, icon("close", 20))), content);
   const back = document.activeElement;
-  d.addEventListener("close", () => { d.remove(); if (back && back.isConnected) back.focus(); if (props.closed) props.closed(); });
+  d.addEventListener("close", () => { d.remove(); removeEventListener("hashchange", away); if (back && back.isConnected) back.focus(); if (props.closed) props.closed(); });
   d.addEventListener("click", ev => { if (ev.target === d) { const r = d.getBoundingClientRect(); if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) close(); } });
   document.body.append(d); d.showModal();
-  addEventListener("hashchange", () => { if (d.open) close(); }, {once: true});
+  addEventListener("hashchange", away);
   return {close, element: d};
 }
 

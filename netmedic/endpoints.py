@@ -135,17 +135,31 @@ def _warnings(c, rest):
 
 
 def _devices(c, rest):
+    try:
+        return _device_list(c, rest)
+    finally:
+        if c.method != "GET":                              # something was changed: the list is read again
+            c.app.look.shelf.drop("inventory")
+
+
+def _device_list(c, rest):
     c.need("devices")
     store, s, may_scan, m = c.store(), settings.current(), allowed(c.who, "monitoring"), re.match(r"^/(\d{1,12})(?:/(log|state)(?:/(\d{1,12}))?)?$", rest)
 
-    def page():
-        out = devices.view(c.monitor, s, c.now, may_scan)
-        inventory.decorate(c.app.links, out["devices"], allowed(c.who, "people"), c.now)
-        return out
+    def page(part=False):
+        people = allowed(c.who, "people")
+
+        def make():
+            out = devices.view(c.monitor, s, c.now, False)
+            inventory.decorate(c.app.links, out["devices"], people, c.now)
+            return out
+        out = c.app.look.shelf.get(("inventory", people), 3, make) if part else make()          # everybody who has the list open shares one
+        out = dict(out, now=c.now, watching=c.monitor.on, scan=devices.scan_state(c.monitor, s, may_scan))
+        return devices.narrow(out, c.get) if part else out
     if c.method == "GET" and rest == "/export":
         return c.handler.send_file("devices.csv", "text/csv; charset=utf-8", devices.export(store).encode())
     if c.method == "GET" and not rest:
-        return page()
+        return devices.brief(store) if c.get("brief") else page(bool(c.get("page")))
     if c.method == "POST" and rest == "/import":
         r = c.body(2 << 20)
         out = devices.import_csv(store, r.get("csv"), r.get("apply") is True, c.now)

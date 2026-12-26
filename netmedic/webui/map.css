@@ -95,6 +95,12 @@
 .mapsvg .mark .glyph { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; stroke: var(--off); }
 .mapsvg .mark.s-healthy .glyph { stroke: var(--healthy); } .mapsvg .mark.s-problem .glyph { stroke: var(--problem); } .mapsvg .mark.s-attention .glyph { stroke: var(--attention); } .mapsvg .mark.s-maintenance .glyph { stroke: var(--maintenance); }
 .mapsvg.far .words, .mapsvg.far .node .name { visibility: hidden; }
+.mapsvg .crowd { pointer-events: none; }
+.mapsvg .far-tile { fill: var(--edge); stroke: none; }
+.mapsvg .far-tile.s-problem { fill: var(--problem); } .mapsvg .far-tile.s-attention { fill: var(--attention); } .mapsvg .far-tile.s-maintenance { fill: var(--maintenance); } .mapsvg .far-tile.s-untested { opacity: .6; }
+.mapsvg .far-line { fill: none; stroke: var(--edge); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.mapsvg .far-line.s-problem { stroke: var(--problem); } .mapsvg .far-line.s-attention { stroke: var(--attention); }
+.maphint { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); max-width: calc(100% - 150px); padding: 6px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow); pointer-events: none; font-size: .9375rem; text-align: center; }
 
 @media (min-width: 1100px) { .mapstage.sided { grid-template-columns: minmax(0, 1fr) 380px; } }
 @media (max-width: 1099px) {
@@ -109,6 +115,6 @@
   .maptools .field.inline select { width: 100%; max-width: none; }
 }
 @media print {
-  .maptools, .zoomer, .mapside, .mapkey > summary { display: none !important; }
+  .maptools, .zoomer, .maphint, .mapside, .mapkey > summary { display: none !important; }
   .mapstage { height: 88vh; } .mapbox { border: 0; }
 }

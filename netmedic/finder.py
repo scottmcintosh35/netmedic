@@ -97,6 +97,7 @@ def _problems(c, words):
 
 def _fits(words, *texts):
     text = " ".join(str(t or "") for t in texts).lower()
+    text += " " + text.replace("-", "")                    # "wifi" finds "Wi-Fi", and "email" finds "e-mail"
     return all(w in text for w in words)
 
 

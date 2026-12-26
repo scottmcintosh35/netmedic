@@ -15,7 +15,7 @@ export async function mapPage(main, id, query) {
   const stage = h("div", {class: "mapstage"}, canvas, side);
   main.append(h("div", {class: "boardhead"}, h("div", null, h("h1", null, "Network map"), fresh), tools), error, stage, list, key);
   let d = null, view = null, picked = null, timer = 0, gone = false, lateSince = 0;
-  const S = {group: query.get("group") ?? stored("map-group") ?? "", words: stored("map-words") || "", off: new Set((stored("map-off") || "").split(",").filter(Boolean)), incident: query.get("incident") || "", plain: (stored("map-plain") ?? (state.mode === "simple" ? "1" : "")) === "1", closed: null, listed: false};
+  const S = {group: query.get("group") ?? stored("map-group") ?? null, words: stored("map-words") || "", off: new Set((stored("map-off") || "").split(",").filter(Boolean)), incident: query.get("incident") || "", plain: (stored("map-plain") ?? (state.mode === "simple" ? "1" : "")) === "1", closed: null, listed: false};
   const folds = () => "map-folded-" + S.group;
   const remember = () => { try { sessionStorage.setItem(folds(), JSON.stringify([...S.closed])); } catch { /* private window */ } };
   function folded() {
@@ -56,7 +56,10 @@ export async function mapPage(main, id, query) {
   async function look(all) {
     clearTimeout(timer);
     try {
-      const x = await api("/api/map" + queryText({group: S.group, have: d && !all ? d.mark : ""}), {patience: 20000}); if (gone) return;
+      const x = await api("/api/map" + queryText({group: S.group || "", have: d && !all ? d.mark : ""}), {patience: 20000}); if (gone) return;
+      if (S.group === null) {                         // nobody has chosen yet: a large network is easier to read by location, if there are not hundreds of them
+        const places = new Set(x.nodes.map(n => n.location)).size; S.group = x.nodes.length > MANY && !x.arranged && places > 2 && places <= 40 ? "location" : ""; if (S.group) return look(true);
+      }
       lateSince = 0; error.textContent = ""; fresh.classList.remove("late"); fresh.replaceChildren(icon("healthy", 16), `As of ${when(x.now, true)}`);
       if (x.nodes) { const first = !d; d = x; if (Object.keys(waiting).length) Object.assign(d.places, waiting); if (!S.closed) S.closed = folded(); bar(); legend(); draw(first); panel(); if (first && id) go(id); if (first && id && query.get("connect") && d.may) addConnection(d, id, () => look(true)); if (first && query.get("find")) go(query.get("find")); }
     } catch (e) {

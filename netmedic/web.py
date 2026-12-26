@@ -9,6 +9,7 @@ Security model. Whoever signs in can probe the network from this host, so:
   * state-changing requests need a custom header, which other web sites cannot send.
 """
 import argparse
+import gzip
 import hashlib
 import html
 import http.server
@@ -41,7 +42,7 @@ from .profile import Recorder
 from .privacy import HIDDEN, display_target, safe_text, safe_values
 from .wizard import Wizard
 
-SCRIPTS = ["app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "reporting", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "importer", "tickets", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "known", "techhome", "statusview", "statuspage", "status", "map", "mapdraw", "mapside", "maplayout"]
+SCRIPTS = ["app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "reporting", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "importer", "tickets", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "known", "techhome", "statusview", "statuspage", "status", "map", "mapdraw", "mapmany", "mapside", "maplayout"]
 STYLES = ["style", "frame", "boards", "wall", "map", "device", "status", "reports"]
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/wall": ("wall.html", "text/html; charset=utf-8"), "/status": ("status.html", "text/html; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
 ASSETS.update({"/%s.js" % n: (n + ".js", "text/javascript; charset=utf-8") for n in SCRIPTS})
@@ -367,6 +368,7 @@ class App:
                 del self.jobs[key]
         self._load_runs()
         self.compared, self.monitor.cleaned = (None, 0.0, None), 0.0
+        self.look.shelf.rows.clear()
         self.links.reload()
         self.monitor.refresh()
 
@@ -769,6 +771,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _json(self, data, code=200, extra=()):
         body = json.dumps(data, default=str).encode()
+        if len(body) > 8192 and "gzip" in self.headers.get("Accept-Encoding", ""):          # the map of a large network has megabytes, and most of it repeats
+            body, extra = gzip.compress(body, 1), tuple(extra) + (("Content-Encoding", "gzip"), ("Vary", "Accept-Encoding"))
         self._head(code, "application/json", len(body), extra)
         if self.command != "HEAD":
             self.wfile.write(body)

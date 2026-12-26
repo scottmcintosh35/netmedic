@@ -57,12 +57,12 @@ export function boardGrid({widgets, kinds, ask, filter = {}, every = 60, extra, 
       const at = box.contains(document.activeElement) ? document.activeElement : null;
       box.replaceChildren(...kept.map(c => c.box));
       if (at && at.isConnected) at.focus({preventScroll: true});
-      for (const id of old.keys()) if (!cards.has(id)) delete have[id];
+      for (const [id, c] of old) { if (!cards.has(id)) delete have[id]; if (cards.get(id) !== c) rooms.unobserve(c.body); }
     },
     redraw() { for (const c of cards.values()) draw(c); },
     narrow(f) { filter = f; have = {}; return load(); },
     start(seconds = every) { if (stop) stop(); every = seconds; if (seconds) stop = poll(load, seconds * 1000, () => {}); else { stop = null; load(); } },
-    stop() { if (stop) stop(); stop = null; },
+    stop() { if (stop) stop(); stop = null; for (const c of cards.values()) rooms.unobserve(c.body); },
   };
   api.set(widgets);
   return api;

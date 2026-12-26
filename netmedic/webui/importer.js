@@ -25,7 +25,7 @@ export function pairTable(name, word, title) {
   const body = h("div", null, loading()), error = errorLine();
   let open = false;
   async function load() {
-    const [d, all] = await Promise.all([api(`/api/connections/${name}/hosts`), api("/api/devices")]), known = all.devices.filter(x => x.state === "known").map(x => [String(x.id), x.name]);
+    const [d, all] = await Promise.all([api(`/api/connections/${name}/hosts`), api("/api/devices?brief=1")]), known = all.devices.filter(x => x.state === "known").map(x => [String(x.id), x.name]);
     const pick = x => h("select", {"aria-label": "Device for " + x.name, onchange: async ev => { const v = ev.currentTarget.value; error.textContent = ""; try { await api(`/api/connections/${name}/link`, {body: {ref: x.ref, device: v ? Number(v) : null}}); say("Saved"); await load(); } catch (y) { error.textContent = y.message; } }}, h("option", {value: ""}, "None"), known.map(([k, t]) => h("option", {value: k, selected: k === String(x.device)}, t)));
     redraw(body, d.rows.length ? table([word[0].toUpperCase() + word.slice(1), "Address", "Device in NetMedic"], d.rows.slice(0, 500).map(x => [h("span", null, h("a", {href: x.link, target: "_blank", rel: "noopener noreferrer"}, x.name), h("span", {class: "dim small"}, h("br"), x.about)), h("span", {class: "mono"}, x.address || "–"), h("div", {class: "stack tight"}, pick(x), x.how && h("span", {class: "dim small"}, x.how))]), {label: title}) : h("p", null, "Nothing was read yet."), d.rows.length > 500 ? h("p", {class: "dim"}, "Only the first 500 are shown.") : null);
   }
