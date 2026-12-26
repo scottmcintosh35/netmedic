@@ -13,7 +13,7 @@ from . import devices, profiles, workflows
 from .core import UserError
 from .settings import host_name
 
-HOW = {"mac": "same hardware address", "address": "same address", "name": "same name", "import": "imported", "manual": "chosen by hand"}
+HOW = {"mac": "same hardware address", "address": "same address", "name": "same name", "serial": "same serial number", "import": "imported", "manual": "chosen by hand"}
 EARLY = 900                                            # seconds by which one program may notice a problem before the other
 # What a role, a group or a template is called, and the category that it means here. The first that fits counts.
 KINDS = [("ups", r"\bups\b|uninterruptible|\bpdu\b"), ("printer", r"print|\bprn"), ("access_point", r"access.?point|\bwap\b|\baps?\b|wireless|wi-?fi|wlan"), ("switch", r"switch|\bsw\b"), ("router", r"router|firewall|gateway|\bfw\b|\bvpn\b|edge|\bwan\b"),
