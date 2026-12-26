@@ -49,7 +49,7 @@ SAVED = {("capture", "write"): "capture-%s.pcap", ("report", "output"): "report-
 DROPPED = {("snapshot", "file"), ("report", "output"), ("capture", "max_mb"), ("perf", "idle")}
 SHOWN_FIRST = {"doctor": "offline", "check": "family", "links": "", "ping": "count size", "trace": "tcp udp port asn", "mtr": "count tcp port asn", "arp": "iface", "neigh": "iface",
         "lldp": "iface time", "dhcp": "iface", "port": "udp banner", "sockets": "listening established port", "tcp": "time", "firewall": "rules all",
-        "listen": "udp time", "perf": "server udp time", "dns": "server compare trace dnssec", "http": "headers insecure", "tls": "starttls", "snmp": "community",
+        "listen": "udp time", "perf": "server udp time", "dns": "server compare trace dnssec", "http": "headers insecure", "tls": "starttls", "snmp": "community user auth auth_password priv priv_password",
         "capture": "iface time count write", "watch": "count", "whois": "full", "pcap": "print", "monitor": "time log", "report": "redact offline",
         "route": "all", "sweep": "", "subnet": "split contains"}
 LABELS = {"iface": "Interface", "df": "Do not fragment", "tos": "ToS", "ttl": "TTL", "dscp": "DSCP (QoS)", "sni": "Server name (SNI)", "asn": "Show network owners",
@@ -57,7 +57,7 @@ LABELS = {"iface": "Interface", "df": "Do not fragment", "tos": "ToS", "ttl": "T
           "timeout": "Timeout (seconds)", "interval": "Interval (seconds)", "time": "Duration (seconds)", "size": "Payload size (bytes)", "queries": "Probes per hop",
           "max_hops": "Maximum hops", "no_names": "Skip name lookups", "portal_url": "Captive portal test URL", "max": "Largest size to try", "source": "Source address",
           "fail_after": "Misses that count as an outage", "old": "Compare", "new": "With", "no_follow": "Do not follow redirects", "no_promisc": "Only traffic to this host",
-          "insecure": "Accept any certificate", "headers": "Show response headers", "method": "HTTP method", "community": "SNMP community", "all": "Show everything",
+          "insecure": "Accept any certificate", "headers": "Show response headers", "method": "HTTP method", "community": "SNMP community", "user": "User name (version 3)", "auth": "Signing in (version 3)", "auth_password": "Password for signing in", "priv": "Encryption (version 3)", "priv_password": "Password for encryption", "all": "Show everything",
           "compare": "Compare resolvers", "trace": "Follow the delegation", "quiet": "Statistics only", "print": "List every packet", "top": "Rows per list",
           "rules": "Show the full rule set", "listening": "Listening only", "established": "Connections only", "server": "Server", "redact": "Hide private details", "full": "Full record",
           "banner": "Read the banner", "ports": "Ports", "parallel": "Ports at once", "type": "Record type", "values": "Networks", "split": "Split into /", "oid": "OID to walk", "count": "How many",
@@ -66,6 +66,7 @@ LABELS = {"iface": "Interface", "df": "Do not fragment", "tos": "ToS", "ttl": "T
 MAX_JOBS, KEEP_JOBS, MAX_EVENTS, MAX_SECONDS = 12, 40, 20000, 24 * 3600
 MAX_PER_USER, SOLVE_SECONDS = 3, 300                    # running tests of one standard user; time limit of a guided test
 MAX_UPLOAD, MAX_STORE, MAX_FAVORITES = 200 << 20, 2 << 30, 100
+SECRETS = {"community": "NETMEDIC_SNMP_COMMUNITY", "auth_password": "NETMEDIC_SNMP_AUTH", "priv_password": "NETMEDIC_SNMP_PRIV"}          # fields of the SNMP tool that are never stored, and how the tool gets them
 FILE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$")
 
 
@@ -90,7 +91,7 @@ def fields_of(command, parser):
     for a in parser._actions:
         if a.dest in HIDDEN_OPTIONS or (command, a.dest) in DROPPED:
             continue
-        f = {"dest": a.dest, "label": LABELS.get(a.dest, a.dest.replace("_", " ").capitalize()), "help": (a.help or "").replace("%%", "%").replace("until Ctrl-C", "until you press Stop").replace("default: $NETMEDIC_SNMP_COMMUNITY, or public", "default: public"),
+        f = {"dest": a.dest, "label": LABELS.get(a.dest, a.dest.replace("_", " ").capitalize()), "help": (a.help or "").replace("%%", "%").replace("until Ctrl-C", "until you press Stop").replace("default: $NETMEDIC_SNMP_COMMUNITY, or public", "default: public").replace("default: $NETMEDIC_SNMP_AUTH", "at least 8 characters").replace("default: $NETMEDIC_SNMP_PRIV", "at least 8 characters"),
              "main": not a.option_strings or a.dest in SHOWN_FIRST.get(command, "").split(),
              "positional": not a.option_strings, "default": None, "required": False}
         if isinstance(a, argparse._StoreConstAction) and not isinstance(a, argparse._StoreTrueAction):
@@ -110,7 +111,7 @@ def fields_of(command, parser):
             f.update(kind="select", choices=[["", "None"]] + [[c, c] for c in a.choices])
         else:
             many = a.nargs in ("*", "+")
-            f.update(kind="secret" if a.dest == "community" else "number" if a.type in (int, float) else "text", many=many,
+            f.update(kind="secret" if a.dest in SECRETS else "number" if a.type in (int, float) else "text", many=many,
                      integer=a.type is int, default=a.default if isinstance(a.default, (str, int, float)) else None,
                      required=f["positional"] and a.nargs not in ("?", "*"))
             if a.dest == "iface":
@@ -176,7 +177,7 @@ def build_argv(command, values, folder):
         elif a.dest == "name" and command == "snapshot" and not FILE_NAME.match(v):
             raise UserError("snapshot names may only contain letters, digits, dot, dash and underscore")
         if f["kind"] == "secret":
-            env["NETMEDIC_SNMP_COMMUNITY"] = v         # an argument would be visible in the process list
+            env[SECRETS[a.dest]] = v                   # an argument would be visible in the process list
             continue
         if f["kind"] == "number":
             try:
@@ -308,7 +309,7 @@ class Job:
 
 def without_secrets(command, values):
     """Form values that may be stored and shown again."""
-    return {k: display_target(v) if isinstance(v, str) else v for k, v in values.items() if not (command == "snmp" and k == "community") and v not in (None, "", False)}
+    return {k: display_target(v) if isinstance(v, str) else v for k, v in values.items() if k not in SECRETS and v not in (None, "", False)}
 
 
 SSO_PAGE = """<!DOCTYPE html>

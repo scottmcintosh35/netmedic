@@ -13,7 +13,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from netmedic import cli, cmd_app, cmd_capture, cmd_history, cmd_path, cmd_transport, core, dns, kernel, packet, probe  # noqa: E402
+from netmedic import cli, cmd_app, cmd_capture, cmd_history, cmd_path, cmd_transport, core, dns, kernel, packet, probe, snmp  # noqa: E402
 
 ETH = "ffffffffffff02000000000108"
 
@@ -95,9 +95,9 @@ class Parsing(unittest.TestCase):
             self.assertRaises(core.UserError, dns.encode_name, bad)
 
     def test_snmp_encoding(self):
-        self.assertEqual(cmd_app._ber_oid("1.3.6.1.4.1.8072").hex(), "06072b06010401bf08")
-        self.assertEqual([cmd_app.ber_int(v).hex() for v in (0, 127, 128, -1)], ["020100", "02017f", "02020080", "0201ff"])
-        self.assertEqual(cmd_app._oid_text(bytes.fromhex("2b06010401bf08")), "1.3.6.1.4.1.8072")
+        self.assertEqual(snmp.ber_oid("1.3.6.1.4.1.8072").hex(), "06072b06010401bf08")
+        self.assertEqual([snmp.ber_int(v).hex() for v in (0, 127, 128, -1)], ["020100", "02017f", "02020080", "0201ff"])
+        self.assertEqual(snmp.oid_text(bytes.fromhex("2b06010401bf08")), "1.3.6.1.4.1.8072")
 
     def test_table_and_json(self):
         ui = core.UI()

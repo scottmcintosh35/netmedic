@@ -175,7 +175,7 @@ Also included: `links` `watch` `neigh` `route` `trace` `subnet` `sockets` `tcp` 
 
 ## Limits
 
-* SNMP is v1/v2c only; v3 is not supported.
+* SNMP only reads. Encrypted SNMPv3 needs the Python package `cryptography`; signing in without encryption works without it.
 * Single sign-on is OpenID Connect only; SAML and Kerberos are not supported.
 * `capture` is written in Python and misses packets on busy links (it tells you when). On those, record with `tcpdump -w`
   and run `netmedic pcap` on the file.

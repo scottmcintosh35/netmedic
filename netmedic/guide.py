@@ -180,10 +180,10 @@ GUIDE = {
         "read": [("behind / ahead", "under a second is fine; Kerberos and Active Directory fail beyond 5 minutes"), ("stratum", "the distance from a reference clock; 1 to 4 is normal")],
         "examples": [("ntp", "Compare with public time servers"), ("ntp {gateway}", "Does the router serve the right time?"), ("ntp dc1.example.com dc2.example.com", "Compare your own time servers")]},
     "snmp": {
-        "about": "Asks a switch, router or other device for its name, uptime and the state, speed and error counters of all its ports. It needs the read community that is set on the device (SNMP v1 or v2c).",
+        "about": "Asks a switch, router or other device for its name, uptime and the state, speed and error counters of all its ports. It only reads. It needs what is set on the device: a user name with passwords (SNMP version 3), or the read community (versions 1 and 2c, which send it unprotected).",
         "when": ["You want to see a switch's port errors without logging in to it", "You found the switch port with lldp and want its counters", "You want to test SNMP before adding a device to monitoring"],
-        "read": [("IN ERR", "damaged packets received: a bad cable, port or transceiver"), ("OUT DISC", "packets dropped because the port is overloaded"), ("no answer", "wrong community, SNMP is off, or an access list on the device blocks this server")],
-        "examples": [("snmp 192.168.1.2", "The device and all its ports, with the community \"public\""), ("snmp 192.168.1.2 -c monitoring", "With another community"),
+        "read": [("IN ERR", "damaged packets received: a bad cable, port or transceiver"), ("OUT DISC", "packets dropped because the port is overloaded"), ("no answer", "wrong community, SNMP is off, or an access list on the device blocks this server"), ("refuses the password", "version 3 says what is wrong: the user, the password for signing in, or the encryption")],
+        "examples": [("snmp 192.168.1.2", "The device and all its ports, with the community \"public\""), ("snmp 192.168.1.2 -c monitoring", "With another community"), ("snmp 192.168.1.2 -u netmedic --auth sha256 --priv aes", "Version 3, signed and encrypted; the passwords come from $NETMEDIC_SNMP_AUTH and $NETMEDIC_SNMP_PRIV"),
                      ("snmp 192.168.1.2 1.3.6.1.2.1.1", "List everything below one OID, here the system group")]},
     "whois": {
         "about": "Looks up who a domain, IP address or network number (AS) is registered to, and whom to contact about it. It asks the public registries, so it needs internet access.",

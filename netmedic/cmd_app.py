@@ -11,9 +11,8 @@ import tempfile
 import time
 from urllib.parse import urljoin, urlsplit
 
-from . import dns, probe, settings
+from . import dns, probe, settings, snmp
 from .cmd_path import _family
-from .ber import ber, ber_int, ber_items, ber_read
 from .core import UserError, clean, human_time, ms, run, ui
 from .privacy import safe_url
 from .results import Problem, classify_response
@@ -415,96 +414,7 @@ def cmd_ntp(args):
     return out, code
 
 
-# --- snmp (v1/v2c, read only) -----------------------------------------------------------
-
-def _ber_oid(oid):
-    parts = [int(x) for x in oid.strip(".").split(".")]
-    out = bytes([parts[0] * 40 + parts[1]])
-    for p in parts[2:]:
-        chunk = [p & 127]
-        while p > 127:
-            p >>= 7
-            chunk.append(p & 127 | 128)
-        out += bytes(reversed(chunk))
-    return ber(6, out)
-
-
-def _oid_text(b):
-    out, v = [str(b[0] // 40), str(b[0] % 40)], 0
-    for x in b[1:]:
-        v = v << 7 | x & 127
-        if not x & 128:
-            out.append(str(v))
-            v = 0
-    return ".".join(out)
-
-
-def _snmp_value(tag, b):
-    if tag == 2:
-        return int.from_bytes(b, "big", signed=True)
-    if tag in (0x41, 0x42, 0x43, 0x46):
-        return int.from_bytes(b, "big")
-    if tag == 0x40:
-        return socket.inet_ntoa(b)
-    if tag == 6:
-        return _oid_text(b)
-    if tag == 4:
-        text = b.decode("utf-8", "replace")
-        return text if text.isprintable() or "\n" in text else ":".join("%02x" % x for x in b)
-    return None      # Null, noSuchObject, endOfMibView...
-
-
-class Snmp:
-    def __init__(self, ip, community, port=161, timeout=2.0, version=1):
-        self.addr, self.community, self.timeout, self.version = (ip, port), community.encode(), timeout, version
-        self.sock = socket.socket(probe.family_of(ip), socket.SOCK_DGRAM)
-        self.sock.connect(self.addr)
-
-    def request(self, pdu, oids, a=0, b=0):
-        rid = int.from_bytes(os.urandom(3), "big")
-        binds = b"".join(ber(0x30, _ber_oid(o) + b"\x05\x00") for o in oids)
-        body = ber(pdu, ber_int(rid) + ber_int(a) + ber_int(b) + ber(0x30, binds))
-        msg = ber(0x30, ber_int(self.version) + ber(4, self.community) + body)
-        for _ in range(3):
-            self.sock.send(msg)
-            end = time.monotonic() + self.timeout
-            while select.select([self.sock], [], [], max(0, end - time.monotonic()))[0]:
-                try:
-                    data = self.sock.recv(65535)
-                    _, inner, _ = ber_read(data)
-                    _, _, (_, reply) = list(ber_items(inner))
-                    got, err, _, binds = list(ber_items(reply))
-                    if int.from_bytes(got[1], "big") != rid:
-                        continue
-                    if int.from_bytes(err[1], "big") == 2:
-                        return []
-                    out = []
-                    for _, vb in ber_items(binds[1]):
-                        (_, oid), (tag, val) = list(ber_items(vb))
-                        out.append((_oid_text(oid), tag, _snmp_value(tag, val)))
-                    return out
-                except ConnectionRefusedError:
-                    raise UserError("SNMP port is closed on %s" % self.addr[0])
-                except (IndexError, ValueError):
-                    continue
-        raise UserError("no SNMP answer from %s: wrong community, SNMP off, or an access list (agents never say which)" % self.addr[0])
-
-    def get(self, *oids):
-        return {o: v for o, t, v in self.request(0xA0, oids) if t < 0x80}
-
-    def walk(self, root, limit=20000):
-        root, cur, n = root.strip("."), root.strip("."), 0
-        while n < limit:
-            rows = self.request(0xA5, [cur], 0, 25) if self.version else self.request(0xA1, [cur])
-            if not rows:
-                return
-            for oid, tag, val in rows:
-                if not oid.startswith(root + ".") or tag >= 0x80 or oid == cur:
-                    return
-                cur = oid
-                n += 1
-                yield oid, val
-
+# --- snmp (read only) -----------------------------------------------------------------------
 
 IF = "1.3.6.1.2.1.2.2.1."
 IFX = "1.3.6.1.2.1.31.1.1.1."
@@ -515,23 +425,36 @@ def cmd_snmp(args):
     ip = probe.lookup(host)
     if args.oid and not re.match(r"^\.?[012](\.\d+)+$", args.oid):
         raise UserError("give a numeric OID such as 1.3.6.1.2.1.1")
-    community = args.community or os.environ.get("NETMEDIC_SNMP_COMMUNITY") or "public"
-    s = Snmp(ip, community, port, args.timeout, 0 if args.v1 else 1)
+    if args.user:
+        access = {"version": "3", "user": args.user, "auth": args.auth, "auth_password": args.auth_password or os.environ.get("NETMEDIC_SNMP_AUTH", ""), "priv": args.priv, "priv_password": args.priv_password or os.environ.get("NETMEDIC_SNMP_PRIV", "")}
+        for on, key, words in ((access["auth"], "auth_password", "signing in (--auth-password or $NETMEDIC_SNMP_AUTH)"), (access["priv"], "priv_password", "encryption (--priv-password or $NETMEDIC_SNMP_PRIV)")):
+            if on and len(access[key]) < 8:
+                raise UserError("the password for %s must have at least 8 characters" % words)
+        if access["priv"] and not access["auth"]:
+            raise UserError("encryption needs signing in as well: choose --auth")
+        if access["priv"] == "aes256" and snmp.AUTH[access["auth"]][2] < 24:
+            raise UserError("AES-256 needs SHA-256 or longer for signing in; with a shorter hash, manufacturers do it in different ways")
+    elif args.auth or args.priv:
+        raise UserError("--auth and --priv belong to SNMP version 3 and need --user")
+    else:
+        access = {"version": "1" if args.v1 else "2c", "community": args.community or os.environ.get("NETMEDIC_SNMP_COMMUNITY") or "public"}
+    s = snmp.Snmp(ip, access, port, args.timeout)
+    show = lambda v: snmp.text(v)
     if args.oid:
         ui.head("SNMP walk of %s on %s" % (args.oid, host))
         rows = []
         for oid, val in s.walk(args.oid):
-            rows.append({"oid": oid, "value": val})
-            ui.line("  %s = %s" % (oid, val))
+            rows.append({"oid": oid, "value": show(val)})
+            ui.line("  %s = %s" % (oid, show(val)))
         if not rows:
             for oid, val in s.get(args.oid).items():
-                rows.append({"oid": oid, "value": val})
-                ui.line("  %s = %s" % (oid, val))
+                rows.append({"oid": oid, "value": show(val)})
+                ui.line("  %s = %s" % (oid, show(val)))
         if not rows:
             ui.item("warn", "nothing at that OID")
         return rows, 0 if rows else 1
     base = "1.3.6.1.2.1.1."
-    sysinfo = s.get(*[base + x for x in ("1.0", "3.0", "4.0", "5.0", "6.0")])
+    sysinfo = {o: show(v) for o, v in s.get(*[base + x for x in ("1.0", "3.0", "4.0", "5.0", "6.0")]).items()}
     up = sysinfo.get(base + "3.0")
     ui.head("Device %s" % host)
     ui.pairs([("name", sysinfo.get(base + "5.0")), ("description", str(sysinfo.get(base + "1.0") or "").split("\n")[0]),
@@ -543,7 +466,7 @@ def cmd_snmp(args):
                "in_discards": IF + "13", "out_discards": IF + "19"}
     for col, oid in columns.items():
         for o, v in s.walk(oid):
-            table.setdefault(int(o.rsplit(".", 1)[1]), {})[col] = v
+            table.setdefault(int(o.rsplit(".", 1)[1]), {})[col] = show(v)
     ui.head("Interfaces")
     state = {1: ("up", "ok"), 2: ("down", "dim")}
     rows = []
@@ -625,11 +548,16 @@ def register(add):
     p.add_argument("servers", nargs="*")
     p.add_argument("--timeout", type=float, default=2.0)
     _family(p)
-    p = add("snmp", "Application", "ask a switch or router for its identity, ports and errors (v1/v2c)", cmd_snmp)
+    p = add("snmp", "Application", "ask a switch or router for its identity, ports and errors (v1/v2c/v3)", cmd_snmp)
     p.add_argument("target")
     p.add_argument("oid", nargs="?", help="walk this OID instead of showing the summary")
     p.add_argument("-c", "--community", help="default: $NETMEDIC_SNMP_COMMUNITY, or public")
     p.add_argument("--v1", action="store_true")
+    p.add_argument("-u", "--user", help="user name: use SNMP version 3")
+    p.add_argument("--auth", choices=list(snmp.AUTH), default="", help="version 3: how to sign in")
+    p.add_argument("--auth-password", help="default: $NETMEDIC_SNMP_AUTH")
+    p.add_argument("--priv", choices=list(snmp.PRIV), default="", help="version 3: how to encrypt")
+    p.add_argument("--priv-password", help="default: $NETMEDIC_SNMP_PRIV")
     p.add_argument("--timeout", type=float, default=2.0)
     p = add("whois", "Application", "who owns a domain, address or AS number", cmd_whois)
     p.add_argument("query")
