@@ -96,6 +96,11 @@ def view(app, now=None):
     r = m.sites.state()
     if r["on"] or r["damaged"]:
         row("reporting", "Reports to the main NetMedic", "problem" if r["damaged"] else "attention" if r["error"] else "healthy" if r["last"] else "untested", ago(r["last"]) if r["last"] else "None yet", r["error"] or "", "#/sites")
+    # --- other systems, if there are any
+    for x in app.links.all():
+        c = x.state()
+        if c["on"] or x.damaged:
+            row("link:" + x.name, x.title, c["status"], ago(c["worked"]) if c["worked"] else "None yet" if x.name == "traps" else "Never", c["error"] or c["text"] + ("" if c["text"].endswith(".") else "."), "#/settings/connections?show=" + x.name)
     # --- messages, and what went wrong
     if m.store and (m.alerts.email["on"] or m.alerts.webhook["on"]):
         lost = m.store.one("SELECT count(*) AS n FROM message WHERE sent IS NULL AND next IS NULL AND error IS NOT NULL AND created > ?", now - 7 * 86400)["n"]

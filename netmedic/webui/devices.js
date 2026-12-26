@@ -1,5 +1,6 @@
 // The device inventory: what is there, what it is, when it was last seen, and what was done to it.
-import {$, advanced, ago, api, button, check, choose, confirmButton, deviceTabs, duration, errorLine, h, input, linkButton, plural, poll, queryText, redraw, say, state, statusIcon, table, when} from "/api.js";
+import {$, advanced, ago, api, button, check, choose, confirmButton, deviceTabs, errorLine, h, input, linkButton, plural, poll, queryText, redraw, say, state, statusIcon, table, when} from "/api.js";
+import {aboutDevice, testButton} from "/about.js";
 import {icon} from "/icons.js";
 import {portsPage} from "/ports.js";
 
@@ -78,10 +79,10 @@ async function list(main, query) {
 }
 
 async function one(main, id) {
-  const error = errorLine(), head = h("div", {class: "pagehead"}, h("h1", null, "Device")), facts = h("section", {class: "panel"}, h("p", {class: "dim"}, "Loading…")), editor = h("div"), log = h("div"), incidents = h("section", {class: "panel", hidden: true});
+  const error = errorLine(), head = h("div", {class: "pagehead"}, h("h1", null, "Device")), facts = h("section", {class: "panel"}, h("p", {class: "dim"}, "Loading…")), editor = h("div"), log = h("div"), [others, stopOthers] = aboutDevice(id);
   const entry = h("textarea", {id: "l-text", rows: 2, maxLength: 2000}), save = h("button", {class: "primary"}, "Add entry"), writer = h("form", {class: "stack tight"}, h("div", {class: "field wide"}, h("label", {htmlFor: "l-text"}, "What was done?"), entry), h("div", {class: "row"}, save));
   const history_ = h("section", {class: "panel"}, h("h2", null, "Maintenance history"), log, writer);
-  main.append(h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/devices"}, icon("back", 16), "All devices")), head, error, facts, editor, history_, incidents);
+  main.append(h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/devices"}, icon("back", 16), "All devices")), head, error, facts, editor, others, history_);
   let known = "";
   const act = async (path, options) => { error.textContent = ""; try { show(await api(`/api/devices/${id}${path}`, options)); return true; } catch (e) { error.textContent = e.message; return false; } };
   writer.addEventListener("submit", async ev => { ev.preventDefault(); save.disabled = true; if (await act("/log", {body: {text: entry.value}})) { entry.value = ""; say("Added"); } save.disabled = false; });
@@ -92,11 +93,10 @@ async function one(main, id) {
     const kind = Object.fromEntries(d.categories)[d.category], target = d.address || d.ip;
     redraw(head, h("div", {class: "iconhead"}, h("span", {class: "bubble"}, icon(PIC[d.category] || "cube", 28)), h("div", null, h("h1", null, d.name), h("p", {class: "dim"}, [kind, d.text].filter(Boolean).join(" · ")))), h("nav", {class: "tabs", "aria-label": d.name}, h("a", {href: "#/devices/" + id, "aria-current": "page"}, "Overview"), h("a", {href: `#/devices/${id}/ports`}, "Ports and health")));
     redraw(facts, h("div", {class: "row"}, badge(d), h("span", null, d.status_text), d.important && h("span", {class: "badge running"}, "Important")), h("dl", {class: "kv"}, [["Address", target && h("span", {class: "mono"}, target)], ["Hardware address", d.mac && h("span", null, h("span", {class: "mono"}, d.mac), d.vendor && ` (${d.vendor})`)], ["Location", d.location], ["Department", d.department], ["Expected to be on", planText(d.schedule)], ["First seen", d.first ? when(d.first) : "Never"], ["Last seen", d.last ? `${when(d.last)} (${ago(d.last, d.now)})` : "Never"], ["Added", when(d.created) + {manual: " by hand", csv: " from a CSV file", found: " by a scan", zabbix: " from Zabbix", netbox: " from NetBox"}[d.source]], ["Messages", d.important ? d.tell ? "Sent when it fails" : "Not sent" : "Only for important devices"], ["Notes", d.notes && h("span", {class: "pre"}, d.notes)]].filter(r => r[1]).map(([k, v]) => [h("dt", null, k), h("dd", null, v)])),
-      h("div", {class: "row"}, button("Change", "settings", async () => { const all = await api("/api/devices").catch(() => ({devices: []})), u = k => [...new Set(all.devices.map(x => x[k]).filter(Boolean))].sort(); place(editor, form(d, d.categories, {locations: u("location"), departments: u("department")}, async body => { show(await api("/api/devices/" + id, {body})); editor.replaceChildren(); }, () => editor.replaceChildren())); }), d.important && h("a", {class: "button", href: "#/monitor?period=7d&target=device:" + d.id}, icon("pulse", 18), h("span", null, "Time line")), target && advanced() && linkButton("Ping it", "gauge", "#/run/ping" + queryText({targets: target})), h("a", {class: "button", href: "#/notices" + queryText({device: d.id})}, icon("bell", 18), h("span", null, "Notifications")),
+      h("div", {class: "row"}, testButton(target, d.name, e => { error.textContent = e.message; }), button("Change", "settings", async () => { const all = await api("/api/devices").catch(() => ({devices: []})), u = k => [...new Set(all.devices.map(x => x[k]).filter(Boolean))].sort(); place(editor, form(d, d.categories, {locations: u("location"), departments: u("department")}, async body => { show(await api("/api/devices/" + id, {body})); editor.replaceChildren(); }, () => editor.replaceChildren())); }), d.important && h("a", {class: "button", href: "#/monitor?period=7d&target=device:" + d.id}, icon("pulse", 18), h("span", null, "Time line")), target && advanced() && linkButton("Ping it", "gauge", "#/run/ping" + queryText({targets: target})), h("a", {class: "button", href: "#/notices" + queryText({device: d.id})}, icon("bell", 18), h("span", null, "Notifications")),
         confirmButton("Delete", "Delete it with its history?", async () => { try { await api("/api/devices/" + id, {method: "DELETE"}); say("Deleted"); location.hash = "#/devices"; } catch (e) { error.textContent = e.message; } })));
     redraw(log, d.log.length ? h("ul", {class: "plainlist"}, d.log.map(x => h("li", {class: "row spread start"}, h("span", null, h("span", {class: "dim small"}, `${when(x.time)}, ${x.author}`), h("br"), h("span", {class: "pre"}, x.text)), x.author === state.me.name || state.me.can.includes("accounts") ? confirmButton("Delete", "Delete this entry?", () => act("/log/" + x.id, {method: "DELETE"}), {"aria-label": "Delete the entry of " + when(x.time)}) : null))) : h("p", {class: "dim"}, "Nothing has been written down yet."));
-    incidents.hidden = !d.incidents.length;
-    redraw(incidents, h("h2", null, "Incidents"), h("ul", {class: "plainlist"}, d.incidents.map(x => h("li", null, h("a", {href: "#/incidents/" + x.id}, when(x.start)), h("span", {class: "dim"}, x.end ? ` ${duration(x.end - x.start)}` : " still going on")))));
   }
-  state.leave = poll(async alive => { const d = await api("/api/devices/" + id); if (alive()) show(d); }, 15000, e => { if (e.status !== 401) error.textContent = e.message; });
+  const stop = poll(async alive => { const d = await api("/api/devices/" + id); if (alive()) show(d); }, 15000, e => { if (e.status !== 401) error.textContent = e.message; });
+  state.leave = () => { stop(); stopOthers(); };
 }

@@ -31,7 +31,7 @@ CHANGES = [(m, re.compile("^/api/" + p + "$"), a, t) for m, p, a, t in (
     ("POST", "access/roles", "access", "Role saved"), ("DELETE", "access/roles/.*", "access", "Role deleted"), ("POST", "access/rules", "access", "Rules for signing in changed"), ("POST", "access/directory", "access", "Settings of the directory changed"), ("POST", "access/sso", "access", "Settings of single sign-on changed"),
     ("POST", "services", "data", "Saved service changed"), ("DELETE", "services/.*", "data", "Saved service deleted"), ("DELETE", "history", "data", "All stored runs deleted"), ("DELETE", "jobs/.*", "data", "Stored run deleted"),
     ("DELETE", "monitor", "data", "The history of the monitoring was deleted"), ("POST", "baselines", "data", "Baseline saved"), ("DELETE", "baselines/.*", "data", "Baseline deleted"), ("DELETE", "files/.*", "data", "File deleted"),
-    ("POST", "files/.*", "data", "File uploaded"), ("DELETE", "incidents/.*", "data", "Note of an incident deleted"), ("DELETE", "system/journal", "data", "The list of errors was emptied"), ("POST", "devices.*", "data", "Device saved"), ("DELETE", "devices.*", "data", "Device or entry deleted"),
+    ("POST", "files/.*", "data", "File uploaded"), ("DELETE", "incidents/.*", "data", "Note of an incident deleted"), ("DELETE", "system/journal", "data", "The list of errors was emptied"), ("POST", "about/\\d+", "data", "Device joined with an entry of another system, or separated from it"), ("POST", "devices.*", "data", "Device saved"), ("DELETE", "devices.*", "data", "Device or entry deleted"),
     ("POST", "backup", "backup", "Backup made"), ("POST", "backup/upload", "backup", "Backup uploaded"), ("POST", "backup/restore", "backup", "Backup restored"), ("DELETE", "backup/.*", "backup", "Backup deleted"),
     ("POST", ".*", "data", "Changed something"), ("DELETE", ".*", "data", "Deleted something"))]
 MAX_ROWS, PAGE, TOGETHER = 200000, 50, 600             # the same refusal within ten minutes is one entry with a number
@@ -54,7 +54,7 @@ def change_of(method, path, sent):
         if isinstance(sent.get(k), (str, int)) and not isinstance(sent.get(k), bool) and str(sent[k]) not in detail:
             detail.append(str(sent[k])[:100])
             break
-    if path.startswith("/api/ports/"):
+    if path.startswith(("/api/ports/", "/api/about/")):
         detail.append("/".join(rest))
     if method == "POST" and path.startswith("/api/connections/") and "/profiles" not in path:
         detail.append(rest[0])

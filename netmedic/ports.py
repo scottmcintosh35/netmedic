@@ -230,6 +230,41 @@ class Ports(Service):
         self.gather()
         self.links.wake()
 
+    def for_backup(self, private):
+        out = super().for_backup(private)
+        out["profiles"] = {k: dict(p) if private else dict({x: v for x, v in p.items() if x not in SECRET}, left_out=[x for x in SECRET if p[x]]) for k, p in self.profiles.items()}
+        return out
+
+    def _profiles(self, stored):
+        """({id: profile}, [names of those that cannot be used without their password]) of a backup."""
+        out, missing = {}, []
+        for key, p in stored.items():
+            if not re.match(r"^[0-9a-f]{8}$", key):
+                raise UserError("bad request")
+            left, p, now = p.get("left_out", []), {k: v for k, v in p.items() if k != "left_out"}, self.profiles.get(key)
+            if left and now and all(now[k] == p.get(k) for k in PROFILE if k not in SECRET + ("name",)):
+                p.update({k: now[k] for k in left if k in SECRET})
+                left = []
+            if left:
+                missing.append(str(p.get("name"))[:60])
+            else:
+                out[key] = clean_profile(p) if snmp.Cipher or not p.get("priv") else dict(PROFILE, **{k: str(v)[:128] for k, v in p.items() if k in PROFILE})
+        return out, missing
+
+    def fitting(self, stored):
+        s, missing = super().fitting({k: v for k, v in stored.items() if k != "profiles"})
+        return s, missing + self._profiles(stored.get("profiles", {}))[1]
+
+    def differs(self, stored):
+        return super().fitting({k: v for k, v in stored.items() if k != "profiles"})[0] != self.set or self._profiles(stored.get("profiles", {}))[0] != self.profiles
+
+    def restore(self, stored):
+        if stored is None:
+            if os.path.exists(self.path):
+                os.unlink(self.path)
+            return self.load()
+        self._write(super().fitting({k: v for k, v in stored.items() if k != "profiles"})[0], self._profiles(stored.get("profiles", {}))[0])
+
     def save_profile(self, key, data):
         with self.lock:
             if key and key not in self.profiles:

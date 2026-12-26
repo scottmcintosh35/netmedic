@@ -71,6 +71,8 @@ def old_traps(links, now, devices_):
 def zabbix(links, now):
     """Hosts of which some are in the list of devices, with problems now and before."""
     z = sim_services.Zabbix()
+    devices.save(links.monitor.store, {"name": "Accounting server", "category": "server", "address": "192.0.2.20", "location": "Server room", "department": "Accounting"})
+    books = z.host("srv-books-1", "192.0.2.20", "Servers", "Accounting server", template="Linux by Zabbix agent")
     web, core, ups, old = z.host("srv-files-1", "192.0.2.21", "Servers", "File server", template="Linux by Zabbix agent"), z.host("sw-core-1", "192.0.2.2", "Network", type="Switch"), z.host("ups-1", "192.0.2.9", "Power"), z.host("srv-app-2", "192.0.2.120", "Servers", location="Server room", template="Linux by Zabbix agent")
     z.host("prn-label", "192.0.2.31", "Printers", template="Printer by SNMP")
     z.host("ap-warehouse", "192.0.2.143", "Network", type="Access point", location="Warehouse")
@@ -78,7 +80,7 @@ def zabbix(links, now):
     z.problem(web, "Linux: FS [/srv]: Space is low (used > 80%)", 2, ago=26 * H)
     z.problem(old, "Nginx: Service is down", 4, ago=0.4 * H)
     z.problem(core, "Interface Gi1/0/12(): Link down", 1, ago=3 * H)
-    for host, name, severity, ago, lasted in ((web, "Linux: High CPU utilization (over 90% for 5m)", 2, 40 * H, 1500), (web, "Unavailable by ICMP ping", 4, 75.1 * H, 9000), (ups, "APC: UPS is on battery", 4, 30 * H, 700), (core, "Interface Gi1/0/3(): Link down", 3, 57 * H, 7 * H), (old, "Linux: srv-app-2 has been restarted (uptime < 10m)", 2, 110 * H, 600)):
+    for host, name, severity, ago, lasted in ((web, "Linux: High CPU utilization (over 90% for 5m)", 2, 40 * H, 1500), (books, "Unavailable by ICMP ping", 4, 75.1 * H, 9000), (ups, "APC: UPS is on battery", 4, 30 * H, 700), (core, "Interface Gi1/0/3(): Link down", 3, 57 * H, 7 * H), (old, "Linux: srv-app-2 has been restarted (uptime < 10m)", 2, 110 * H, 600)):
         z.problem(host, name, severity, ago=ago, lasted=lasted)
     x = links.services["zabbix"]
     x.save({"on": True, "url": z.url, "token": z.TOKEN, "write_token": z.WRITER, "ack": True, "least": 1, "every": 1})
@@ -95,6 +97,7 @@ def netbox(links, now):
     room, rack = {"id": 1, "name": "Server room"}, {"id": 1, "name": "R1"}
     n.device("sw-core-1", "192.0.2.2/24", tenant="IT", role="Access switch", model="EX-24P", serial="SN-SW-0001", asset_tag="A-0107", location=room, rack=rack, position=20.0, face={"value": "front", "label": "Front"}, tags=("network",))
     n.device("srv-files-1", "192.0.2.21/24", tenant="IT", model="SRV-2U", serial="SN-SRV-0021", asset_tag="A-0121", location=room, rack=rack, position=8.0, tags=("backup",))
+    n.device("srv-books-1", "192.0.2.20/24", tenant="Accounting", model="SRV-1U", serial="SN-SRV-0020", asset_tag="A-0120", location=room, rack=rack, position=11.0)
     n.device("ups-1", "192.0.2.9/24", tenant="IT", role="UPS", model="UPS 1500", serial="SN-UPS-1", location=room)
     n.device("srv-app-2", "192.0.2.120/24", tenant="Sales", vm=True)
     n.device("ap-warehouse", "192.0.2.143/24", site="Warehouse", role="Access point", model="AP-6")

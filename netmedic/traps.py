@@ -130,6 +130,14 @@ class Traps(Service):
             self.tick(None, time.time())
         self.links.wake()
 
+    def restore(self, stored):
+        self.close()
+        if stored is not None:
+            return super().restore(stored)
+        if os.path.exists(self.path):                      # the messages that arrived stay
+            os.unlink(self.path)
+        self.load()
+
     # --- listening
 
     def close(self):

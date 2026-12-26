@@ -21,7 +21,7 @@ import threading
 import time
 import zipfile
 
-from . import alerts, devices, journal, localtime, notices, permissions, profiles, settings, sites
+from . import alerts, connections, devices, journal, localtime, notices, permissions, profiles, settings, sites
 from .core import VERSION, UserError
 from .settings import write_json
 from .store import FILE, SCHEMA, Store, StoreError
@@ -32,17 +32,18 @@ try:
 except ImportError:                                        # optional; everything else works without it
     Fernet = None
 
-FORMAT, MAGIC = 2, b"NETMEDIC ENCRYPTED BACKUP 1\n"
+FORMAT, MAGIC = 3, b"NETMEDIC ENCRYPTED BACKUP 1\n"
 NAME = re.compile(r"^netmedic-(manual|auto|safety|upload)-\d{8}-\d{6}(?:-\d{1,3})?\.(zip|nmb)$")
 KINDS = {"manual": "Made by hand", "auto": "Made by schedule", "safety": "Made before a restore", "upload": "Uploaded"}
-PARTS = [("settings", "Settings"), ("services", "Saved services"), ("devices", "Devices and their maintenance history"), ("sites", "Locations"), ("alerts", "Email, webhook and maintenance windows"), ("accounts", "Accounts, roles and ways to sign in"), ("baselines", "Known good baselines"),
-         ("favorites", "Favorites"), ("history", "Monitoring history, incidents, notifications and stored runs")]
-FILES = {"settings": r"settings\.json", "services": r"services\.json", "devices": r"devices\.json", "sites": r"(?:sites|reporting)\.json", "alerts": r"alerts\.json", "accounts": r"(?:accounts|access)\.json", "baselines": r"baselines/[0-9a-f]{12}\.json", "favorites": r"favorites\.json",
-         "history": r"history/(?:monitor\.db|runs/[0-9a-f]{16}\.json)"}
+PARTS = [("settings", "Settings"), ("services", "Saved services"), ("devices", "Devices and their maintenance history"), ("sites", "Locations"), ("alerts", "Email, webhook and maintenance windows"), ("accounts", "Accounts, roles and ways to sign in"), ("connections", "Connections to other systems"), ("baselines", "Known good baselines"),
+         ("favorites", "Favorites"), ("history", "Monitoring history, incidents, notifications, stored runs, traffic of ports and tickets")]
+FILES = {"settings": r"settings\.json", "services": r"services\.json", "devices": r"devices\.json", "sites": r"(?:sites|reporting)\.json", "alerts": r"alerts\.json", "accounts": r"(?:accounts|access)\.json", "baselines": r"baselines/[0-9a-f]{12}\.json", "favorites": r"favorites\.json", "connections": r"connections\.json",
+         "history": r"history/(?:monitor\.db|connect\.db|runs/[0-9a-f]{16}\.json)"}
 MAX_JSON, MAX_TOTAL, MAX_FILES, MAX_SEALED = 20 << 20, 6 << 30, 20000, 200 << 20         # MAX_SEALED: Fernet needs the whole file in memory
 WAYS = {"rules": "Rules for signing in", "blocked": "Blocked names", "directory": "Signing in with a directory", "sso": "Single sign-on"}
 KEEP_SAFETY, KEEP_UPLOADS, RETRY = 5, 3, 3600
 DEVICE = ("id",) + devices.FIELDS + ("ip", "state", "source", "created", "first", "last")
+DATABASES = ("history/" + FILE, "history/" + connections.FILE)
 _busy = threading.Lock()
 
 
@@ -92,7 +93,7 @@ class Backups:
         self.error, self.next_try, self.running, self.seen = None, 0.0, False, {}
         for name in os.listdir(self.folder) if os.path.isdir(self.folder) else ():
             path = os.path.join(self.folder, name)         # left behind when NetMedic was stopped in the middle
-            if re.match(r"^netmedic-(manual|auto|safety|upload)-[\d-]+\.(zip|nmb)(\.db)?\.part$", name):
+            if re.match(r"^netmedic-(manual|auto|safety|upload)-[\d-]+\.(zip|nmb)(\.links)?(\.db)?\.part$", name):
                 os.unlink(path)
             elif re.match(r"^(check|restore)-[a-z0-9_]{8}$", name) and os.path.isdir(path):
                 shutil.rmtree(path, ignore_errors=True)
@@ -115,6 +116,9 @@ class Backups:
             out["sites"] = {"sites.json": store.all("SELECT id, name, text, department, created" + (", key" if private else "") + " FROM site")}
             if private and self.app.monitor.sites.reporting["on"]:
                 out["sites"]["reporting.json"] = self.app.monitor.sites.reporting
+        links = self.app.links.for_backup(private)
+        if private or links["services"] or links["agents"] or links["links"]:
+            out["connections"] = {"connections.json": links}
         if history:
             runs = self.app.history.folder
             out["history"] = {"history/runs/" + n: os.path.join(runs, n) for n in sorted(os.listdir(runs)) if re.match(r"^[0-9a-f]{16}\.json$", n)}
@@ -144,18 +148,24 @@ class Backups:
             _key(password, b"0" * 16)                      # refuse a short password before any work
         with _busy:
             name, where = self._place(kind, "nmb" if password else "zip")
-            part, temp = where + ".part", None
+            part, temp, other = where + ".part", None, None
             try:
                 files = self.collect(history, private)
                 store = self.app.monitor.store
                 if history and store:
-                    if shutil.disk_usage(self.folder).free < 3 * store.size() + (50 << 20):
+                    links = self.app.links
+                    if shutil.disk_usage(self.folder).free < 3 * (store.size() + (links.db.size() if links.used() else 0)) + (50 << 20):
                         raise UserError("There is not enough free disk space for a backup with the history.")
                     temp = where + ".db.part"
                     store.copy(temp)
                     _forget_secrets(temp)
                     files["history"]["history/" + FILE] = temp
-                manifest = {"format": FORMAT, "program": "netmedic", "version": VERSION, "schema": SCHEMA, "created": time.time(), "host": socket.gethostname(), "name": settings.current()["site_name"], "kind": kind, "private": private, "files": {}, "parts": [k for k, _ in PARTS if k in files]}
+                    if links.used():
+                        other = where + ".links.db.part"
+                        links.db.copy(other)
+                        files["history"]["history/" + connections.FILE] = other
+                new = "connections" in files or other
+                manifest = {"format": FORMAT if new else 2, "program": "netmedic", "version": VERSION, "schema": SCHEMA, "links": connections.Links.schema, "created": time.time(), "host": socket.gethostname(), "name": settings.current()["site_name"], "kind": kind, "private": private, "files": {}, "parts": [k for k, _ in PARTS if k in files]}
                 with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f, zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
                     for content in files.values():
                         for inner, value in content.items():
@@ -172,7 +182,7 @@ class Backups:
             except OSError as e:
                 raise UserError("the backup could not be written: %s" % (e.strerror or e))
             finally:
-                for x in (part, temp):
+                for x in (part, temp, other):
                     if x and os.path.exists(x):
                         os.unlink(x)
         self.tidy()
@@ -276,8 +286,8 @@ class Backups:
             mine = [n for n in names if re.match("^" + pattern + "$", n)]
             for n in mine:
                 names.remove(n)
-                is_db = n == "history/" + FILE
-                target = os.path.join(folder, FILE) if folder and is_db else None
+                is_db = n in DATABASES
+                target = os.path.join(folder, n[8:]) if folder and is_db else None
                 size, digest, data = _digest(z, n, None if is_db else MAX_JSON, target)
                 want = m["files"][n]
                 if not isinstance(want, dict) or (size, digest) != (want.get("size"), want.get("sha256")):
@@ -290,7 +300,8 @@ class Backups:
             raise UserError("The backup contains something that does not belong there: %s" % next(n for n in names if n != "manifest.json")[:60])
         if "history" in parts and "history/" + FILE in parts["history"]:
             schema = m.get("schema")
-            if isinstance(schema, bool) or not isinstance(schema, int) or schema > SCHEMA:
+            others = m.get("links", 1)
+            if any(isinstance(x, bool) or not isinstance(x, int) for x in (schema, others)) or schema > SCHEMA or others > connections.Links.schema:
                 raise UserError("The history in this backup was written by a newer NetMedic (%s). Update this one first." % m["version"][:20])
         return m, self._clean(parts, notes), notes
 
@@ -326,6 +337,8 @@ class Backups:
                     if ways is not None:
                         self.app.access.parse(self.app.access.fitting(ways)[0])
                     out[part] = {"people": {x["name"].lower(): dict({k: x[k] for k in ("name", "role") + permissions.KEPT if k in x}, **permissions.details(x)) for x in people}, "ways": ways}
+                elif part == "connections":
+                    out[part] = self.app.links.checked(first)
                 elif part == "baselines":
                     for n, b in files.items():
                         if b["id"] != n[10:22] or not isinstance(b["name"], str) or not isinstance(b["config"], dict) or not isinstance(b["measured"], dict) or isinstance(b["created"], bool) or not isinstance(b["created"], (int, float)):
@@ -396,6 +409,12 @@ class Backups:
         try:
             if s.note_text:
                 raise UserError("The history in the backup is damaged.")
+            if "history/" + connections.FILE in parts["history"]:
+                other = connections.Links(folder)
+                damaged = other.note_text
+                other.close()
+                if damaged:
+                    raise UserError("The history in the backup is damaged.")
             r = s.one("SELECT min(start) AS a, max(end) AS b FROM span")
             return {"from": r["a"], "to": r["b"], "incidents": s.one("SELECT count(*) AS n FROM cases")["n"]}
         finally:
@@ -436,6 +455,15 @@ class Backups:
             lines += lists(["maintenance window " + x["name"] for k, x in a.items() if k not in b], ["maintenance window " + x["name"] for k, x in a.items() if k in b and b[k] != x], ["maintenance window " + x["name"] for k, x in b.items() if k not in a])
             lines += ["Address of the pages in messages"] * ((new["link"], new["details"]) != (have.link, have.details))
             warn += ["The %s will be turned off until you enter %s again, because the backup does not contain it." % ("email" if x == "email" else "webhook", "its password" if x == "email" else "its address") for x in missing]
+        elif part == "connections":
+            links, now = self.app.links, now or {"links": [], "agents": [], "ports": []}
+            for x in links.all():
+                stored = new["services"].get(x.name)
+                if stored is not None or os.path.exists(x.path):
+                    then = x.fitting(stored or {})[0]
+                    lines += ["%s: %s" % (x.title, "turned on" if then["on"] and not x.on else "turned off" if x.on and not then["on"] else "changed")] * x.differs(stored or {})
+            lines += ["%s: %d, now %d" % (words, len(new[k]), len(now[k])) for k, words in (("links", "Devices joined with entries of other systems"), ("agents", "Devices read with SNMP"), ("ports", "Ports with settings of their own")) if [dict(r, time=0) for r in new[k]] != [dict(r, time=0) for r in now[k]]]
+            warn += ["%s: %s to be entered again, because the backup does not contain %s." % (name, "%d passwords or tokens have" % len(m) if len(m) > 1 else "a password or token has", "them" if len(m) > 1 else "it") for name, m in links.missing(new).items()]
         elif part == "devices":
             a, b = {d["id"]: d for d in new["devices"]}, {d["id"]: d for d in (now or {"devices": []})["devices"]}
             differ = lambda x, y: any(x[f] != y[f] for f in devices.FIELDS + ("state",))
@@ -455,6 +483,8 @@ class Backups:
                 have = self.app.monitor.store.one("SELECT min(start) AS a, max(end) AS b FROM span") if self.app.monitor.store else {"a": None, "b": None}
                 show = lambda a, b: "from %s to %s" % (_day(a), _day(b)) if a else "nothing"
                 lines.append("The recorded history is replaced: %s, now %s" % (show(old["from"], old["to"]), show(have["a"], have["b"])))
+                if "history/" + connections.FILE in new:
+                    lines.append("The recorded traffic of ports, traps and tickets are replaced as well")
                 warn.append("Everything that was recorded after the backup is lost, unless you restore the safety backup.")
             lines.append("%d stored runs, now %d" % (runs, sum(1 for j in self.app.jobs.values() if j.ended)))
         return {"changes": lines[:100], "warnings": warn}
@@ -540,6 +570,8 @@ class Backups:
             for name in app.accounts.replace(parts["accounts"]["people"], ways is None):
                 app.signin.end_all(name)
             app.signin.look_again_soon()
+        if "connections" in parts:
+            app.links.restore(parts["connections"])
         if "baselines" in parts:
             folder = app.baselines.folder
             os.makedirs(folder, mode=0o700, exist_ok=True)
@@ -568,6 +600,11 @@ class Backups:
             finally:
                 s.close()
             monitor.swap(new)
+            other = files.get("history/" + connections.FILE)
+            if other:
+                app.links.swap(other)
+            else:
+                app.links.other_history()
         folder = app.history.folder
         for n, r in files.items():
             if n.startswith("history/runs/"):
@@ -708,7 +745,7 @@ def _device(d):
     plan = json.loads(d["schedule"]) if d["schedule"] else None
     c = devices.clean({f: bool(d[f]) if f in ("important", "tell") else plan if f == "schedule" else d[f] for f in devices.FIELDS})
     out = dict(d, **{f: json.dumps(c[f]) if f == "schedule" and c[f] else c[f] for f in devices.FIELDS})
-    if isinstance(d["id"], bool) or not isinstance(d["id"], int) or d["state"] not in ("known", "new", "ignored") or d["source"] not in ("manual", "csv", "found") or any(isinstance(d[k], bool) or not isinstance(d[k], (int, float, type(None))) for k in ("created", "first", "last")) or not isinstance(d["ip"], (str, type(None))):
+    if isinstance(d["id"], bool) or not isinstance(d["id"], int) or d["state"] not in ("known", "new", "ignored") or d["source"] not in ("manual", "csv", "found", "zabbix", "netbox") or any(isinstance(d[k], bool) or not isinstance(d[k], (int, float, type(None))) for k in ("created", "first", "last")) or not isinstance(d["ip"], (str, type(None))):
         raise ValueError
     return {k: out[k] for k in DEVICE}
 

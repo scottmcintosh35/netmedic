@@ -64,6 +64,8 @@ class Zabbix(Service):
         self.version, self.sending, self.send_due, self.known = None, False, 0.0, None          # known: the targets that Zabbix was told about, and when
         super().__init__(links)
 
+    needs = {"on": ("token",)}
+
     def check(self, s):
         if s["on"] and not (s["url"] and s["token"]):
             raise UserError("Zabbix needs its address and an API token")
@@ -71,9 +73,9 @@ class Zabbix(Service):
             raise UserError("enter the name of the host in Zabbix that gets the measurements")
         return s
 
-    def save(self, data):
+    def keep(self, out):
         self.version, self.known, self.send_due = None, None, 0.0
-        super().save(data)
+        super().keep(out)
 
     def moved(self):
         self.links.db.write(("DELETE FROM problem", ()), ("DELETE FROM service WHERE name = 'zabbix:send'", ()))

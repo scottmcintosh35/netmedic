@@ -89,6 +89,13 @@ class Desk(Service):
 
     # --- settings
 
+    needs = {"on": ("client_secret", "refresh")}
+
+    def restore(self, stored):
+        if stored and stored.get("auto"):
+            stored = dict(stored, auto_since=time.time())  # what is old already gets no automatic ticket
+        super().restore(stored)
+
     def check(self, s):
         if s["on"]:
             if not (s["client_id"] and s["client_secret"]):

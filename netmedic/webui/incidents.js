@@ -1,5 +1,6 @@
 // Incidents: an outage and everything that failed with it, what was done about it, and the history of all of them.
 import {$, advanced, api, button, can, confirmButton, duration, errorLine, h, monitorTabs, pager, plural, poll, queryText, redraw, say, state, statusIcon, table, upper, when} from "/api.js";
+import {aboutCase} from "/about.js";
 import {icon} from "/icons.js";
 import {ticketBox} from "/tickets.js";
 
@@ -67,7 +68,7 @@ async function one(main, id) {
     }
     redraw(earlier, h("h2", null, "Earlier incidents of the same part"), h("ul", {class: "plainlist"}, d.earlier.map(x => h("li", null, h("a", {href: "#/incidents/" + x.id}, when(x.start)), h("span", {class: "dim"}, ` ${x.end ? duration(x.end - x.start) : "still going on"}`), x.resolution && h("p", {class: "pre"}, "Solution then: " + x.resolution)))));
     earlier.hidden = !d.earlier.length;
-    if (!affected.isConnected) { if (staff) notes.append(h("h2", null, "Notes and solution"), solution, noteList, noteForm, solveForm); summary.after(...[affected, d.planned ? null : ticketBox("case", id), staff && notes, earlier, h("section", {class: "panel"}, h("h2", null, "Report"), h("p", {class: "dim"}, "Everything on this page, ready to print or to send."), print)].filter(Boolean)); }
+    if (!affected.isConnected) { if (staff) notes.append(h("h2", null, "Notes and solution"), solution, noteList, noteForm, solveForm); summary.after(...[affected, aboutCase(id), d.planned ? null : ticketBox("case", id), staff && notes, earlier, h("section", {class: "panel"}, h("h2", null, "Report"), h("p", {class: "dim"}, "Everything on this page, ready to print or to send."), print)].filter(Boolean)); }
   }
   const stop = poll(async alive => { const d = await api("/api/incidents/" + encodeURIComponent(id)); if (alive()) show(d); }, 15000, e => { if (e.status !== 401) error.textContent = e.message; });
   state.leave = stop;

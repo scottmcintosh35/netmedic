@@ -247,7 +247,7 @@ class Service:
         if [out[k] for k in self.where] != [self.set[k] for k in self.where]:
             for k in self.secrets():
                 if not (isinstance(data.get(k), str) and data[k].strip()):
-                    out[k] = ""                            # a stored password never goes to another address
+                    out[k] = {f[1]: f[3] for f in self.fields}[k]            # a stored password never goes to another address
         return self.check(out)
 
     def save(self, data):
@@ -265,6 +265,46 @@ class Service:
                 self.moved()
             self.links.db.write(("UPDATE service SET next = NULL, fails = 0, error = NULL WHERE name = ?", (self.name,)))
         self.links.wake()
+
+    # --- backups
+
+    needs = {}                                         # {switch: (the secrets without which it cannot be on,)}
+
+    def for_backup(self, private):
+        """What differs from the beginning. Without private, the secrets are only named, so that a restore can use those of now."""
+        first = {f[1]: f[3] for f in self.fields}
+        out = {k: v for k, v in self.set.items() if v != first[k]}
+        if not private:
+            out["left_out"] = [k for k in self.secrets() if isinstance(first[k], str) and out.pop(k, "")]
+        return out
+
+    def fitting(self, stored):
+        """(the settings that a backup means, [the secrets that are missing]). A secret that was left out stays as it is now if it is for the same server; what cannot work without one is turned off."""
+        first, kept, left = {f[1]: f[3] for f in self.fields}, {f[1] for f in self.fields if f[2] == "kept"}, stored.get("left_out", [])
+        out = clean(self.fields, {k: v for k, v in stored.items() if k not in kept and k != "left_out"}, first)
+        for k in kept & set(stored):
+            if type(stored[k]) not in ((str,) if isinstance(first[k], str) else (int, float)) or len(str(stored[k])) > 2000:
+                raise UserError("bad request")
+            out[k] = stored[k]
+        same, missing = [out[k] for k in self.where] == [self.set[k] for k in self.where], []
+        for k in self.secrets():
+            if k in left:
+                out[k] = self.set[k] if same else ""
+                missing += [k] * (not out[k])
+        for k, secrets in self.needs.items():
+            if set(secrets) & set(missing):
+                out[k] = False
+        return self.check(out), missing
+
+    def differs(self, stored):
+        """Would a restore of this change anything here?"""
+        return self.fitting(stored)[0] != self.set
+
+    def restore(self, stored):
+        """Take the settings of a backup over. None: there were none."""
+        if stored is None:
+            return self.forget()
+        self.keep(self.fitting(stored)[0])
 
     def moved(self):
         """It is another server now: nothing that was read from the old one is true any more."""
@@ -395,6 +435,94 @@ class Connections:
         self.close()
         for x in self.all():
             x.load()
+
+    # --- backups
+
+    def for_backup(self, private):
+        """The settings of every connection, which devices belong to what, and how switches are read. Whether there is anything at all, the caller sees in "services" and "links"."""
+        out = {"services": {x.name: x.for_backup(private) for x in self.all() if os.path.exists(x.path) and not x.damaged}, "links": [], "agents": [], "ports": []}
+        if self.used():
+            born = self.born()
+            mine = lambda rows: [r for r in rows if r["device"] < 0 or born.get(r["device"]) == r["born"]]
+            out["links"] = mine(self.db.all("SELECT service, ref, device, born, how, time FROM link ORDER BY service, ref"))
+            out["agents"] = mine(self.db.all("SELECT device, born, setup FROM agent ORDER BY device"))
+            out["ports"] = self.db.all("SELECT device, name, role, watch, important, note, setup FROM nic WHERE role != '' OR watch != 0 OR important != 0 OR note != '' OR ifnull(setup, '{}') NOT IN ('{}', '{\"high\": 0}') ORDER BY device, id")
+        return out
+
+    def checked(self, content):
+        """The same after a look at every value. Raises UserError, KeyError, TypeError or ValueError."""
+        plain = lambda r, kinds: {k: r[k] if type(r[k]) in kind and len(str(r[k])) <= 4000 else self._bad() for k, kind in kinds.items()}
+        number, text = (int,), (str,)
+        out = {"services": {}, "links": [plain(r, {"service": text, "ref": text, "device": number, "born": (int, float), "how": text, "time": (int, float)}) for r in content["links"]], "agents": [plain(r, {"device": number, "born": (int, float), "setup": text}) for r in content["agents"]],
+               "ports": [plain(r, {"device": number, "name": text, "role": text, "watch": number, "important": number, "note": text, "setup": (str, type(None))}) for r in content["ports"]]}
+        for r in out["agents"]:
+            if not isinstance(json.loads(r["setup"]), dict):
+                self._bad()
+        for name, stored in content["services"].items():
+            x = self.named(name)
+            if not x or not isinstance(stored, dict) or not isinstance(stored.get("left_out", []), list):
+                self._bad()
+            x.fitting(stored)
+            out["services"][name] = stored
+        return out
+
+    @staticmethod
+    def _bad():
+        raise ValueError("bad value")
+
+    def missing(self, content):
+        """{name of a connection: [the secrets that somebody has to enter again]} after a restore of this."""
+        return {self.named(k).title: m for k, m in ((k, self.named(k).fitting(v)[1]) for k, v in content["services"].items()) if m}
+
+    def restore(self, content):
+        """Put the settings of a backup in the place of those of now. Devices that do not exist any more are left out."""
+        for x in self.all():
+            if x.name in content["services"] or os.path.exists(x.path):
+                x.restore(content["services"].get(x.name))
+        if self.used() or content["links"] or content["agents"]:
+            born, db = self.born(), self.db
+            mine = lambda rows: [r for r in rows if born.get(r["device"]) == r["born"]]
+            db.write(("DELETE FROM link", ()), *[("INSERT OR IGNORE INTO link VALUES (?, ?, ?, ?, ?, ?)", (r["service"], r["ref"], r["device"], r["born"], r["how"], r["time"])) for r in content["links"] if r["device"] < 0 or born.get(r["device"]) == r["born"]])
+            agents = {r["device"]: r for r in mine(content["agents"])}
+            for r in db.all("SELECT device FROM agent"):
+                if r["device"] not in agents:
+                    db.write(("DELETE FROM agent WHERE device = ?", (r["device"],)))
+            db.write(*[("INSERT INTO agent (device, born, setup) VALUES (?, ?, ?) ON CONFLICT (device) DO UPDATE SET born = excluded.born, setup = excluded.setup", (r["device"], r["born"], r["setup"])) for r in agents.values()])
+            db.write(("UPDATE nic SET role = '', watch = 0, important = 0, note = '', setup = NULL", ()),
+                     *[s for r in content["ports"] if r["device"] in agents for s in (("INSERT INTO nic (device, name, ifindex, seen) SELECT ?, ?, 0, ? WHERE NOT EXISTS (SELECT 1 FROM nic WHERE device = ? AND name = ?)", (r["device"], r["name"], time.time(), r["device"], r["name"])),
+                       ("UPDATE nic SET role = ?, watch = ?, important = ?, note = ?, setup = ? WHERE device = ? AND name = ?", (r["role"], r["watch"], r["important"], r["note"], r["setup"], r["device"], r["name"])))])
+        if self.ports:
+            self.ports.agents = None
+            self.ports.live.clear()
+            self.ports.gather()
+
+    def swap(self, path):
+        """The file of a backup with traffic, problems, differences and tickets takes the place of the present one. The list of what was written to other systems stays complete."""
+        with self.lock:
+            changes = self.db.all("SELECT * FROM change ORDER BY id") if self.used() else []
+            self.close()
+            new = Links(os.path.dirname(path))
+            try:
+                if changes:
+                    new.write(("DELETE FROM change", ()), *[("INSERT INTO change (%s) VALUES (%s)" % (", ".join(r), ", ".join("?" * len(r))), list(r.values())) for r in changes])
+                new.write(("UPDATE ticket SET state = 'withdrawn', next = NULL, error = 'A backup was restored before it was sent' WHERE state IN ('waiting', 'sending', 'unsure')", ()), ("UPDATE service SET next = NULL", ()))
+            finally:
+                new.close()
+            where = os.path.join(self.data, FILE)
+            for end in ("-wal", "-shm"):
+                if os.path.exists(where + end):
+                    os.unlink(where + end)
+            os.replace(path, where)
+
+    def other_history(self):
+        """The incidents were replaced by older ones, without the file of the connections: a number may mean another incident now."""
+        if self.used():
+            store = self.monitor.store
+            for r in self.db.all("SELECT ticket_about.ref, ticket_about.ticket, ticket.created FROM ticket_about JOIN ticket ON ticket.id = ticket_about.ticket WHERE kind = 'case'"):
+                c = store.one("SELECT start FROM cases WHERE id = ?", int(r["ref"])) if store else None
+                if not c or c["start"] > r["created"]:
+                    self.db.write(("DELETE FROM ticket_about WHERE ticket = ? AND kind = 'case' AND ref = ?", (r["ticket"], r["ref"])))
+            self.db.write(("DELETE FROM ticket_about WHERE kind = 'warning'", ()))
 
     # --- devices of NetMedic
 

@@ -1,7 +1,7 @@
 """The addresses under /api/ of the connections to other systems, of switch ports and of traps. See endpoints.py for how they are called."""
 import re
 
-from . import desk, incidents, netbox
+from . import about, desk, incidents, netbox
 from . import ports as portpages
 from .connections import MISSING
 from .core import UserError
@@ -64,7 +64,7 @@ def _ports(c, rest):
     if not m:
         return MISSING
     device, what, may = int(m.group(1)), m.group(2), allowed(c.who, "connections")
-    page = lambda: portpages.page(ports, device, may)
+    page = lambda: about.ports(c.app.links, portpages.page(ports, device, may))
     if c.method == "GET" and not what:
         return page()
     if not what:
@@ -197,4 +197,20 @@ def _tickets(c, rest):
     return page()
 
 
-ROUTES = {"connections": _connections, "ports": _ports, "traps": _traps, "zabbix": _zabbix, "netbox": _netbox, "tickets": _tickets}
+def _about(c, rest):
+    """Everything about one device, or what other systems knew at the time of an incident."""
+    c.need("technical details")
+    store, m = c.store(), re.match(r"^/(case/)?(\d{1,12})$", rest)
+    if not m or c.method not in ("GET", "POST") or m.group(1) and c.method == "POST":
+        return MISSING
+    key = int(m.group(2))
+    if m.group(1):
+        incidents.visible(store, key, c.names)
+        return about.case(c.app, key, c.now)
+    c.need("devices")
+    if c.method == "POST":
+        about.choose(c.app, key, c.body(), c.now)
+    return about.device(c.app, c.who, key, c.now)
+
+
+ROUTES = {"about": _about, "connections": _connections, "ports": _ports, "traps": _traps, "zabbix": _zabbix, "netbox": _netbox, "tickets": _tickets}

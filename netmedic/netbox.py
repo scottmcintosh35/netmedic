@@ -79,6 +79,8 @@ class NetBox(Service):
         self.hidden = []                                   # what the token may not read
         super().__init__(links)
 
+    needs = {"on": ("token",), "write": ("write_token",)}
+
     def check(self, s):
         s["url"] = re.sub(r"/api$", "", s["url"])
         if s["on"] and not (s["url"] and s["token"]):
