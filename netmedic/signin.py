@@ -11,12 +11,13 @@ import secrets
 import threading
 import time
 
-from . import directory, journal, localtime
+from . import directory, journal, localtime, totp
 from .core import UserError
 from .permissions import ADMINISTRATOR, MAIN, person
 
 WAIT, LONGEST, REMEMBER = 30, 900, 900                 # seconds: the first wait, the longest one, and how long a wrong try counts
-MAX_KEYS = 20000
+MAX_KEYS, MAX_TICKETS = 20000, 2000
+TICKET, GUESSES, SETUP = 300, 5, 900                   # seconds for the second step and wrong numbers for it; seconds to connect an app
 
 
 def digest(token):
@@ -49,6 +50,7 @@ class SignIn:
     def __init__(self, app, password):
         self.app, self.password, self.lock = app, hashlib.sha256(password.encode()).digest(), threading.Lock()
         self.sessions, self.failures, self.busy, self.tried = {}, {}, False, 0.0
+        self.tickets, self.setups = {}, {}                 # who has entered the right password, and who is connecting an app
 
     # --- throttle
 
@@ -83,7 +85,7 @@ class SignIn:
     # --- signing in
 
     def login(self, password, address, name="", browser=""):
-        """A session token, None if it is refused, or the seconds to wait after too many tries. No name: the main password."""
+        """A session token, None if it is refused, the seconds to wait after too many tries, or {"ticket"} if a second step is needed. No name: the main password."""
         now, name = time.time(), name.strip()
         key = MAIN if name.lower() in ("", MAIN) else name.lower()[:200]
         keys, log = self._keys(address, key), self.app.log
@@ -98,7 +100,74 @@ class SignIn:
             log.add("refused", why, known, address=address, now=now)
             return None
         self._forgive(keys)
+        if got["how"] == "own" and "second" in self.app.accounts.all.get(key, {}):
+            ticket = secrets.token_urlsafe(32)
+            with self.lock:
+                self.tickets = dict([(k, t) for k, t in self.tickets.items() if 0 <= now - t["began"] < TICKET][-MAX_TICKETS:])
+                self.tickets[digest(ticket)] = {"got": got, "began": now, "wrong": 0}
+            return {"ticket": ticket}
         return self.begin(got, address, browser, now)
+
+    def second(self, ticket, typed, address, browser=""):
+        """The second step: a session token, None if the number is wrong, the seconds to wait, or False if one has to begin with the password again."""
+        now, key = time.time(), digest(ticket if isinstance(ticket, str) else "")
+        with self.lock:
+            t = self.tickets.get(key)
+            if not t or not 0 <= now - t["began"] < TICKET:
+                self.tickets.pop(key, None)
+                return False
+        name, log = t["got"]["name"], self.app.log
+        keys = self._keys(address, "second step of " + name.lower())
+        wait = self._wait(keys, now)
+        if wait:
+            log.add("refused", "Too many wrong tries at the second step", name, "own", address, now=now)
+            return wait
+        how = self.app.accounts.check_second(name, typed, now)
+        a = self.app.accounts.all.get(name.lower())
+        why = "The account no longer exists" if not a else self.closed(a, now) or ("" if how else "Wrong number at the second step")          # it may have been blocked in the meantime
+        with self.lock:
+            t["wrong"] += not how
+            if how or t["wrong"] >= GUESSES or not a:
+                if not self.tickets.pop(key, None):
+                    return False                           # the same step at the same time, twice
+        if why:
+            log.add("refused", why, name, "own", address, now=now)
+            return None
+        self._forgive(keys)
+        if how == "code":
+            left = len(a["second"]["codes"]) if "second" in a else 0
+            log.add("account", "Used a recovery code", name, "own", address, "%d left" % left, now)
+        return self.begin(t["got"], address, browser, now)
+
+    # --- setting up the second step
+
+    def second_needed(self, account):
+        """Do the rules demand a second step that this account does not have yet?"""
+        rule = self.app.access.rules["second"]
+        return "second" not in account and (rule == "everybody" or rule == "administrators" and account["role"] == ADMINISTRATOR)
+
+    def connect(self, name):
+        """Begin: a new secret for the app. It counts only after a number from the app was entered."""
+        now, secret = time.time(), totp.new_secret()
+        with self.lock:
+            self.setups = {k: s for k, s in self.setups.items() if 0 <= now - s[1] < SETUP}
+            self.setups[name.lower()] = (secret, now)
+        return secret
+
+    def connected(self, name, typed):
+        """The number from the app: turns the second step on, and returns the recovery codes."""
+        now = time.time()
+        with self.lock:
+            secret, began = self.setups.get(name.lower(), ("", 0))
+        if not 0 <= now - began < SETUP:
+            raise UserError("that took too long; begin again")
+        step = totp.fitting_step(secret, typed, now)
+        if not step:
+            raise UserError("that number is not right. If it stays wrong, compare the clock of the phone with the one of the server: it is %s there" % localtime.parts(now).strftime("%H:%M:%S"))
+        codes = self.app.accounts.set_second(name, secret, step)
+        with self.lock:
+            self.setups.pop(name.lower(), None)
+        return codes
 
     def _check(self, key, name, password, now):
         """({"name", "how"...} or None, why not, the name if there is somebody with it)."""
@@ -157,7 +226,7 @@ class SignIn:
             return person(MAIN, ADMINISTRATOR, how="main")
         if s["how"] == "own":
             a = self.app.accounts.all.get(s["name"].lower())
-            return None if not a or self.closed(a, now) or self.app.access.is_blocked(a["name"]) else person(a["name"], a["role"], self.app.access.roles, a.get("sites"), how="own", must="password" if a.get("change") else "")
+            return None if not a or self.closed(a, now) or self.app.access.is_blocked(a["name"]) else person(a["name"], a["role"], self.app.access.roles, a.get("sites"), how="own", must="password" if a.get("change") else "second" if self.second_needed(a) else "")
         if s["how"] == "directory":
             c = self.app.access.directory
             if not c["on"] or self.app.access.is_blocked(s["name"]) or now - s["checked"] > (c["recheck"] + c["grace"]) * 60 + 120:

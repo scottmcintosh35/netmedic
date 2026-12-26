@@ -8,7 +8,7 @@ import re
 import time
 from urllib.parse import unquote
 
-from . import backup, daybook, devices, early, incidents, journal, notices, permissions, settings, sites, system, wizard
+from . import backup, daybook, devices, early, incidents, journal, notices, permissions, settings, sites, system, totp, wizard
 from .access import NUMBERS, SECOND
 from .core import UserError
 from .permissions import Names, allowed
@@ -228,7 +228,45 @@ def _me(c, rest):
         c.app.accounts.save(name, a["role"], r["new"], {k: v for k, v in a.items() if k in ("sites", "until", "blocked")}, lambda role: True, c.app.access.rules["password_min"])
         c.app.signin.end_all(name, own)
         return {"ok": True}
+    if rest.startswith("/second"):
+        return _my_second_step(c, rest[7:], own)
     return MISSING
+
+
+def _my_second_step(c, rest, own):
+    """An authenticator app for the own account. Everything that weakens it, or shows something secret, needs the password once more."""
+    name, app = c.who["name"], c.app
+    if c.who.get("how") != "own":
+        raise UserError("a second step for this way of signing in is not a matter of NetMedic")
+    a = app.accounts.all[name.lower()]
+    needed = app.access.rules["second"] == "everybody" or app.access.rules["second"] == "administrators" and a["role"] == permissions.ADMINISTRATOR
+    if c.method == "GET" and not rest:
+        return {"on": "second" in a, "codes": len(a["second"]["codes"]) if "second" in a else 0, "needed": needed}
+    if c.method != "POST":
+        return MISSING
+    r = c.body()
+    if rest == "/confirm":
+        codes = app.signin.connected(name, r.get("code"))
+        app.signin.end_all(name, own)
+        return {"codes": codes}
+    if rest not in ("/begin", "/codes", "/off"):
+        return MISSING
+    if c.who.get("must") != "second":                      # whoever has to set it up has just entered the password
+        wrong = app.signin.confirm(c.handler.visitor(), name, r.get("password"))
+        if wrong:
+            raise UserError(wrong)
+    if rest == "/begin":
+        if "second" in a:
+            raise UserError("the second step is on already; turn it off first to connect another phone")
+        secret = app.signin.connect(name)
+        title = settings.current()["site_name"]
+        return {"secret": secret, "address": totp.address(secret, name, "NetMedic" + (" " + title if title else ""))}
+    if rest == "/codes":
+        return {"codes": app.accounts.new_codes(name)}
+    if needed:
+        raise UserError("the rules of this NetMedic demand a second step for your account")
+    app.accounts.set_second(name)
+    return {"ok": True}
 
 
 def _access(c, rest):

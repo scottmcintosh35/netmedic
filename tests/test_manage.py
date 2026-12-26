@@ -1175,6 +1175,7 @@ class Backup(Base):
         devices.add_log(store, 1, "Ann", {"text": "New toner"}, START)
         app.monitor.sites.add({"name": "Berlin"}, START)
         app.accounts.save("Ann", "technician", "ann long password")
+        app.accounts.set_second("Ann", "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", 5)
         app.star("ping", {}, True)
         app.monitor.alerts._save(email=dict(alerts.EMAIL, on=True, host="mail.example.com", user="u", password="mail-secret", sender="a@example.com", to=["b@example.com"]), webhook=dict(alerts.WEBHOOK, on=True, url="https://hooks.example.com/token-secret", secret="hook-secret"),
                                  windows=[dict(alerts.clean_window({"name": "Update", "repeat": "daily", "start": "03:00", "minutes": 30}), id="ab")])
@@ -1202,7 +1203,7 @@ class Backup(Base):
         before, b = self.state(), self.app.backups
         name = b.make()
         text, key = self.content(name), before["sites"]["sites.json"][0]["key"]
-        for secret in (b"mail-secret", b"token-secret", b"hook-secret", key.encode(), before["accounts"]["accounts.json"][0]["hash"].encode(), b"a long password"):
+        for secret in (b"mail-secret", b"token-secret", b"hook-secret", key.encode(), before["accounts"]["accounts.json"][0]["hash"].encode(), b"ABCDEFGHIJKLMNOP", b"a long password"):
             self.assertNotIn(secret, text)
         self.assertIn(b"New toner", text)
         self.assertEqual(os.stat(b.path(name)).st_mode & 0o777, 0o600)
@@ -1271,7 +1272,7 @@ class Backup(Base):
         self.app.accounts.save("Ann", "standard", None, {"blocked": True, "sites": [0]})
         self.assertEqual(next(r for r in self.app.backups.preview(older)["parts"] if r["part"] == "accounts")["changes"], ["Changed: Ann"])
         self.app.backups.restore(older, ["accounts"], None, "Ada")
-        self.assertEqual(self.app.accounts.list(), [{"name": "Ann", "role": "technician", "blocked": True, "sites": [0]}])          # nobody gets in again by it
+        self.assertEqual(self.app.accounts.list(), [{"name": "Ann", "role": "technician", "second": False, "blocked": True, "sites": [0]}])          # nobody gets in again by it
         self.assertEqual(self.app.access.rules["idle_hours"], 8)
 
     def test_only_some_parts(self):

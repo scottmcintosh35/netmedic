@@ -752,6 +752,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """Write into the access log what somebody has done."""
         self.app.log.add(action, text, who["name"], who.get("how", ""), self.visitor(), detail)
 
+    def _enter(self, result):
+        """The answer to somebody who has signed in, or has to wait, or has to take the second step."""
+        if isinstance(result, int):
+            raise Reply(429, {"error": "Too many attempts. Try again in %d seconds." % result})
+        if isinstance(result, dict):
+            return self._json(result)
+        return self._json({"ok": True}, extra=(("Set-Cookie", self._cookie(result)),))
+
+    def _cookie(self, token):
+        return "netmedic_session=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d%s" % (token, 7 * 86400, "; Secure" if self.app.secure or self.over_https() else "")
+
     def _token(self):
         m = re.search(r"(?:^|;\s*)netmedic_session=([\w-]{20,100})", self.headers.get("Cookie", ""))
         return m.group(1) if m else ""
@@ -806,10 +817,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if result is None:
                 time.sleep(max(0.5, 1.5 - (time.monotonic() - began)) if app.access.directory["on"] else 0.5)          # whether there is such a person cannot be told from the time it takes
                 raise Reply(401, {"error": "Wrong name or password" if app.names_needed() else "Wrong password"})
-            if isinstance(result, int):
-                raise Reply(429, {"error": "Too many attempts. Try again in %d seconds." % result})
-            cookie = "netmedic_session=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d%s" % (result, 7 * 86400, "; Secure" if app.secure or self.over_https() else "")
-            return self._json({"ok": True}, extra=(("Set-Cookie", cookie),))
+            return self._enter(result)
+        if self.command == "POST" and path == "/api/login/second":
+            r = self._request_json()
+            result = app.signin.second(r.get("ticket"), r.get("code"), self.visitor(), signin.browser_of(self.headers.get("User-Agent")))
+            if result is None:
+                time.sleep(0.5)
+                raise Reply(401, {"error": "That number is not right. Wait for the next one, or use a recovery code."})
+            if result is False:
+                raise Reply(401, {"error": "That took too long, or there were too many wrong numbers. Begin again.", "again": True})
+            return self._enter(result)
         if self.command == "POST" and path == "/api/sites/report":
             return endpoints.site_report(self, app)        # another NetMedic: its signature is checked there
         who = app.who(self._token())
@@ -818,8 +835,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not who:
             raise Reply(401, {"error": "Please sign in"})
         self.actor = who
-        if who.get("must") and path not in ("/api/logout", "/api/me/password"):
-            raise Reply(403, {"error": "Choose a new password first.", "must": who["must"]})
+        if who.get("must") and path not in ("/api/logout", "/api/me/password") and not (who["must"] == "second" and path.startswith("/api/me/second")):
+            raise Reply(403, {"error": "Choose a new password first." if who["must"] == "password" else "Set up the second step for signing in first.", "must": who["must"]})
         if not who["here"] and path.startswith(HERE):
             raise Reply(403, {"error": "Your account is limited to other locations."})
 
@@ -1024,6 +1041,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 r = self._request_json()
                 more = {k: r[k] for k in ("sites", "until", "blocked", "change") if k in r}
                 app.accounts.save(r.get("name"), r.get("role"), r.get("password"), more if more else None, app.access.known, app.access.rules["password_min"])
+                if r.get("second") is False:               # the phone is gone: from now on the password is enough, or the app has to be connected again
+                    app.accounts.set_second(r["name"])
                 app.signin.end_all(r["name"])              # a new role or password: sign in again
                 return self._json({"accounts": app.accounts.list()})
         if self.command == "DELETE" and m:

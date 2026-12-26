@@ -20,10 +20,11 @@ ACTIONS = [("signin", "Signed in"), ("refused", "Refused"), ("signout", "Signed 
 WAYS = {"main": "Main password", "own": "Account of NetMedic", "directory": "Directory", "sso": "Single sign-on", "": ""}
 # (method, address, action, text) of what people change. The first that fits counts. No action: it is not worth an entry, or it writes one itself.
 CHANGES = [(m, re.compile("^/api/" + p + "$"), a, t) for m, p, a, t in (
-    ("POST", "(login.*|logout|sso/.*|solve|favorites|alerts/test|backup/check|sites/report|setup/test|notices/.*|access/directory/test|jobs(/\\w+/(stop|again|note))?|jobs|incidents/\\d+|warnings/\\d+|devices/import/check)", "", ""),
+    ("POST", "(login.*|logout|sso/.*|solve|favorites|alerts/test|backup/check|sites/report|setup/test|me/second/begin|notices/.*|access/directory/test|jobs(/\\w+/(stop|again|note))?|jobs|incidents/\\d+|warnings/\\d+|devices/import/check)", "", ""),
     ("POST", "settings", "settings", "Settings changed"), ("POST", "alerts", "settings", "Email or webhook changed"), ("POST", "alerts/windows", "settings", "Maintenance window saved"), ("DELETE", "alerts/windows/.*", "settings", "Maintenance window deleted"),
     ("POST", "sites/reporting", "settings", "Connected to a main NetMedic"), ("DELETE", "sites/reporting", "settings", "Disconnected from the main NetMedic"), ("POST", "sites.*", "settings", "Location saved"), ("DELETE", "sites/.*", "settings", "Location removed"),
-    ("POST", "setup.*", "settings", "Setup assistant"), ("POST", "accounts", "account", "Account saved"), ("DELETE", "accounts/.*", "account", "Account deleted"), ("POST", "me/password", "account", "Changed their own password"),
+    ("POST", "setup.*", "settings", "Setup assistant"), ("POST", "accounts", "account", "Account saved"), ("DELETE", "accounts/.*", "account", "Account deleted"), ("POST", "me/password", "account", "Changed their own password"), ("POST", "me/second/confirm", "account", "Turned on the second step"), ("POST", "me/second/off", "account", "Turned off the second step"),
+    ("POST", "me/second/codes", "account", "Made new recovery codes"),
     ("DELETE", "me/sessions/.*", "ended", "Ended a session of their own"), ("DELETE", "access/sessions/.*", "ended", "Ended a session"), ("POST", "access/block", "account", "Name blocked or released"),
     ("POST", "access/roles", "access", "Role saved"), ("DELETE", "access/roles/.*", "access", "Role deleted"), ("POST", "access/rules", "access", "Rules for signing in changed"), ("POST", "access/directory", "access", "Settings of the directory changed"),
     ("POST", "services", "data", "Saved service changed"), ("DELETE", "services/.*", "data", "Saved service deleted"), ("DELETE", "history", "data", "All stored runs deleted"), ("DELETE", "jobs/.*", "data", "Stored run deleted"),
@@ -57,6 +58,7 @@ def change_of(method, path, sent):
         for k, words in (("role", "role %s"), ("password", "new password"), ("blocked", "blocked"), ("change", "has to choose a new password"), ("until", "until %s"), ("sites", "only the locations %s")):
             if sent.get(k):
                 detail.append(words % (sent[k],) if "%s" in words else words)
+        detail += ["the second step was removed"] * (sent.get("second") is False)
     elif path == "/api/access/block":
         detail.append("blocked" if sent.get("on") else "released")
     elif path == "/api/backup/restore":

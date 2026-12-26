@@ -10,11 +10,11 @@ import unittest
 from unittest import mock
 
 from test_web import PASSWORD, ROOT, Base  # noqa: F401  (also sets the import path)
-from netmedic import access, accesslog, directory, permissions, signin, web
+from netmedic import access, accesslog, directory, permissions, signin, totp, web
 from netmedic.core import UserError
 
 
-class People(Base):
+class Helpers(Base):
     """One server; each test makes the accounts that it needs."""
 
     def ok(self, method, path, body=None, cookie=None, code=200):
@@ -37,6 +37,8 @@ class People(Base):
     def log(self, **query):
         return self.ok("GET", "/api/access/log?" + "&".join("%s=%s" % x for x in query.items()))["events"]
 
+
+class People(Helpers):
     def test_an_own_role_can_do_what_was_chosen_and_no_more(self):
         d = self.ok("POST", "/api/access/roles", {"name": "Help desk", "text": "First level", "can": ["incidents", "devices"]})
         self.add("Hanna", d["id"])
@@ -195,6 +197,88 @@ class Limited(Base):
         self.assertEqual(db.execute("SELECT count(*) FROM notice_read WHERE user = 'Berta'").fetchone()[0], 2)
 
 
+class SecondStep(Helpers):
+    """Signing in with an authenticator app."""
+
+    def connect(self, cookie, **password):
+        """Do what the page does, and return the secret and the recovery codes."""
+        d = self.ok("POST", "/api/me/second/begin", password, cookie)
+        self.assertIn("secret=" + d["secret"], d["address"])
+        self.refused("POST", "/api/me/second/confirm", {"code": "000000" if totp.code(d["secret"], int(time.time() // 30)) != "000000" else "000001"}, cookie)
+        return d["secret"], self.ok("POST", "/api/me/second/confirm", {"code": totp.code(d["secret"], int(time.time() // 30))}, cookie)["codes"]
+
+    def first(self, name):
+        status, data, head = self.call("POST", "/api/login", {"name": name, "password": "a long secret " + name[::-1]})
+        self.assertEqual(status, 200)
+        self.assertIsNone(head.getheader("Set-Cookie"))                                         # the password alone opens nothing
+        return json.loads(data)["ticket"]
+
+    def second(self, ticket, code):
+        status, data, head = self.call("POST", "/api/login/second", {"ticket": ticket, "code": code})
+        self.assertEqual(status == 200, bool(head.getheader("Set-Cookie")))
+        cookie = (head.getheader("Set-Cookie") or "").split(";")[0]
+        return status, cookie, json.loads(data)
+
+    def test_from_connecting_the_app_to_losing_the_phone(self):
+        self.add("Gita")
+        gita, other, password = self.enter("Gita"), self.enter("Gita"), {"password": "a long secret atiG"}
+        self.assertEqual(self.ok("GET", "/api/me/second", cookie=gita), {"on": False, "codes": 0, "needed": False})
+        self.refused("POST", "/api/me/second/begin", {"password": "wrong"}, gita)
+        self.refused("POST", "/api/me/second/begin", {}, gita)
+        secret, codes = self.connect(gita, **password)
+        self.assertEqual((len(codes), self.ok("GET", "/api/me/second", cookie=gita)["codes"]), (10, 10))
+        self.refused("GET", "/api/status", cookie=other, code=401)                         # sessions that began with the password alone have ended
+        used, step = totp.code(secret, int(time.time() // 30)), int(time.time() // 30)
+        ticket = self.first("Gita")
+        self.refused("GET", "/api/status", cookie="netmedic_session=" + ticket, code=401)
+        self.assertEqual(self.second(ticket, used)[0] if used != totp.code(secret, step + 1) else 401, 401)          # each number works only once
+        status, cookie, _ = self.second(ticket, totp.code(secret, step + 1))
+        self.assertEqual((status, self.ok("GET", "/api/session", cookie=cookie)["name"]), (200, "Gita"))
+        self.assertEqual(self.second(ticket, codes[0])[0], 401)                            # and so does the first step
+        ticket = self.first("Gita")
+        self.assertEqual(self.second(ticket, " %s " % codes[0].upper().replace("-", " "))[0], 200)
+        self.assertEqual(self.second(self.first("Gita"), codes[0])[0], 401)
+        self.assertEqual([e["detail"] for e in self.log(q="recovery", name="Gita")], ["9 left"])
+        self.refused("POST", "/api/me/second/codes", {}, gita)
+        new = self.ok("POST", "/api/me/second/codes", password, gita)["codes"]
+        self.assertEqual(self.second(self.first("Gita"), codes[1])[0], 401)
+        self.assertEqual(self.second(self.first("Gita"), new[1])[0], 200)
+        listed = self.call("GET", "/api/accounts", None, self.cookie)[1].decode()
+        self.assertTrue(next(a for a in json.loads(listed)["accounts"] if a["name"] == "Gita")["second"])
+        for text in (listed, json.dumps(self.log()), json.dumps(self.ok("GET", "/api/me/second", cookie=gita))):
+            self.assertFalse([x for x in [secret] + codes + new if x in text])
+        self.refused("POST", "/api/me/second/off", {"password": "wrong"}, gita)
+        self.ok("POST", "/api/accounts", {"name": "Gita", "role": "standard", "second": False})          # the phone is gone: an administrator helps
+        self.enter("Gita")
+
+    def test_when_the_rules_demand_it(self):
+        self.add("Hugo", "administrator"), self.add("Ines")
+        hugo, ines = self.enter("Hugo"), self.enter("Ines")
+        self.ok("POST", "/api/access/rules", {"second": "administrators"})
+        self.addCleanup(self.ok, "POST", "/api/access/rules", {"second": "nobody"})
+        self.assertEqual(self.ok("GET", "/api/session", cookie=hugo)["must"], "second")
+        self.assertEqual(self.ok("GET", "/api/session", cookie=ines)["must"], "")
+        for method, path in (("GET", "/api/status"), ("GET", "/api/accounts"), ("POST", "/api/accounts"), ("GET", "/api/backup")):
+            self.refused(method, path, {} if method == "POST" else None, hugo, 403)
+        self.connect(hugo)                                                                 # the password was just entered
+        self.ok("GET", "/api/accounts", cookie=hugo)
+        self.assertIn("rules", self.refused("POST", "/api/me/second/off", {"password": "a long secret oguH"}, hugo))
+        self.ok("GET", "/api/status")                                                      # the main password needs no second step: it is the way in when all else fails
+        self.refused("POST", "/api/me/second/begin", {})
+        self.ok("POST", "/api/access/rules", {"second": "everybody"})
+        self.refused("GET", "/api/status", cookie=ines, code=403)
+
+    def test_guessing(self):
+        self.add("Jana")
+        secret, codes = self.connect(self.enter("Jana"), password="a long secret anaJ")
+        ticket, wrong = self.first("Jana"), next(c for c in ("111111", "222222") if c not in [totp.code(secret, int(time.time() // 30) + n) for n in range(-2, 4)])
+        self.assertEqual([self.second(ticket, x)[0] for x in (wrong, "", None, "abc", "x" * 100)], [401] * 5)
+        self.assertTrue(self.second(ticket, codes[0])[2]["again"])                         # this ticket has been used up
+        self.assertEqual(self.second(self.first("Jana"), codes[0])[0], 429)                # a new one does not give new tries
+        for bad in ("", "x", None, 5):
+            self.assertEqual(self.second(bad, wrong)[0], 401)
+
+
 class Directories(unittest.TestCase):
     """How NetMedic uses a directory. The directory itself is replaced here; tests/directory.sh asks real ones."""
     CONFIG = {"on": True, "servers": ["dc1.example.test"], "user": "reader@example.test", "password": "of the reader", "base": "DC=example,DC=test", "groups": [{"dn": "CN=Help,DC=example,DC=test", "role": "technician"}]}
@@ -329,6 +413,52 @@ class Directories(unittest.TestCase):
 
 
 class Pieces(unittest.TestCase):
+    def test_the_numbers_of_the_app(self):
+        rfc = __import__("base64").b32encode(b"12345678901234567890").decode()             # RFC 6238, appendix B
+        for when, number in ((59, "287082"), (1111111109, "081804"), (1111111111, "050471"), (1234567890, "005924"), (2000000000, "279037"), (20000000000, "353130")):
+            self.assertEqual(totp.code(rfc, when // 30), number)
+            for near in (-30, 0, 30):
+                self.assertEqual(totp.fitting_step(rfc, number[:3] + " " + number[3:], when + near), when // 30)
+            for far in (-60, 61, 3600):
+                self.assertIsNone(totp.fitting_step(rfc, number, when + far))
+            self.assertIsNone(totp.fitting_step(rfc, number, when, when // 30))
+        self.assertEqual(len(totp.new_secret()), 32)
+        self.assertNotEqual(totp.new_secret(), totp.new_secret())
+        self.assertEqual(totp.address("ABC", "Ann B", "NetMedic: x&y"), "otpauth://totp/NetMedic%20%20x%26y%3AAnn%20B?secret=ABC&issuer=NetMedic%20%20x%26y&algorithm=SHA1&digits=6&period=30")
+
+    def test_an_account_with_a_damaged_second_step_stays_closed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            a = permissions.Accounts(folder)
+            a.save("Ann", "standard", "ann long password")
+            a.set_second("Ann", totp.new_secret(), 5)
+            self.assertIn("second", permissions.Accounts(folder).all["ann"])
+            for bad in (None, {}, {"secret": "x", "last": 0, "codes": []}, {"secret": totp.new_secret(), "last": "0", "codes": []}, {"secret": totp.new_secret(), "last": 0, "codes": ["x"]}):
+                with open(a.path, "w") as f:
+                    json.dump([dict(a.all["ann"], second=bad)], f)
+                self.assertEqual(permissions.Accounts(folder).all, {}, bad)
+
+    def test_a_ticket_ends(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = self.app(folder)
+            app.accounts.save("Ann", "standard", "ann long password")
+            codes = app.accounts.set_second("Ann", totp.new_secret(), 5)
+            began, enter = time.time(), lambda: app.login("ann long password", "192.0.2.1", "Ann")["ticket"]
+            for change, answer in ((lambda: None, str), (lambda: app.accounts.save("Ann", "standard", None, {"blocked": True}), type(None))):
+                ticket = enter()
+                change()
+                self.assertIsInstance(app.signin.second(ticket, codes.pop(), "192.0.2.1"), answer)
+            app.accounts.save("Ann", "standard", None, {})
+            ticket = enter()
+            with mock.patch.object(signin.time, "time", return_value=began + signin.TICKET + 60):
+                self.assertIs(app.signin.second(ticket, codes.pop(), "192.0.2.1"), False)
+            ticket = enter()
+            app.accounts.delete("Ann")
+            self.assertIsNone(app.signin.second(ticket, codes.pop(), "192.0.2.1"))
+            with mock.patch.object(permissions, "write_json", side_effect=UserError("the disk is full")), mock.patch("sys.stderr"):          # nobody is kept out, and the number still works only once
+                app.accounts.all = {"ann": dict(permissions.Accounts(folder).all.get("ann", {}), name="Ann", second={"secret": "A" * 32, "last": 0, "codes": []})}
+                number = totp.code("A" * 32, int(began // 30))
+                self.assertEqual([app.accounts.check_second("Ann", number, began) for _ in range(2)], ["app", ""])
+
     def app(self, folder):
         old = {k: os.environ.get(k) for k in ("NETMEDIC_DATA", "XDG_STATE_HOME")}
         self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v) for k, v in old.items()])

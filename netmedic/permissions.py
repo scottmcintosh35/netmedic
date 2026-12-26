@@ -12,6 +12,7 @@ import re
 import secrets
 import threading
 
+from . import journal, totp
 from .core import UserError
 from .settings import write_json
 
@@ -99,10 +100,11 @@ def good_password(password, name, shortest=10):
 
 def usable(a):
     """Is this a password hash that check() can work with?"""
-    return bool(isinstance(a.get("hash"), str) and re.match(r"^[0-9a-f]{64}$", a["hash"]) and isinstance(a.get("salt"), str) and re.match(r"^[0-9a-f]{32}$", a["salt"]) and not isinstance(a.get("rounds"), bool) and isinstance(a.get("rounds"), int) and 100000 <= a["rounds"] <= 10000000)
+    return bool(isinstance(a.get("hash"), str) and re.match(r"^[0-9a-f]{64}$", a["hash"]) and isinstance(a.get("salt"), str) and re.match(r"^[0-9a-f]{32}$", a["salt"]) and not isinstance(a.get("rounds"), bool) and isinstance(a.get("rounds"), int) and 100000 <= a["rounds"] <= 10000000
+                and ("second" not in a or totp.usable(a["second"])))          # an account with a damaged second step must not get in without one
 
 
-DETAILS, KEPT = ("sites", "until", "blocked", "change"), ("hash", "salt", "rounds")
+DETAILS, KEPT = ("sites", "until", "blocked", "change"), ("hash", "salt", "rounds", "second")          # second: the second step, see totp.py
 
 
 def details(a):
@@ -135,7 +137,7 @@ class Accounts:
             with open(self.path, encoding="utf-8") as f:
                 for a in json.load(f):
                     if _NAME.match(a["name"]) and (a["role"] in RANK or _OWN.match(a["role"])) and usable(a):
-                        self.all[a["name"].lower()] = dict({k: a[k] for k in ("name", "role", "hash", "salt", "rounds")}, **details(a))
+                        self.all[a["name"].lower()] = dict({k: a[k] for k in ("name", "role") + KEPT if k in a}, **details(a))
         except FileNotFoundError:
             pass
         except (OSError, ValueError, KeyError, TypeError):
@@ -153,7 +155,7 @@ class Accounts:
         return a if hmac.compare_digest(got, a["hash"] if a else "0" * 64) and a else None
 
     def list(self):
-        return [dict({"name": a["name"], "role": a["role"]}, **details(a)) for a in sorted(self.all.values(), key=lambda a: a["name"].lower())]
+        return [dict({"name": a["name"], "role": a["role"], "second": "second" in a}, **details(a)) for a in sorted(self.all.values(), key=lambda a: a["name"].lower())]
 
     def save(self, name, role, password=None, more=None, known=RANK.__contains__, shortest=10):
         """Add an account, or change it. more: what details() reads; None keeps it as it is. known: does this role exist?"""
@@ -178,6 +180,55 @@ class Accounts:
             new[name.lower()] = a
             write_json(self.path, list(new.values()))
             self.all, self.damaged = new, False
+
+    # --- the second step
+
+    def _second(self, key, second):
+        """Store the second step of an account, or take it away. The caller holds the lock."""
+        a = {k: v for k, v in self.all[key].items() if k != "second"}
+        new = dict(self.all, **{key: dict(a, second=second) if second else a})
+        write_json(self.path, list(new.values()))
+        self.all = new
+
+    def set_second(self, name, secret=None, step=0):
+        """Turn the second step on, or off without a secret. Returns the recovery codes."""
+        plain, hashes = totp.new_codes()
+        with self.lock:
+            if name.lower() not in self.all:
+                raise UserError("that account does not exist")
+            self._second(name.lower(), {"secret": secret, "last": step, "codes": hashes} if secret else None)
+        return plain if secret else []
+
+    def new_codes(self, name):
+        """New recovery codes; the old ones no longer work."""
+        plain, hashes = totp.new_codes()
+        with self.lock:
+            a = self.all.get(name.lower())
+            if not a or "second" not in a:
+                raise UserError("the second step is not turned on")
+            self._second(name.lower(), dict(a["second"], codes=hashes))
+        return plain
+
+    def check_second(self, name, typed, now):
+        """"app", "code" for a recovery code, or nothing. Whatever was right is used up."""
+        with self.lock:
+            a = self.all.get(name.lower())
+            s = a and a.get("second")
+            if not s or not isinstance(typed, str) or len(typed) > 40:
+                return ""
+            step, hashed = totp.fitting_step(s["secret"], typed, now, s["last"]), totp.stored(typed)
+            if step:
+                how, s = "app", dict(s, last=step)
+            elif any([hmac.compare_digest(hashed, c) for c in s["codes"]]):
+                how, s = "code", dict(s, codes=[c for c in s["codes"] if c != hashed])
+            else:
+                return ""
+            try:
+                self._second(name.lower(), s)
+            except UserError as e:                         # a full disk must not keep people out; until the next start it is remembered here
+                self.all = dict(self.all, **{name.lower(): dict(a, second=s)})
+                journal.note("access", "accounts.json cannot be written: %s" % e)
+            return how
 
     def replace(self, wanted, older=False):
         """The accounts of a backup instead of the present ones. Without its password in the backup, an account keeps the present one; if it has none, it is left out. older: the backup is from a version that did not know
