@@ -405,7 +405,7 @@ tr:last-child td { border-bottom: 0; }
 .actions { justify-content: flex-end; }
 .sitecards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 16px; }
 .sitecard.old { border-style: dashed; border-color: var(--edge); }
-.sitecard.old .ring, .sitecard.old .partline { opacity: .55; }
+.sitecard.old .ring, .sitecard.old .partline { filter: grayscale(1); opacity: .8; }
 .siteinfo { align-items: center; gap: 16px; }
 .noscore { width: 76px; text-align: center; flex: none; }
 .stale { color: var(--attention); font-weight: 600; }

@@ -17,11 +17,12 @@
 #shell.narrow { --wide: 72px; }
 #top { grid-area: top; display: flex; align-items: center; gap: 8px; padding: 0 20px; background: var(--bar); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 6; min-width: 0; }
 #main { grid-area: main; padding: 24px 28px 64px; width: 100%; max-width: 1320px; min-width: 0; }
+@media (min-width: 1700px) { #main { max-width: 1720px; } }
 #main:has(> .page.full) { max-width: none; }
 #menu { display: none; }
 
 #side { grid-area: side; background: var(--side); border-right: 1px solid var(--line); position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 0 12px; z-index: 7; }
-#side > .brand { min-height: var(--high); padding: 8px; flex: none; }
+#side > .brand { min-height: var(--high); padding: 8px; flex: none; flex-wrap: wrap; row-gap: 6px; }
 #side > .brand img { width: 30px; height: 30px; flex: none; }
 #side > .brand img.own { width: auto; max-width: 100%; height: auto; max-height: 40px; }
 #nav, #toolnav { display: grid; gap: 2px; }

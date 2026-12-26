@@ -33,7 +33,7 @@
 .card[data-shape="lines"] .cardbody, .card[data-shape="columns"] .cardbody { overflow: hidden; mask-image: none; }
 .cardfoot { color: var(--dim); font-size: .8125rem; display: flex; flex-wrap: wrap; gap: 2px 10px; }
 .cardfoot .old { color: var(--attention); display: inline-flex; gap: 5px; align-items: center; font-weight: 600; }
-.board.outdated .cardbody { opacity: .65; }
+.board.outdated .cardbody { filter: grayscale(1); opacity: .9; }
 .nothing { display: flex; gap: 8px; align-items: center; color: var(--dim); margin: auto 0; }
 .nothing .icon { color: var(--healthy); }
 

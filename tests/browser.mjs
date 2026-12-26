@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Every page in a real browser: what people click on, five screen widths in both modes, and nothing loaded from outside.
+// Every page in a real browser: what people click on, six screen widths in all three modes, both themes, and nothing loaded from outside.
 //   node tests/browser.mjs [--links | --look] [WORD in the test name, or !WORD that is not in it]
 // --links: the pages of Zabbix, NetBox, Zoho Desk, SNMP and traps instead, against simulated ones (browser_links.mjs).
 // --look: dashboards, wallboards, the network map, the page of a device and the status page (browser_look.mjs), with the same simulated systems.
@@ -14,6 +14,7 @@ import {createServer} from "node:http";
 import {tmpdir} from "node:os";
 import {dirname, join} from "node:path";
 import {fileURLToPath} from "node:url";
+import {SEE} from "./browser_see.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url))), PASSWORD = process.env.NETMEDIC_PASSWORD || "local-test-only", SAM = "local-test-sam-1", sleep = ms => new Promise(r => setTimeout(r, ms));
 const WIDTHS = [375, 768, 1024, 1366, 1920, 2560], own = !process.env.NETMEDIC_URL, port = 8700 + process.pid % 90, URL_ = process.env.NETMEDIC_URL || `http://127.0.0.1:${port}`, work = mkdtempSync(join(tmpdir(), "netmedic-browser-"));
@@ -368,13 +369,13 @@ Object.assign(TESTS, {
 });
 const PAGES = ["", "solve", "solve/website", "solve/printer", "solve/drops", "solve/report", "monitor?period=24h", "monitor?period=90d", "health/month-now", "changes", "runs", "help", "help?q=dns", "settings", "settings/server", "settings/monitoring", "settings/alerts", "settings/services", "settings/accounts", "settings/accounts?show=roles", "settings/accounts?show=directory", "settings/accounts?show=sso", "settings/accounts?show=rules", "settings/accounts?show=sessions", "settings/accounts?show=log", "settings/backup", "settings/system", "incidents", "incidents/3", "notices", "warnings", "calendar", "calendar?day=worst", "devices", "devices/2", "sites", ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => "setup/" + n), "tools", "run/ping", "run/mtu", "files"];
 if (linked) { for (const x of Object.keys(TESTS)) delete TESTS[x]; Object.assign(TESTS, links.default({open, post, must, has, sleep, sim})); if (process.argv[2] === "--look") Object.assign(TESTS, (await import("./browser_boards.mjs")).default({open, post, must, has, sleep, sim})); }
-for (const [n, width] of WIDTHS.entries()) for (const mode of ["simple", "advanced"]) TESTS[`every page at ${width} pixels, ${mode}${n % 2 ? ", dark" : ""}`] = async () => {
+for (const [n, width] of WIDTHS.entries()) for (const mode of ["simple", "technician", "advanced"]) TESTS[`every page at ${width} pixels, ${mode}${n % 2 ? ", dark" : ""}`] = async () => {
   const p = await open({width, dark: n % 2 === 1}), bad = [];
   await p.js(`localStorage.setItem("mode", "${mode}")`); await p.cmd("Page.reload"); await p.until('$("#shell") && !$("#shell").hidden', "the page");
   for (const page of linked ? await links.pages(p) : [...PAGES, ...jobs.flatMap(j => ["job/" + j]), "report/" + jobs[0]]) {
     if (mode === "simple" && /^(tools|run|files)/.test(page)) continue;
     await p.go(page.replace("worst", worst)); await p.until('!$("#main").innerText.includes("Loading…") && !$$("#main .i-running").some(e => !e.closest("details:not([open])")) && $("#main").innerText.length > 40', page, 25); await sleep(150);
-    for (const x of await p.js(LAYOUT)) bad.push(`${page || "home"}: ${x}`);
+    for (const x of [...await p.js(LAYOUT), ...await p.js(SEE)]) bad.push(`${page || "home"}: ${x}`);
     if ([375, 1366].includes(width)) await p.shot(`${width}-${mode}-${page.replace(/\W+/g, "-") || "home"}`);
   }
   must(!bad.length, bad.join("\n    "));

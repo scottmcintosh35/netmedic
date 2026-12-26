@@ -63,7 +63,7 @@ function show(c) {
   conf = c; shift = c.now - Date.now() / 1000; state.me = {settings: c.settings, can: [], links: []}; root.dataset.theme = c.theme; document.title = c.name; scale(c.size);
   const b = c.brand, logo = b.wall.logo ? b.logo[c.theme] || "/icon.svg" : "", rows = Math.max(4, Math.floor((room.height - HEAD - 2 * GAP + GAP) / (ROW + GAP)));
   if (b.favicon) $("favicon").href = b.favicon;
-  Object.assign(parts, {title: h("h1"), dots: h("p", {class: "dots"}), link: h("p", {class: "signal", role: "status"}), time: h("p", {class: "walltime"}), alarm: h("div", {class: "alarm", role: "alert", hidden: true}), late: h("div", {class: "outofdate", role: "alert", hidden: true}), frame: h("div", {class: "slides"})});
+  Object.assign(parts, {title: h("h1"), dots: h("p", {class: "dots", role: "img"}), link: h("p", {class: "signal", role: "status"}), time: h("p", {class: "walltime"}), alarm: h("div", {class: "alarm", role: "alert", hidden: true}), late: h("div", {class: "outofdate", role: "alert", hidden: true}), frame: h("div", {class: "slides"})});
   slides = c.boards.flatMap(board => { const all = pages(board.widgets, rows, room.width < 900); return all.map((p, n) => {
     const grid = boardGrid({widgets: p.places.map(x => x.w), kinds: c.kinds, still: true, told: told, ask: body => ask({board: board.key, only: body.widgets.map(w => w.id), have: body.have})});
     grid.box.style.gridTemplateRows = `repeat(${Math.max(p.rows, rows - 2)}, minmax(0, 1fr))`; grid.box.hidden = true;
@@ -96,7 +96,7 @@ function turn(by) {
   if (!slides.length) return;
   slides[at].grid.box.hidden = true; at = (at + by + slides.length) % slides.length; turned = Date.now();
   const x = slides[at]; x.grid.box.hidden = false; parts.title.textContent = x.name;
-  parts.dots.replaceChildren(...(slides.length > 1 ? slides.map((_, n) => h("i", {class: n === at ? "now" : ""})) : [])); parts.dots.setAttribute("aria-label", `Page ${at + 1} of ${slides.length}`);
+  parts.dots.replaceChildren(...(slides.length > 8 ? [h("b", null, `${at + 1} / ${slides.length}`)] : slides.length > 1 ? slides.map((_, n) => h("i", {class: n === at ? "now" : ""})) : [])); parts.dots.setAttribute("aria-label", `Page ${at + 1} of ${slides.length}`);
   if (Date.now() - x.loaded > 5000) load(x);
 }
 /** Between two refreshes: is NetMedic still there? Otherwise a screen that asks once in five minutes would say "Connected" for as long. */

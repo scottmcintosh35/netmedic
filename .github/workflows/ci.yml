@@ -20,8 +20,8 @@ jobs:
         run: sh build.sh && dist/netmedic --version
       - name: Try the oldest and newest supported Python
         run: |
-          for v in 3.8 3.14; do
-            docker run --rm -v "$PWD:/src:ro" -w /src -e PYTHONDONTWRITEBYTECODE=1 python:$v-slim sh -ec "python tests/test_unit.py; python tests/test_results.py; python tests/test_web.py; python tests/test_access.py; python tests/test_signin.py; python tests/test_monitor.py; python tests/test_manage.py; python tests/test_connect.py; python tests/test_snmp.py; python tests/test_zabbix.py; python tests/test_netbox.py; python tests/test_glpi.py; python tests/test_desk.py; python tests/test_about.py; python tests/test_restricted.py; python tests/test_integrations.py; python tests/test_large.py; python tests/test_ui.py" &
+          for v in 3.8 3.14; do      # every file there is, so that none is forgotten; test_lab needs the test networks of the next step
+            docker run --rm -v "$PWD:/src:ro" -w /src -e PYTHONDONTWRITEBYTECODE=1 python:$v-slim sh -ec 'for t in tests/test_*.py; do [ $t = tests/test_lab.py ] || { echo "== $t"; python $t; }; done' &
             pids="$pids $!"
           done
           for p in $pids; do wait $p; done
@@ -29,24 +29,32 @@ jobs:
         run: sudo env PYTHONDONTWRITEBYTECODE=1 python3 tests/run.py
   browser:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: flows, set: "", tests: "!every page", part: 1/1}
+          - {name: pages-1, set: "", tests: "every page", part: 1/2}
+          - {name: pages-2, set: "", tests: "every page", part: 2/2}
+          - {name: links-flows, set: --links, tests: "!every page", part: 1/1}
+          - {name: links-pages, set: --links, tests: "every page", part: 1/1}
+          - {name: look-flows, set: --look, tests: "!every page", part: 1/1}
+          - {name: look-pages-1, set: --look, tests: "every page", part: 1/2}
+          - {name: look-pages-2, set: --look, tests: "every page", part: 2/2}
     steps:
       - uses: actions/checkout@v4
-      - name: Click through every page in a real browser
+      - name: Click through every page in a real browser (${{ matrix.name }})
         env:
           SCREENSHOTS: ${{ runner.temp }}/pages
+          PART: ${{ matrix.part }}
         run: |
           google-chrome --version && node --version
-          (node tests/browser.mjs '!every page' > flows.txt 2>&1 || echo failed >> flows.txt) &
-          (node tests/browser.mjs 'every page' > pages.txt 2>&1 || echo failed >> pages.txt) &
-          (node tests/browser.mjs --links > links.txt 2>&1 || echo failed >> links.txt) &
-          wait
-          cat flows.txt pages.txt links.txt
-          ! grep -qx failed flows.txt pages.txt links.txt
+          node tests/browser.mjs ${{ matrix.set }} '${{ matrix.tests }}'
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: pages
+          name: pages-${{ matrix.name }}
           path: ${{ runner.temp }}/pages
           retention-days: 7
   image:
