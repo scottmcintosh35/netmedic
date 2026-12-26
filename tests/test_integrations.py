@@ -139,6 +139,20 @@ class Zabbix(Trouble, test_zabbix.Installation):
         self.fails((200, {}, json.dumps({"jsonrpc": "2.0", "error": {"code": -32602, "message": "Invalid params.", "data": "Not authorized."}, "id": 1}).encode()), "does not accept the API token")
         self.works()
 
+    def test_maintenance_in_zabbix(self):
+        """A problem that Zabbix hides during its maintenance is no active problem here either, and is one again afterwards."""
+        self.ready()
+        problem = next(k for k, e in self.sim.events.items() if e["host"] == self.web)
+        counts = lambda: self.z.widget()["counts"]
+        self.assertEqual(counts(), {"3": 1, "4": 1})
+        self.sim.events[problem]["suppressed"] = "1"
+        self.works()
+        self.assertEqual((counts(), [p["name"] for p in self.z.widget()["problems"]]), ({"3": 1}, ["Link down"]))
+        self.assertTrue(self.z.detail(problem)["problem"]["suppressed"], "the page of the problem says so")
+        self.sim.events[problem]["suppressed"] = "0"
+        self.works()
+        self.assertEqual(counts(), {"3": 1, "4": 1})
+
 
 class NetBox(Trouble, test_netbox.Inventory):
     def service(self):
