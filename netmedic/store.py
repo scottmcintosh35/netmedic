@@ -68,6 +68,9 @@ CREATE TABLE site (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, text TEXT 
 CREATE TABLE day (site INTEGER NOT NULL, date TEXT NOT NULL, status TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (site, date)) WITHOUT ROWID;
 CREATE TABLE log (id INTEGER PRIMARY KEY, time REAL NOT NULL, last REAL NOT NULL, count INTEGER NOT NULL, level TEXT NOT NULL, source TEXT NOT NULL, text TEXT NOT NULL);
 """]
+# Delete the old values of each target. The first part jumps from target to target in the index; without it, SQLite reads the whole table every hour.
+OLD = """WITH RECURSIVE every(id) AS (SELECT min(target) FROM %s UNION ALL SELECT (SELECT min(target) FROM %s WHERE target > id) FROM every WHERE id IS NOT NULL)
+DELETE FROM %s WHERE target IN (SELECT id FROM every WHERE id IS NOT NULL) AND %s < ?"""
 # What "delete the history" deletes. The devices, the locations and the journal stay.
 DATA_TABLES = ("sample", "slot", "span", "incident", "message", "report", "target", "cases", "case_note", "notice", "notice_read", "warning", "certificate", "port", "speed", "day")
 
@@ -310,7 +313,7 @@ class Store(Database):
     def spans(self, start, end):
         """When each target was watched: {target: ([(from, to)], [(from, to) in maintenance])}."""
         out = {}
-        for r in self.all("SELECT target, planned, start, end FROM span WHERE end >= ? AND start <= ? ORDER BY start", start, end):
+        for r in self.all("SELECT s.target, s.planned, s.start, s.end FROM target t CROSS JOIN span s ON s.target = t.id AND s.end >= ? AND s.start <= ? ORDER BY s.start", start, end):
             out.setdefault(r["target"], ([], []))[r["planned"]].append((max(start, r["start"]), min(end, r["end"])))
         return out
 
@@ -331,9 +334,9 @@ class Store(Database):
                         step, step, target, start - SLOT, end)
 
     def averages(self, start, end):
-        """{target: {"ms", "loss", "jitter", "tests", "failed"}} from the quarter-hour values."""
-        return {r["target"]: r for r in self.all("SELECT target, sum(ms_sum) / nullif(sum(ms_count), 0) AS ms, sum(loss_sum) / nullif(sum(loss_count), 0) AS loss, sum(jitter_sum) / nullif(sum(jitter_count), 0) AS jitter, "
-                                                 "sum(tests) AS tests, sum(failed) AS failed FROM slot WHERE start > ? AND start < ? GROUP BY target", start - SLOT, end)}
+        """{target: {"ms", "loss", "jitter", "tests", "failed"}} from the quarter-hour values. CROSS JOIN: first the targets, then of each only the wanted time; otherwise SQLite reads the whole table."""
+        return {r["target"]: r for r in self.all("SELECT s.target, sum(ms_sum) / nullif(sum(ms_count), 0) AS ms, sum(loss_sum) / nullif(sum(loss_count), 0) AS loss, sum(jitter_sum) / nullif(sum(jitter_count), 0) AS jitter, "
+                                                 "sum(tests) AS tests, sum(failed) AS failed FROM target t CROSS JOIN slot s ON s.target = t.id AND s.start > ? AND s.start < ? GROUP BY t.id", start - SLOT, end)}
 
     # --- size and age ---------------------------------------------------------------------------------------
 
@@ -344,8 +347,8 @@ class Store(Database):
         """Delete what is older than the settings allow; then the oldest part of the rest until the file is small enough."""
         def cut(limit):
             self._seal(limit)
-            self.write(("DELETE FROM slot WHERE start < ?", (limit,)), ("DELETE FROM span WHERE end < ?", (limit,)), ("UPDATE span SET start = ? WHERE start < ?", (limit, limit)),
-                       ("DELETE FROM incident WHERE end < ?", (limit,)), ("DELETE FROM sample WHERE time < ?", (max(limit, now - RAW_SECONDS),)))
+            self.write((OLD % ("slot", "slot", "slot", "start"), (limit,)), ("DELETE FROM span WHERE end < ?", (limit,)), ("UPDATE span SET start = ? WHERE start < ?", (limit, limit)),
+                       ("DELETE FROM incident WHERE end < ?", (limit,)), (OLD % ("sample", "sample", "sample", "time"), (max(limit, now - RAW_SECONDS),)))
         cut(now - days * 86400)
         months, history = now - report_months * 30.5 * 86400, now - days * 86400
         self.write(("DELETE FROM message WHERE created < ? AND next IS NULL", (now - 30 * 86400,)), ("DELETE FROM report WHERE end < ?", (months,)), ("DELETE FROM cases WHERE end < ?", (min(months, history),)),

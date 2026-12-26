@@ -13,7 +13,6 @@ import socket
 import threading
 import time
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
 
 from . import devices, dns, incidents, journal, kernel, notices, probe, profiles, settings, workflows
 from .alerts import Alerts
@@ -24,6 +23,7 @@ from .sites import Sites
 from .uptime import availability, share
 from .parts import BASIC, ORDER, REPORTED, plain
 from .store import FILE, Store, StoreError
+from .workers import Workers
 
 # key: (label, length, seconds per point of a graph; 0 = every single test)
 PERIODS = {"1h": ("1 hour", 3600, 0), "24h": ("24 hours", 86400, 300), "7d": ("7 days", 7 * 86400, 1800), "30d": ("30 days", 30 * 86400, 7200), "90d": ("90 days", 90 * 86400, 21600)}
@@ -161,6 +161,9 @@ class Monitor:
         self.queue.put(None)
         if self.thread:
             self.thread.join(3)
+        for x in (self.basic, self.pool, self.side):
+            if x:
+                x.stop()
         self.alerts.stop()
 
     def refresh(self):
@@ -252,8 +255,9 @@ class Monitor:
             return
         first, self.running, self.on, wanted = not self.running, True, s["monitor"], self._wanted(s)
         if first:
-            self.basic, self.pool, self.side = self.basic or ThreadPoolExecutor(3), self.pool or ThreadPoolExecutor(8), self.side or ThreadPoolExecutor(3)
+            self.basic, self.pool, self.side = self.basic or Workers(3, "monitoring"), self.pool or Workers(8, "monitoring"), self.side or Workers(3, "background")
             self.problem = None
+        self.pool.limit = min(128, max(8, 4 + 5 * len(wanted) // s["monitor_interval"]))          # a device that does not answer keeps a thread busy for up to 5 seconds
         for key in set(self.targets) - {w[0] for w in wanted}:
             self._drop(self.targets[key], now, s["monitor"] or key.startswith(("site:", "port:")))
         opened = {(i["target"], i["kind"]): i for i in self.store.all("SELECT * FROM incident WHERE end IS NULL")} if first else {}
@@ -261,7 +265,7 @@ class Monitor:
             t = self.targets.get(key)
             if not t:
                 t = self.targets[key] = Target(self.store.target(key, name, kind, icon, now), key, name, kind, icon)
-                t.due = time.monotonic() + n * 0.3
+                t.due = time.monotonic() + n * min(0.3, s["monitor_interval"] / float(len(wanted)))
                 for trouble in ("down", "slow"):
                     i = opened.pop((t.id, trouble), None)
                     if i and now - i["seen"] <= RESUME and i["seen"] <= now:
@@ -525,11 +529,13 @@ class Monitor:
             why = {t.id: (t.down or t.slow or {}).get("detail") or (t.last["words"] if t.last else "") for t in live.values()}
             state = {t.id: (t.state(), t.time, (t.down or t.slow or {}).get("start"), t.last) for t in live.values()}
         out.update(since=self.store.oldest(), size=self.store.size())
-        spans, found, means = self.store.spans(start, now), self.store.incidents(start, now), self.store.averages(start, now)
+        spans, found, means, by = self.store.spans(start, now), self.store.incidents(start, now), self.store.averages(start, now), {}
+        for i in found:
+            by.setdefault(i["target"], []).append(i)
         for t in self.store.all("SELECT * FROM target WHERE kind != 'site' ORDER BY id"):
             if t["id"] not in live and t["id"] not in spans:
                 continue                                   # no longer watched, and nothing in this period
-            mine = [i for i in found if i["target"] == t["id"]]
+            mine = by.get(t["id"], [])
             watched, planned = spans.get(t["id"], ([], []))
             downs = [(max(start, i["start"]), i["end"] or now) for i in mine if i["kind"] == "down"]
             percent, seen, lost = availability(watched, downs)

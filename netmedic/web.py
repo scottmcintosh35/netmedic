@@ -721,6 +721,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version, sys_version = "netmedic", ""
     timeout = 30
+    disable_nagle_algorithm = True                         # head and body are two writes; otherwise the second one waits 40 ms for the receipt of the first
     app = None
     reply = Reply
 

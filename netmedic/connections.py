@@ -14,7 +14,6 @@ import re
 import socket
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlencode, urlsplit
 
 from . import journal, ldap, settings
@@ -22,6 +21,7 @@ from .core import VERSION, UserError
 from .privacy import HIDDEN, safe_note
 from .store import Database
 from .timelimit import Whole
+from .workers import Workers
 
 FILE = "connect.db"
 TABLES = ["""
@@ -409,7 +409,7 @@ class Connections:
             p.rest()
         with self.lock:
             if self.pool:
-                self.pool.shutdown(wait=False)
+                self.pool.stop()
         self.close()
 
     # --- the file
@@ -547,8 +547,8 @@ class Connections:
 
     def submit(self, job, *args):
         with self.lock:
-            self.pool = self.pool or ThreadPoolExecutor(8)
-        return self.pool.submit(job, *args)
+            self.pool = self.pool or Workers(8, "connections")
+        self.pool.submit(job, *args)
 
     def tick(self, s, now):
         """Called every few seconds by the loop of the monitoring. Returns the seconds after which it wants to be called again, or None."""

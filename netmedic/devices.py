@@ -207,13 +207,13 @@ def watched(store):
 
 
 def seen(store, d, ip, now):
-    """Note that a device was there. Its hardware address is learned if nobody has entered it."""
+    """What to write when a device was there. Its hardware address is learned if nobody has entered it."""
     mac = d["mac"]
     if not mac and ip and ":" not in ip:
         n = kernel.attempt(kernel.neighbour, ip)
         if n and n["mac"] and n["state"] not in ("FAILED", "INCOMPLETE") and not store.one("SELECT 1 AS x FROM device WHERE mac = ?", n["mac"]):
             mac = n["mac"]
-    store.write(("UPDATE device SET last = ?, first = ifnull(first, ?), checked = ?, ip = ifnull(?, ip), mac = ? WHERE id = ?", (now, now, now, ip, mac, d["id"])))
+    return "UPDATE device SET last = ?, first = ifnull(first, ?), checked = ?, ip = ifnull(?, ip), mac = ifnull(mac, (SELECT ? WHERE NOT EXISTS (SELECT 1 FROM device WHERE mac = ?))) WHERE id = ?", (now, now, now, ip, mac, mac, d["id"])
 
 
 # --- the work in the background ----------------------------------------------------------------------------------------------
@@ -263,15 +263,16 @@ class Devices:
 
         def one(d):
             try:
-                return look(d, table, 1)
+                there, ip = (None, None) if self.monitor.stopping else look(d, table, 1)[::3]
+                return seen(store, d, ip, now) if there else ("UPDATE device SET checked = ? WHERE id = ?", (now, d["id"]))
             except (OSError, UserError):
-                return None, "", None, None
-        with ThreadPoolExecutor(16) as pool:
-            for d, (there, _, _, ip) in zip(rows, pool.map(one, rows)):
-                if there:
-                    seen(store, d, ip, now)
-                else:
-                    store.write(("UPDATE device SET checked = ? WHERE id = ?", (now, d["id"])))
+                return "UPDATE device SET checked = ? WHERE id = ?", (now, d["id"])
+        with ThreadPoolExecutor(max(16, min(64, len(rows) // 20))) as pool:
+            for n in range(0, len(rows), 200):             # together: each time something is stored, the disk has to confirm it
+                steps = list(pool.map(one, rows[n:n + 200]))
+                if self.monitor.stopping:
+                    return
+                store.write(*steps)
         store.write(("DELETE FROM device WHERE state = 'new' AND ifnull(last, created) < ?", (now - FORGET,)))
 
     def _scan(self, s, now):
@@ -295,7 +296,7 @@ class Devices:
         for ip, mac, name in sorted(found, key=lambda f: ipaddress.ip_address(f[0])):
             d = mac and store.one("SELECT * FROM device WHERE mac = ?", mac) or store.one("SELECT * FROM device WHERE mac IS NULL AND (address = ? OR ip = ?)" if mac else "SELECT * FROM device WHERE address = ? OR ip = ?", ip, ip)
             if d:
-                seen(store, d, ip, now)
+                store.write(seen(store, d, ip, now))
                 continue
             if store.one("SELECT count(*) AS n FROM device")["n"] >= MAX_DEVICES:
                 break
@@ -316,7 +317,7 @@ class Devices:
         """The result of a watched device: note when it was there, and say if it is on when it should be off."""
         d, store = t.what, self.monitor.store
         if r["ok"]:
-            seen(store, d, r["ip"], now)
+            store.write(seen(store, d, r["ip"], now))
         else:
             store.write(("UPDATE device SET checked = ? WHERE id = ?", (now, d["id"])))
         if r.get("early"):

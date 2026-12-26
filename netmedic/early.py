@@ -94,7 +94,7 @@ def trends(store, now, s):
     """{key: warning} from the quarter-hour values of the last two weeks. Only days that were watched for at least half count."""
     shift = localtime.offset(now)
     today, out, by = int((now + shift) // 86400), {}, {}
-    for r in store.all("SELECT target, CAST((start + ?) / 86400 AS INTEGER) AS day, count(*) AS n, sum(ms_sum) / nullif(sum(ms_count), 0) AS ms, sum(loss_sum) / nullif(sum(loss_count), 0) AS loss FROM slot WHERE start > ? GROUP BY 1, 2 ORDER BY 1, 2", shift, now - (DAYS + 1) * 86400):
+    for r in store.all("SELECT s.target, CAST((s.start + ?) / 86400 AS INTEGER) AS day, count(*) AS n, sum(ms_sum) / nullif(sum(ms_count), 0) AS ms, sum(loss_sum) / nullif(sum(loss_count), 0) AS loss FROM target t CROSS JOIN slot s ON s.target = t.id AND s.start > ? GROUP BY t.id, 2 ORDER BY t.id, 2", shift, now - (DAYS + 1) * 86400):
         if r["n"] >= 48 and r["day"] < today:
             by.setdefault(r["target"], []).append(r)
     limits = {"gateway": s["gateway_warn_ms"], "internet": s["latency_warn_ms"], "dns": s["dns_warn_ms"]}
