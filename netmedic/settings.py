@@ -20,6 +20,7 @@ GROUPS = [("general", "General"), ("diagnostics", "Diagnostics"), ("limits", "Th
           ("monitoring", "Monitoring"), ("storage", "How long the history is kept"), ("alerts", "When to send a message")]
 # (group, key, kind, default, label, help, choices or (lowest, highest))
 SCHEMA = [
+    ("general", "site_name", "line", "", "Name of this installation", "For example Main office. It is shown on the pages and in messages.", None),
     ("general", "mode", "choice", "simple", "Interface for new visitors", "Everybody can switch; the browser remembers it.", [("simple", "Simple"), ("advanced", "Advanced")]),
     ("general", "theme", "choice", "system", "Theme for new visitors", "", [("system", "Same as the device"), ("light", "Light"), ("dark", "Dark")]),
     ("general", "timezone", "zone", "", "Time zone", "For example America/Chicago. Empty: each visitor's own time zone; in reports, the server's.", None),
@@ -164,6 +165,15 @@ def _clean(kind, value, extra, label):
     if not isinstance(value, str) or len(value) > 500:
         raise UserError("%s must be text" % label)
     value = value.strip()
+    if kind == "line":
+        if len(value) > 60 or re.search(r"[\x00-\x1f\x7f]", value):
+            raise UserError("%s must be one line of at most 60 characters" % label)
+        return value
+    if kind == "time":
+        m = re.match(r"^(\d\d?):(\d\d)$", value)
+        if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+            raise UserError("%s must be a time such as 22:00" % label)
+        return "%02d:%s" % (int(m.group(1)), m.group(2))
     if kind == "zone":
         if value and not re.match(r"^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$", value):
             raise UserError("%s: use a name such as Europe/Berlin" % label)

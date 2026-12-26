@@ -13,6 +13,7 @@ _QUERY = re.compile(r"(?<![\w/])[\w.-]+(?::\d+)?(?:/[^\s?\"'<>]*)?\?[^\s\"'<>]*=
 _LOGIN = re.compile(r"(?<![\w/@.-])(?!dns:)[^\s/@:\"'<>()\[\]]+:[^\s/@]+@(?=[\w\[])")       # user:password@host without https://
 _BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[\w.~+/=-]{8,}")
 SECRETS = re.compile(r"(?i)((?:password|passwd|secret|token|private[-_ ]?key|api[-_ ]?key|community|psk|authorization|cookie|session[-_ ]?id)\s*[=: ]\s*)\S+")
+_WRITTEN = re.compile(r"(?i)((?:password|passwd|passphrase|pwd|secret|token|private[-_ ]?key|api[-_ ]?key|community|psk)\s*[=:]\s*)\S+")
 SECRET_HEADERS = {"set-cookie", "cookie", "authorization", "proxy-authorization", "x-api-key", "x-auth-token"}
 
 
@@ -56,6 +57,11 @@ def safe_text(text):
     if "@" in text:
         text = _LOGIN.sub(HIDDEN + "@", text)
     return _BEARER.sub(r"\1 " + HIDDEN, text)
+
+
+def safe_note(text):
+    """What somebody wrote, or the text of an error: also without "password: ..." and the like."""
+    return _WRITTEN.sub(lambda m: m.group(1) + HIDDEN, safe_text(text))
 
 
 def safe_values(value):

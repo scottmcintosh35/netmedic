@@ -17,15 +17,13 @@ import secrets
 import smtplib
 import socket
 import ssl
-import sys
 import threading
 import time
-import traceback
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from urllib.parse import urlsplit
 
-from . import localtime, settings
+from . import journal, localtime, settings
 from .core import VERSION, UserError
 from .privacy import safe_text
 from .settings import host_name, web_url, write_json
@@ -394,11 +392,8 @@ class Alerts:
         """Why no message is sent about this open problem yet, or None. Also notes the part that caused it."""
         if self.maintenance(t.key, now):
             return "maintenance"
-        cause, early = monitor.cause(t, s, i["start"])
+        cause, early = monitor.blame(t, i, s)
         if cause:
-            if i["cause"] != cause.key:
-                i["cause"] = cause.key
-                self.store.write(("UPDATE incident SET cause = ? WHERE id = ?", (cause.key, i["id"])))
             return "cause"
         if early:
             return "undecided"
@@ -466,7 +461,7 @@ class Alerts:
             except UserError:
                 pass                                       # the history cannot be written now; the monitor reports it
             except Exception:
-                traceback.print_exc(file=sys.stderr)
+                journal.trouble("messages")
             self.wake.wait(20)
             self.wake.clear()
 

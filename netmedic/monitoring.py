@@ -9,14 +9,12 @@ import ipaddress
 import os
 import queue
 import socket
-import sys
 import threading
 import time
-import traceback
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
-from . import dns, kernel, probe, profiles, settings, workflows
+from . import dns, incidents, journal, kernel, probe, profiles, settings, workflows
 from .alerts import Alerts
 from .cmd_link import is_there
 from .core import UserError
@@ -147,6 +145,7 @@ class Monitor:
         self.data, self.lock, self.queue = data, threading.RLock(), queue.Queue()
         self.targets, self.running, self.problem, self.store, self.held = {}, False, None, None, None
         self.basic, self.pool, self.synced, self.cleaned, self.stopping, self.thread = None, None, 0.0, 0.0, False, None
+        self.beat, self.tested = None, None                # when the loop last went round, and when a test last ended
         self.alerts = Alerts(data)
         self.open_store()
 
@@ -156,7 +155,11 @@ class Monitor:
             self.store, self.problem = Store(self.data), None
         except (UserError, OSError) as e:
             self.store, self.problem = None, str(e)
+            journal.note("history", e)
+        if self.store and self.store.note:
+            journal.note("history", self.store.note, "warning")
         self.alerts.store = self.store
+        journal.use(self.store)
 
     def start(self):
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -180,11 +183,12 @@ class Monitor:
             wait = 5.0
             try:
                 wait = self.tick()
+                self.beat = time.time()
             except StoreError as e:
-                self.problem = str(e)
+                self.failed(e)
             except Exception as e:                         # one bad answer must not end the monitoring
                 self.problem = "Monitoring had an internal error: %s" % type(e).__name__
-                traceback.print_exc(file=sys.stderr)
+                journal.trouble("monitoring")
             try:
                 got = self.queue.get(timeout=wait)
                 while got:
@@ -193,7 +197,13 @@ class Monitor:
             except queue.Empty:
                 pass
             except StoreError as e:
-                self.problem = str(e)
+                self.failed(e)
+
+    def failed(self, e):
+        """The history cannot be written: say so on the pages, and note it once."""
+        if self.problem != str(e):
+            journal.note("history", e)
+        self.problem = str(e)
 
     # --- what to watch ----------------------------------------------------------------------------------
 
@@ -279,6 +289,9 @@ class Monitor:
                 if not t.busy and t.due <= mono:
                     t.busy, t.due = True, mono + s["monitor_interval"]
                     (self.pool if t.service else self.basic).submit(self._test, t)
+            for t in list(self.targets.values()):
+                if t.down:
+                    self.blame(t, t.down, s)
             self.alerts.tick(self, s, now)
             if mono - self.cleaned > 3600 or not self.cleaned:
                 self.cleaned = mono
@@ -294,14 +307,14 @@ class Monitor:
         except (OSError, UserError, dns.DnsError, ValueError) as e:
             r = _result(False, str(e))
         except Exception as e:
-            traceback.print_exc(file=sys.stderr)
+            journal.trouble("test of %s" % t.kind)
             r = _result(None, "internal error: %s" % type(e).__name__, skip=True)
         self.queue.put((t, r, time.time(), began))
 
     def finished(self, t, r, now, began=None):
         """Record one result and decide what it means."""
         with self.lock:
-            t.busy, t.begun = False, began or now
+            t.busy, t.begun, self.tested = False, began or now, now
             if self.targets.get(t.key) is not t:           # dropped while the test was running
                 return
             s, mono = settings.current(), time.monotonic()
@@ -370,13 +383,16 @@ class Monitor:
             t.slow = None
 
     def _begin(self, t, kind, start, now, detail, planned):
-        i = {"target": t.id, "kind": kind, "start": start, "end": None, "seen": now, "detail": (detail or "")[:300], "cause": None, "planned": int(planned), "cut": 0, "alerted": None, "reminded": None, "recovered": None}
+        i = {"target": t.id, "kind": kind, "start": start, "end": None, "seen": now, "detail": (detail or "")[:300], "cause": None, "planned": int(planned), "cut": 0, "alerted": None, "reminded": None, "recovered": None, "cid": None, "noticed": None, "cleared": None}
         i["id"] = self.store.write(("INSERT INTO incident (target, kind, start, seen, detail, planned) VALUES (?, ?, ?, ?, ?, ?)", (t.id, kind, start, now, i["detail"], int(planned))))
+        if kind == "down":
+            incidents.begin(self.store, i, t)
         return i
 
     def _end(self, i, when, cut):
         i["end"], i["cut"] = max(when, i["start"]), int(cut)
         self.store.write(("UPDATE incident SET end = ?, cut = ? WHERE id = ?", (i["end"], int(cut), i["id"])))
+        incidents.settle(self.store, i["cid"])
 
     # --- what depends on what -------------------------------------------------------------------------------
 
@@ -407,7 +423,21 @@ class Monitor:
                 return u, False
         return None, any(u.misses or u.begun < since or mono - u.back < slack and u.back for u in ways)
 
+    def blame(self, t, i, s):
+        """Like cause(), for the open problem i of t. What is found is written down, and both become one incident."""
+        u, early = self.cause(t, s, i["start"])
+        if u and i["cause"] != u.key:
+            i["cause"] = u.key
+            self.store.write(("UPDATE incident SET cause = ? WHERE id = ?", (u.key, i["id"])))
+        if u and i["kind"] == "down":
+            incidents.join(self.store, i, u.down)
+        return u, early
+
     # --- what the pages show -----------------------------------------------------------------------------------
+
+    def names(self):
+        """{number: name} of the locations. 0 is this installation."""
+        return {0: settings.current()["site_name"] or None}
 
     def overall(self):
         """(status, headline, text) of everything that is watched, for a person without technical knowledge."""
@@ -464,7 +494,7 @@ class Monitor:
         names = {t["key"]: t["name"] for t in out["targets"]}
         for i in found[:200]:
             head, meaning = plain(i["kind"], i["part"], i["name"])
-            out["incidents"].append(dict({"id": i["id"], "key": i["key"], "name": i["name"], "kind": i["kind"], "headline": head, "meaning": meaning, "start": i["start"], "end": i["end"], "planned": bool(i["planned"]),
+            out["incidents"].append(dict({"id": i["id"], "cid": i["cid"], "key": i["key"], "name": i["name"], "kind": i["kind"], "headline": head, "meaning": meaning, "start": i["start"], "end": i["end"], "planned": bool(i["planned"]),
                                           "cut": bool(i["cut"]), "cause": names.get(i["cause"]), "told": bool(i["alerted"])}, **({"detail": i["detail"]} if technical else {})))
         out["more"] = max(0, len(found) - 200)
         return out

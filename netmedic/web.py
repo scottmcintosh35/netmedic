@@ -27,7 +27,7 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import dns, guide, kernel, permissions, profiles, reports, results, settings, summaries, workflows
+from . import dns, endpoints, guide, kernel, permissions, profiles, reports, results, settings, summaries, workflows
 from .baselines import Baselines
 from .core import VERSION, UserError, ui
 from .history import History
@@ -721,6 +721,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     server_version, sys_version = "netmedic", ""
     timeout = 30
     app = None
+    reply = Reply
 
     def log_message(self, fmt, *args):
         pass
@@ -920,7 +921,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not FILE_NAME.match(name):
                 raise Reply(400, {"error": "File names may only contain letters, digits, dot, dash and underscore"})
             return self._file(name)
-        raise Reply(404, {"error": "not found"})
+        answer = endpoints.route(self, app, who, path, query)
+        if answer is endpoints.MISSING:
+            raise Reply(404, {"error": "not found"})
+        return self._json(answer) if answer is not None else None
 
     def _period(self, query):
         period = query.get("period", ["24h"])[0]
@@ -935,14 +939,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise UserError(self.app.monitor.problem or "there is no monitoring history")
         if not key:
             return self._json(summaries.listing(store, now))
-        r = summaries.render(summaries.load(store, key, now), technical)
+        self.send_report(summaries.render(summaries.load(store, key, now), technical), form, query.get("download") == ["1"])
+
+    def send_report(self, r, form, download):
+        """A report as JSON, text or a page."""
         kind, body, name = {"json": ("application/json", lambda: json.dumps(r, default=str), ".json"), "text": ("text/plain; charset=utf-8", lambda: reports.as_text(r), ".txt"),
                             "html": ("text/html; charset=utf-8", lambda: reports.as_html(r), ".html")}.get(form) or (None, None, None)
         if not kind:
             raise UserError("bad request")
         data = body().encode()
         extra = (("Content-Security-Policy", reports.CSP),) if form == "html" else ()
-        self._head(200, kind, len(data), extra + ((("Content-Disposition", 'attachment; filename="%s%s"' % (r["id"], name)),) if query.get("download") == ["1"] else ()))
+        self._head(200, kind, len(data), extra + ((("Content-Disposition", 'attachment; filename="%s%s"' % (r["id"], name)),) if download else ()))
         if self.command != "HEAD":
             self.wfile.write(data)
 

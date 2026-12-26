@@ -1,0 +1,83 @@
+"""The addresses under /api/ of incidents, notifications, warnings, devices, locations, backups and the system page.
+
+web.py has checked who asks before anything here runs. Each function gets a Call, checks the role that the action needs,
+and returns what is sent as JSON; None means that it has answered already, and MISSING that the address does not exist.
+"""
+import re
+import time
+from urllib.parse import unquote
+
+from . import incidents
+from .core import UserError
+from .permissions import allowed
+
+MISSING = object()
+
+
+class Call:
+    """One request of somebody who is signed in."""
+
+    def __init__(self, handler, app, who, path, query):
+        self.handler, self.app, self.who, self.path, self.query, self.method = handler, app, who, path, query, "GET" if handler.command == "HEAD" else handler.command
+        self.monitor, self.now = app.monitor, time.time()
+        self.technical = allowed(who["role"], "technical details")
+
+    def need(self, what):
+        if not allowed(self.who["role"], what):
+            raise self.handler.reply(403, {"error": "Your account may not do this."})
+
+    def store(self):
+        if not self.monitor.store:
+            raise UserError(self.monitor.problem or "there is no monitoring history")
+        return self.monitor.store
+
+    def body(self):
+        return self.handler._request_json()
+
+    def get(self, key, default=""):
+        return self.query.get(key, [default])[0]
+
+    def number(self, key, default=None, low=0, high=10 ** 9):
+        text = self.get(key)
+        if text == "":
+            return default
+        if not re.match(r"^\d{1,10}$", text) or not low <= int(text) <= high:
+            raise UserError("bad request")
+        return int(text)
+
+
+def _incidents(c, rest):
+    store, names, m = c.store(), c.monitor.names(), re.match(r"^/(\d{1,12})(?:/notes/(\d{1,12}))?$", rest)
+    if c.method == "GET" and not rest:
+        found = incidents.search(store, names, c.technical, c.get("q"), c.get("state"), c.number("site"), c.get("part"), c.number("days", None, 1, 5000), c.number("page", 0), c.now)
+        return dict(found, now=c.now, states=incidents.STATES, recurring=incidents.recurring(store, names, c.now), sites=[{"id": k, "name": v} for k, v in names.items()])
+    if not m:
+        return MISSING
+    cid = int(m.group(1))
+    if c.method == "GET" and not m.group(2):
+        d = incidents.load(store, cid, names, c.technical, c.now)
+        if c.get("format") in ("", "json") and not c.get("download"):
+            return d
+        return c.handler.send_report(incidents.report(d, c.technical), c.get("format", "json"), c.get("download") == "1")
+    c.need("incidents")
+    if c.method == "POST" and not m.group(2):
+        incidents.change(store, cid, c.who["name"], c.body())
+    elif c.method == "DELETE" and m.group(2):
+        note = store.one("SELECT author FROM case_note WHERE id = ?", int(m.group(2)))
+        if note and note["author"] != c.who["name"]:
+            c.need("accounts")                             # what others wrote is only for administrators to delete
+        incidents.delete_note(store, cid, int(m.group(2)))
+    else:
+        return MISSING
+    return incidents.load(store, cid, names, c.technical, time.time())
+
+
+ROUTES = {"incidents": _incidents}
+
+
+def route(handler, app, who, path, query):
+    """The answer for a path below /api/, or MISSING."""
+    m = re.match(r"^/api/([a-z]+)(/.*)?$", path)
+    if not m or m.group(1) not in ROUTES:
+        return MISSING
+    return ROUTES[m.group(1)](Call(handler, app, who, path, query), unquote(m.group(2) or ""))
