@@ -14,10 +14,12 @@ HOST = re.compile(r"^(?=.{1,253}$)(?:[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-
 CHECKS = [("internet", "Internet access"), ("ipv6", "IPv6"), ("dns", "Name lookup"), ("transport", "TCP and connection tracking"), ("web", "Websites and captive portal"),
           ("clock", "Clock"), ("services", "Saved services")]
 
+EARLY = [("certificates", "Certificates of saved websites that expire soon"), ("trends", "Delay, packet loss and name lookup that get worse over days"), ("links", "Speed and errors of the network connections of this server"),
+         ("recurring", "Interruptions that come back again and again"), ("baseline", "Differences from the last known good baseline")]
 PARTS = [("gateway", "Router"), ("internet", "Internet"), ("dns", "Name lookup"), ("services", "Saved services")]
 
 GROUPS = [("general", "General"), ("diagnostics", "Diagnostics"), ("limits", "Thresholds"), ("privacy", "Privacy"),
-          ("monitoring", "Monitoring"), ("storage", "How long the history is kept"), ("alerts", "When to send a message"),
+          ("monitoring", "Monitoring"), ("early", "Early warnings"), ("storage", "How long the history is kept"), ("alerts", "When to send a message"),
           ("quiet", "Quiet hours"), ("digest", "Summaries")]
 # (group, key, kind, default, label, help, choices or (lowest, highest))
 SCHEMA = [
@@ -64,12 +66,20 @@ SCHEMA = [
     ("monitoring", "monitor_fail_after", "number", 3, "Down after this many failed tests in a row", "A higher number ignores short hiccups.", (1, 20)),
     ("monitoring", "monitor_recover_after", "number", 2, "Working again after this many good tests in a row", "", (1, 20)),
     ("monitoring", "monitor_slow_after", "number", 5, "Judge slowness over this many tests", "Delay, jitter and packet loss are averaged over them and compared with the thresholds of the server settings.", (2, 60)),
+    ("early", "early", "flag", True, "Look for early signs of trouble", "Only while the network is watched. It mostly reads what was recorded anyway.", None),
+    ("early", "early_checks", "many", [c[0] for c in EARLY], "What is looked at", "", EARLY),
+    ("early", "cert_days", "many", ["30", "14", "7", "3", "1"], "Warn before a certificate expires", "Each step gives a new notification.", [(str(d), "%d day%s" % (d, "" if d == 1 else "s")) for d in (30, 14, 7, 3, 1)]),
+    ("early", "speed_on", "flag", False, "Measure the speed of the internet connection at intervals", "It downloads a file for up to 8 seconds. Others may notice that on a slow line, and it counts towards a data limit.", None),
+    ("early", "speed_url", "url", "", "Address of a large file for the speed test", "Best from your own provider, 10 MB or more. A public test by Cloudflare: https://speed.cloudflare.com/__down?bytes=50000000", "optional"),
+    ("early", "speed_every", "choice", 24, "Measure every", "", [(6, "6 hours"), (12, "12 hours"), (24, "24 hours")]),
+    ("early", "speed_mb", "number", 50, "Data for one speed test at most (MB)", "", (2, 1000)),
     ("storage", "monitor_days", "number", 90, "Keep the history for (days)", "Every single test is kept for 2 days, and quarter-hour values after that.", (7, 1100)),
     ("storage", "monitor_max_mb", "number", 200, "Size of the history at most (MB)", "If it grows larger, the oldest part is deleted.", (10, 5000)),
     ("storage", "report_months", "number", 24, "Keep weekly and monthly reports for (months)", "", (1, 120)),
     ("alerts", "alert_down", "flag", True, "When something stops working", "", None),
     ("alerts", "alert_slow", "flag", False, "When a connection is slow or loses data", "", None),
     ("alerts", "alert_recovery", "flag", True, "When it works again", "Only for problems that a message was sent about.", None),
+    ("alerts", "alert_warnings", "flag", False, "When there is an early warning", "For example, a certificate that expires soon.", None),
     ("alerts", "alert_after", "number", 0, "Wait before the first message (minutes)", "Problems that end sooner are recorded, but no message is sent.", (0, 1440)),
     ("alerts", "alert_max", "number", 4, "Messages about the same part per hour at most", "Keeps an unstable connection from filling your inbox.", (1, 60)),
     ("alerts", "alert_remind", "number", 0, "Remind while a problem lasts, every (hours)", "0 sends no reminders.", (0, 168)),
@@ -174,6 +184,8 @@ def _clean(kind, value, extra, label):
     if not isinstance(value, str) or len(value) > 500:
         raise UserError("%s must be text" % label)
     value = value.strip()
+    if kind == "url" and extra == "optional" and not value:
+        return value
     if kind == "line":
         if len(value) > 60 or re.search(r"[\x00-\x1f\x7f]", value):
             raise UserError("%s must be one line of at most 60 characters" % label)
@@ -209,6 +221,8 @@ def validate(changes, base=None):
             raise UserError("the \"good\" limit for %s must be below the \"warn\" limit" % what)
     if not out["internet_targets"]:
         raise UserError("enter at least one address that proves internet access")
+    if out["speed_on"] and not out["speed_url"]:
+        raise UserError("enter the address of a file for the speed test")
     if out["dns_policy"] == "approved" and not out["dns_approved"]:
         raise UserError("enter at least one approved DNS server, or choose another DNS policy")
     return out

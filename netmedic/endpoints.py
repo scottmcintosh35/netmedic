@@ -7,7 +7,7 @@ import re
 import time
 from urllib.parse import unquote
 
-from . import incidents, notices
+from . import early, incidents, notices
 from .core import UserError
 from .permissions import allowed
 
@@ -90,7 +90,21 @@ def _notices(c, rest):
     return MISSING
 
 
-ROUTES = {"incidents": _incidents, "notices": _notices}
+def _warnings(c, rest):
+    store, m = c.store(), re.match(r"^/(\d{1,12})$", rest)
+    if c.method == "GET" and not rest:
+        return early.view(c.monitor, c.technical, c.now)
+    if c.method == "POST" and m:
+        c.need("incidents")
+        r = c.body()
+        if set(r) != {"dismissed"}:
+            raise UserError("bad request")
+        early.dismiss(store, int(m.group(1)), c.who["name"], r["dismissed"], c.now)
+        return early.view(c.monitor, c.technical, c.now)
+    return MISSING
+
+
+ROUTES = {"incidents": _incidents, "notices": _notices, "warnings": _warnings}
 
 
 def route(handler, app, who, path, query):

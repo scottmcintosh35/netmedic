@@ -648,7 +648,7 @@ class App:
         """One line about the monitoring for the home page."""
         m = self.monitor
         with m.lock:
-            if not m.running:
+            if not m.on:
                 return {"on": False, "problem": m.problem if settings.current()["monitor"] else None}
             status, headline, text = m.overall()
             return {"on": True, "status": status, "headline": headline, "text": text, "problem": m.problem, "services": [t.state() for t in m.targets.values() if t.service and (t.down or t.slow)]}

@@ -18,6 +18,7 @@ from . import dns, incidents, journal, kernel, notices, probe, profiles, setting
 from .alerts import Alerts
 from .cmd_link import is_there
 from .core import UserError
+from .early import Early
 from .parts import BASIC, ORDER, plain
 from .store import Store, StoreError
 
@@ -128,7 +129,7 @@ class Monitor:
         self.targets, self.running, self.problem, self.store, self.held = {}, False, None, None, None
         self.basic, self.pool, self.synced, self.cleaned, self.stopping, self.thread = None, None, 0.0, 0.0, False, None
         self.beat, self.tested, self.told = None, None, 0.0       # when the loop last went round, and when a test last ended
-        self.alerts = Alerts(data)
+        self.on, self.alerts, self.early = False, Alerts(data), Early(self)          # on: the network of this installation is watched
         self.open_store()
 
     def open_store(self):
@@ -158,6 +159,7 @@ class Monitor:
     def refresh(self):
         """Settings or services were changed: apply them now."""
         self.synced = 0.0
+        self.early.refresh()
         self.queue.put(None)
 
     def _run(self):
@@ -213,7 +215,7 @@ class Monitor:
             if self.running:
                 for t in list(self.targets.values()):
                     self._drop(t, now, False)
-                self.running = False
+                self.running = self.on = False
             return
         if not self.store:
             self.open_store()
@@ -222,7 +224,7 @@ class Monitor:
         if not self._claim():
             self.problem = "Another NetMedic already watches with this data folder. Only one of them records."
             return
-        first, self.running, wanted = not self.running, True, self._wanted(s)
+        first, self.running, self.on, wanted = not self.running, True, s["monitor"], self._wanted(s)
         if first:
             self.basic, self.pool = self.basic or ThreadPoolExecutor(3), self.pool or ThreadPoolExecutor(8)
             self.problem = None
@@ -275,6 +277,8 @@ class Monitor:
             if mono - self.told > 60 or not self.told:
                 self.told = mono
                 notices.digest(self, self.alerts, s, now)
+            if self.on:
+                self.early.tick(s, now)
             if mono - self.cleaned > 3600 or not self.cleaned:
                 self.cleaned = mono
                 self.store.clean_up(now, s["monitor_days"], s["monitor_max_mb"], s["report_months"])
@@ -423,7 +427,7 @@ class Monitor:
 
     def overall(self):
         """(status, headline, text) of everything that is watched, for a person without technical knowledge."""
-        if not self.running:
+        if not self.on:
             return "untested", "Monitoring is turned off", "NetMedic tests only when somebody starts a test."
         order = sorted(self.targets.values(), key=lambda t: (ORDER[t.kind], t.name.lower()))
         down, slow = [t for t in order if t.down], [t for t in order if t.slow]
@@ -446,7 +450,7 @@ class Monitor:
         start = now - length
         with self.lock:
             status, head, text = self.overall()
-            out = {"now": now, "on": s["monitor"], "running": self.running, "problem": self.problem, "note": self.store.note if self.store else None, "interval": s["monitor_interval"], "host": socket.gethostname(),
+            out = {"now": now, "on": s["monitor"], "running": self.on, "problem": self.problem, "note": self.store.note if self.store else None, "interval": s["monitor_interval"], "host": socket.gethostname(),
                    "period": {"key": period, "label": label, "start": start, "end": now}, "periods": [{"key": k, "label": v[0]} for k, v in PERIODS.items()], "status": status, "headline": head, "text": text,
                    "targets": [], "incidents": [], "since": None, "days": s["monitor_days"], "size": None, "maintenance": self.alerts.windows_now(now)}
             if not self.store:
@@ -496,7 +500,7 @@ class Monitor:
     def cards(self, now):
         """What monitoring knows for the cards of the home page: {card: (status, words, time)}."""
         with self.lock:
-            if not self.running:
+            if not self.on:
                 return {}
             s, out = settings.current(), {}
             by = {t.key: t for t in self.targets.values() if t.time and now - t.time < 3 * s["monitor_interval"] + 60 and t.state() != "untested"}
@@ -530,7 +534,7 @@ class Monitor:
         with self.lock:
             if self.store:
                 self.store.clear()
-                self.targets, self.running = {}, False
+                self.targets, self.running, self.on = {}, False, False
                 self.refresh()
 
 
