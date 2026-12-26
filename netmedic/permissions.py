@@ -102,6 +102,9 @@ def usable(a):
     return bool(isinstance(a.get("hash"), str) and re.match(r"^[0-9a-f]{64}$", a["hash"]) and isinstance(a.get("salt"), str) and re.match(r"^[0-9a-f]{32}$", a["salt"]) and not isinstance(a.get("rounds"), bool) and isinstance(a.get("rounds"), int) and 100000 <= a["rounds"] <= 10000000)
 
 
+DETAILS, KEPT = ("sites", "until", "blocked", "change"), ("hash", "salt", "rounds")
+
+
 def details(a):
     """What else is stored about an account, checked: the locations that it is limited to, blocked, the last day, and that the password has to be changed."""
     out, sites, until = {}, a.get("sites"), a.get("until")
@@ -167,7 +170,7 @@ class Accounts:
             old = self.all.get(name.lower())
             if not old and len(self.all) >= MAX_ACCOUNTS:
                 raise UserError("there are already %d accounts" % MAX_ACCOUNTS)
-            a = dict({k: v for k, v in (old or {}).items() if extra is None or k not in ("sites", "until", "blocked", "change")}, name=old["name"] if old else name, role=role, **(extra or {}))
+            a = dict({k: v for k, v in (old or {}).items() if extra is None or k not in DETAILS}, name=old["name"] if old else name, role=role, **(extra or {}))
             if password:
                 a.update(salt=secrets.token_hex(16), rounds=ROUNDS)
                 a["hash"] = _hash(password, a["salt"], ROUNDS)
@@ -176,15 +179,15 @@ class Accounts:
             write_json(self.path, list(new.values()))
             self.all, self.damaged = new, False
 
-    def replace(self, wanted):
-        """The accounts of a backup instead of the present ones. Without its password in the backup, an account keeps the present one; if it has none, it is left out. Returns the names of those that changed."""
+    def replace(self, wanted, older=False):
+        """The accounts of a backup instead of the present ones. Without its password in the backup, an account keeps the present one; if it has none, it is left out. older: the backup is from a version that did not know
+        limits; those that an account has now stay, so that a restore opens nothing. Returns the names of those that changed."""
         with self.lock:
             new = {}
             for k, a in wanted.items():
-                if usable(a):
-                    new[k] = a
-                elif k in self.all:
-                    new[k] = dict(self.all[k], role=a["role"])
+                have = self.all.get(k, {})
+                if usable(a) or have:
+                    new[k] = dict({f: v for f, v in have.items() if f in KEPT and not usable(a) or f in DETAILS and older}, **a)
             write_json(self.path, list(new.values()))
             changed = [a["name"] for k, a in self.all.items() if new.get(k) != a] + [a["name"] for k, a in new.items() if k not in self.all]
             self.all, self.damaged = new, False

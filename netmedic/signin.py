@@ -157,7 +157,7 @@ class SignIn:
             return person(MAIN, ADMINISTRATOR, how="main")
         if s["how"] == "own":
             a = self.app.accounts.all.get(s["name"].lower())
-            return None if not a or self.closed(a, now) else person(a["name"], a["role"], self.app.access.roles, a.get("sites"), how="own", must="password" if a.get("change") else "")
+            return None if not a or self.closed(a, now) or self.app.access.is_blocked(a["name"]) else person(a["name"], a["role"], self.app.access.roles, a.get("sites"), how="own", must="password" if a.get("change") else "")
         if s["how"] == "directory":
             c = self.app.access.directory
             if not c["on"] or self.app.access.is_blocked(s["name"]) or now - s["checked"] > (c["recheck"] + c["grace"]) * 60 + 120:

@@ -1234,6 +1234,46 @@ class Backup(Base):
         self.assertEqual(self.state(), changed)
         self.assertEqual(self.start().monitor.alerts.email["password"], "mail-secret")
 
+    def test_roles_and_ways_to_sign_in(self):
+        app, b = self.app, self.app.backups
+        role = app.access.save_role({"name": "Help desk", "can": ["incidents"]})
+        directory = {"on": True, "servers": ["dc1.example.test"], "user": "reader@example.test", "password": "directory-secret", "base": "DC=example,DC=test", "groups": [{"dn": "CN=Help,DC=example,DC=test", "role": role, "sites": [0]}]}
+        app.access.save_directory(directory)
+        app.access.save_rules({"idle_hours": 8})
+        app.access.block("eve@example.test", True)
+        app.accounts.save("Ann", role, "ann long password", {"sites": [0], "until": "2099-01-31", "blocked": True}, app.access.known)
+        before, name = self.state()["accounts"], b.make()
+        self.assertNotIn(b"directory-secret", self.content(name))
+        self.assertEqual(next(r for r in b.preview(name)["parts"] if r["part"] == "accounts"), {"part": "accounts", "label": "Accounts, roles and ways to sign in", "changes": [], "warnings": []})
+        app.accounts.save("Ann", "standard", None, {})
+        app.access.save_directory({"groups": [{"dn": "CN=Help,DC=example,DC=test", "role": "administrator"}]})
+        app.access.delete_role(role, [])
+        app.access.save_rules({"idle_hours": 100})
+        app.access.block("eve@example.test", False)
+        p = next(r for r in b.preview(name)["parts"] if r["part"] == "accounts")
+        self.assertEqual((p["changes"], p["warnings"]), (["Changed: Ann", "Added: role Help desk", "Rules for signing in", "Blocked names", "Signing in with a directory"], []))
+        b.restore(name, ["accounts"], None, "Ada")
+        self.assertEqual(self.state()["accounts"], before)                                 # the password is still known here
+        self.assertEqual(self.start().access.directory["password"], "directory-secret")
+        app.access.save_directory({"servers": ["dc2.example.test"], "password": "another-secret"})
+        p = next(r for r in b.preview(name)["parts"] if r["part"] == "accounts")
+        self.assertIn("Signing in with a directory will be turned off", p["warnings"][0])  # another server: its password is not sent to the one in the backup
+        b.restore(name, ["accounts"], None, "Ada")
+        self.assertEqual([app.access.directory[k] for k in ("on", "servers", "password")], [False, ["dc1.example.test"], ""])
+        for bad in ({"roles": [{"id": "own-00000000", "name": "x", "can": ["accounts"]}]}, {"rules": {"tries": 1000}}, {"directory": {"verify": False}}, [], {"blocked": "x"}):
+            self.refused(self.forge(name, files={"access.json": bad}), "is not valid")
+
+    def test_accounts_of_a_backup_from_before_there_were_limits(self):
+        self.app.accounts.save("Ann", "standard", "ann long password")
+        name = self.app.backups.make()
+        older = self.forge(name, lambda m: m.update(format=1), files={"accounts.json": [{"name": "Ann", "role": "technician"}]}, drop=("access.json",))
+        self.app.access.save_rules({"idle_hours": 8})
+        self.app.accounts.save("Ann", "standard", None, {"blocked": True, "sites": [0]})
+        self.assertEqual(next(r for r in self.app.backups.preview(older)["parts"] if r["part"] == "accounts")["changes"], ["Changed: Ann"])
+        self.app.backups.restore(older, ["accounts"], None, "Ada")
+        self.assertEqual(self.app.accounts.list(), [{"name": "Ann", "role": "technician", "blocked": True, "sites": [0]}])          # nobody gets in again by it
+        self.assertEqual(self.app.access.rules["idle_hours"], 8)
+
     def test_only_some_parts(self):
         self.fill()
         name = self.app.backups.make()
@@ -1304,7 +1344,7 @@ class Backup(Base):
                 f.write(bad)
             self.assertRaises(UserError, b.preview, os.path.basename(where))
         self.refused(self.forge(name, lambda m: m["files"]["settings.json"].update(sha256="0" * 64)), "settings.json is not as it was")
-        self.refused(self.forge(name, lambda m: m.update(format=2, version="9.0")), "NetMedic 9.0, which is newer")
+        self.refused(self.forge(name, lambda m: m.update(format=3, version="9.0")), "NetMedic 9.0, which is newer")
         self.refused(self.forge(name, lambda m: m["files"].pop("settings.json")), "not complete")
         self.refused(self.forge(name, lambda m: m.update(program="x")), "not a backup of NetMedic")
         for strange in ("../../etc/passwd", "/etc/passwd", "password", "baselines/../x.json", "history/runs/x.json", "SETTINGS.json"):

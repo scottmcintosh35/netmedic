@@ -19,6 +19,8 @@ SECOND = [("nobody", "Nobody has to; everybody may"), ("administrators", "Admini
 # key: (default, lowest, highest)
 NUMBERS = {"idle_hours": (12, 1, 168), "max_hours": (0, 0, 720), "tries": (5, 3, 20), "password_min": (10, 10, 64), "log_days": (365, 30, 3650)}
 RULES = dict({k: v[0] for k, v in NUMBERS.items()}, second="nobody", proxies=[])
+# what a backup leaves out, and the settings that have to be the same for the secret that is used now to fit
+SECRETS = {"directory": ("password", ("kind", "servers", "security", "user"), directory.EMPTY)}
 
 
 def _line(data, key, limit, what, empty=True):
@@ -91,6 +93,12 @@ class Access:
 
     def take(self, d):
         """Use this content of the file; everything in it is checked first."""
+        for k, v in self.parse(d).items():
+            setattr(self, k, v)
+
+    @staticmethod
+    def parse(d):
+        """The content of the file, checked: {attribute: value}. Whatever is wrong with it raises an error."""
         if not isinstance(d, dict):
             raise ValueError
         roles = {}
@@ -103,12 +111,41 @@ class Access:
         if not isinstance(blocked, list) or any(not isinstance(b, str) for b in blocked):
             raise ValueError
         people = directory.clean(d.get("directory", {}), directory.EMPTY, lambda r: r in permissions.RANK or r in roles)
-        self.roles, self.rules, self.blocked, self.directory = roles, rules, blocked[:MAX_BLOCKED], people
+        return {"roles": roles, "rules": rules, "blocked": blocked[:MAX_BLOCKED], "directory": people}
 
     def dump(self):
         out = {"roles": [dict(r, id=i) for i, r in self.roles.items()], "rules": {k: v for k, v in self.rules.items() if v != RULES[k]}, "blocked": self.blocked,
                "directory": {k: v for k, v in self.directory.items() if v != directory.EMPTY[k]}}
         return {k: v for k, v in out.items() if v}
+
+    # --- backups
+
+    def for_backup(self, private):
+        """What a backup holds: without private, no secrets."""
+        out = self.dump()
+        return out if private else {k: {x: y for x, y in v.items() if x != SECRETS[k][0]} if k in SECRETS else v for k, v in out.items()}
+
+    def fitting(self, saved):
+        """(content, what is turned off): the content of a backup as it can be used here. A secret that it lacks is taken from the present settings if it is for the same server and account."""
+        if not isinstance(saved, dict):
+            raise ValueError
+        content, missing = dict(saved), []
+        for part, (secret, same, empty) in SECRETS.items():
+            if not isinstance(content.get(part), dict):
+                continue
+            c, mine = dict(empty, **content[part]), getattr(self, part)
+            if not c[secret] and all(c[k] == mine[k] for k in same):
+                c[secret] = mine[secret]
+            if c["on"] and c["user"] and not c[secret]:
+                c["on"] = False
+                missing.append(part)
+            content[part] = c
+        return content, missing
+
+    def replace(self, saved):
+        """The content of a backup instead of the present one."""
+        with self.lock:
+            self._change(**self.parse(self.fitting(saved)[0]))
 
     def _store(self):
         write_json(self.path, self.dump())
