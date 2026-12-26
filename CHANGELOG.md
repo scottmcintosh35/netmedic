@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.5.0
+
+NetMedic now looks after several locations, keeps a list of your devices, warns before some things fail, and can be backed up and restored. All of it is
+optional; what contacts others or sends something is off until an administrator turns it on. See [Upgrading](docs/administrator-guide.md#upgrading).
+
+### Added
+
+* **Incidents.** A confirmed outage opens one by itself, together with everything that failed because of it. Technicians acknowledge it, add notes and enter the
+  solution. With a search, a mark for recurring ones, and a printable report.
+* **Early warnings**: certificates 30, 14, 7, 3 and 1 day before they expire; delay, packet loss and name lookup that get worse from day to day; network connections that
+  became slower or have errors; interruptions that come back; differences from the baseline. Each says whether it was read or observed, and marks estimates as such.
+* **A speed test at intervals**, if you want it, with a file and an amount of data that you choose.
+* **Devices**: a list with categories, locations, notes, maintenance history, and when each was first and last seen. By hand, as CSV, or from a scan of the networks that you
+  allow. Important ones are watched, with the hours in which they are expected to be on.
+* **Several locations**: other installations report to a main one, signed and once a minute. Their states, scores and values stand side by side, with
+  whether an outage affects one location or several, and which values are old.
+* **Notifications** in one list, with filters, a bell, read and acknowledged marks. **Quiet hours**, and a **daily or weekly summary**.
+* **Calendar**: a color and a sign for each day, with the uptime and downtime of the month, and what happened on each day.
+* **Backup and restore**: by hand or by schedule, without passwords or encrypted, with a check, a preview of what would change, and a safety backup first.
+* **Setup assistant** for a new installation, and **System Health** for NetMedic itself.
+* The webhook format JSON has new events: `warning`, `unknown device`, `unexpected`, `summary`, and `location` for events of other locations.
+
+### Corrected
+
+* The first test after an outage no longer counts as a poor connection. The line comes back in the middle of it, so it loses packets.
+* "null" no longer appears under the size of the history in the settings.
+* On a phone, no tab is cut off.
+
+### Changed
+
+* The history file has a new format. It is converted at the first start, after a copy was made. 1.4.0 cannot read it, and leaves it untouched.
+* The Docker image contains the Python package `cryptography` for encrypted backups and is about 116 MB instead of 78 MB. The single file still needs only Python; encrypted
+  backups need the package on the server.
+
 ## 1.4.0
 
 NetMedic can now watch the network by itself, remember what happened, and tell you. All of it is optional: until an administrator

@@ -1,19 +1,19 @@
 # netmedic
 
 Network troubleshooting for a Linux server, in the browser or on the command line. Choose a problem, run the test, and read
-in plain English what is wrong and what to do. If you want, NetMedic also watches the network all the time and tells you when
-something fails. Network engineers get 34 tools behind the same page.
+in plain English what is wrong and what to do. If you want, NetMedic also watches the network all the time, at one location or several, tells you when
+something fails, and warns before some of it does. Network engineers get 34 tools behind the same page.
 
 ![The home page in Simple mode](docs/simple.jpg)
 
 ![The result of a test, with the failing part marked](docs/result.jpg)
 
-It needs Python 3.8+ and nothing else: no packages and no internet access. It talks to the kernel
+It needs Python 3.8+ and nothing else: no packages and no internet access (only [encrypted backups](docs/administrator-guide.md#backup-and-restore) need one, which the Docker image contains). It talks to the kernel
 and the wire directly, so it works on minimal servers where `dig`, `mtr`, `tcpdump` and `nmap` are missing.
 
 * **[Quick start](docs/quick-start.md)**: for everybody who has a problem and no networking knowledge.
-* **[Administrator guide](docs/administrator-guide.md)**: accounts, saved services, monitoring, alerts, settings, upgrading, troubleshooting.
-* **[Changelog](CHANGELOG.md)**: what is new in 1.4.0.
+* **[Administrator guide](docs/administrator-guide.md)**: accounts, services, monitoring, devices, locations, alerts, backups, settings, upgrading, troubleshooting.
+* **[Changelog](CHANGELOG.md)**: what is new in 1.5.0.
 
 ## Install with Portainer
 
@@ -53,7 +53,7 @@ the source can stay.
 | `NETMEDIC_PASSWORD` | made up | Left empty, a password is made up at the first start and printed in the container log. |
 | `NETMEDIC_PORT` | `8787` | Choose another one if this port is taken. |
 | `NETMEDIC_BIND` | `0.0.0.0` | One address of the server, to listen only there. |
-| `NETMEDIC_VERSION` | `latest` | For example `1.4.0`, to stay on one version. |
+| `NETMEDIC_VERSION` | `latest` | For example `1.5.0`, to stay on one version. |
 | `TZ` | `UTC` | Time zone of the times in the output, for example `America/Chicago`. |
 
 To update, open the stack, choose **Pull and redeploy**, turn on **Re-pull image and redeploy**, then **Update**. Without
@@ -64,6 +64,7 @@ The command line is there too: `docker exec -it netmedic netmedic doctor`.
 
 ### In the browser
 
+* A **setup assistant** asks for the name, the time zone, what to watch and whom to tell. Every step can be skipped.
 * **Simple mode** has ten guided tests, such as "I Cannot Access a Website". **Advanced mode** adds every tool, live traffic and files.
   Switch at the top of the page.
 * Everybody shares the main password until you add **accounts**. A standard user gets the guided tests and nothing else;
@@ -72,11 +73,22 @@ The command line is there too: `docker exec -it netmedic netmedic doctor`.
 * Press ☆ to keep a tool in your favorites, or after a run to keep it with everything filled in.
 * **Monitoring** is off until an administrator turns it on. Then one page shows what worked and what did not, for the last hour up to the last 90 days,
   and NetMedic can send an email or a chat message when something fails.
+* What fails together is one **incident**, with notes, a solution and a printable report. A **calendar** shows good and bad days at a glance.
+* **Early warnings** find certificates that expire soon, connections that get slower from day to day, damaged cables, and faults that come back.
 * **What Changed?** compares the network with a baseline that you saved while everything worked.
+* **Devices** is a list of what is in the network, by hand, from a CSV file, or from a scan of the networks that you allow.
+* **Locations**: other installations report to this one, signed, once a minute. You see whether an outage affects one location or several.
+* **Backups** by hand or by schedule, without passwords or encrypted. Before a restore you see what would change.
 
 ![Monitoring: uptime, and a timeline of the interruptions](docs/monitoring.jpg)
 
-Upgrading from 1.3.0 or 1.2.0 keeps everything that is stored: see [Upgrading](docs/administrator-guide.md#upgrading).
+![Locations side by side, and whether an outage affects one or several](docs/locations.jpg)
+
+![The health calendar: one color for each day](docs/calendar.jpg)
+
+All of this is optional. What contacts others or sends something is off until an administrator turns it on. There is no connection to NetBox yet; its CSV export can be imported.
+
+Upgrading from 1.4.0 or earlier keeps everything that is stored: see [Upgrading](docs/administrator-guide.md#upgrading).
 
 ### Keep it private
 
@@ -150,7 +162,8 @@ Also included: `links` `watch` `neigh` `route` `trace` `subnet` `sockets` `tcp` 
 * **What it contacts.** `doctor` uses 1.1.1.1, 8.8.8.8, www.google.com, Google's captive portal check and pool.ntp.org.
   Change them with options or in the settings, or use `--offline` on isolated networks. `--asn` asks Team Cymru; `--compare` asks
   public resolvers. Nothing else sends names to public DNS servers, unless an administrator allows it. Monitoring, once it is on, tests the same
-  internet addresses and your saved services; messages go only to the mail server and the webhook that you enter.
+  internet addresses, your saved services and devices; messages go only to the mail server and the webhook that you enter, reports only to the main NetMedic that you connect.
+  The speed test is off and has no address until you enter one.
 * **Secrets.** Passwords and tokens in web addresses are used for the test, but never shown, stored or reported.
 * **It changes nothing.** No command alters the configuration of this host. `dhcp` never takes a lease.
 * **Permission.** Use `sweep`, `port` and `capture` only on networks you are responsible for.

@@ -14,12 +14,18 @@ HOST = re.compile(r"^(?=.{1,253}$)(?:[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-
 CHECKS = [("internet", "Internet access"), ("ipv6", "IPv6"), ("dns", "Name lookup"), ("transport", "TCP and connection tracking"), ("web", "Websites and captive portal"),
           ("clock", "Clock"), ("services", "Saved services")]
 
-PARTS = [("gateway", "Router"), ("internet", "Internet"), ("dns", "Name lookup"), ("services", "Saved services")]
+EARLY = [("certificates", "Certificates of saved websites that expire soon"), ("trends", "Delay, packet loss and name lookup that get worse over days"), ("links", "Speed and errors of the network connections of this server"),
+         ("recurring", "Interruptions that come back again and again"), ("baseline", "Differences from the last known good baseline")]
+PARTS = [("gateway", "Router"), ("internet", "Internet"), ("dns", "Name lookup"), ("services", "Saved services"), ("devices", "Important devices")]
 
 GROUPS = [("general", "General"), ("diagnostics", "Diagnostics"), ("limits", "Thresholds"), ("privacy", "Privacy"),
-          ("monitoring", "Monitoring"), ("storage", "How long the history is kept"), ("alerts", "When to send a message")]
+          ("monitoring", "Monitoring"), ("early", "Early warnings"), ("devices", "Devices"), ("sites", "Locations"), ("storage", "How long the history is kept"), ("backup", "Backups by schedule"), ("alerts", "When to send a message"),
+          ("quiet", "Quiet hours"), ("digest", "Summaries")]
 # (group, key, kind, default, label, help, choices or (lowest, highest))
 SCHEMA = [
+    ("general", "site_name", "line", "", "Name of this installation", "For example Main office. It is shown on the pages and in messages.", None),
+    ("general", "site_text", "line", "", "Description", "For example the address of the building. It is shown on the page Locations.", None),
+    ("general", "site_department", "line", "", "Department", "", None),
     ("general", "mode", "choice", "simple", "Interface for new visitors", "Everybody can switch; the browser remembers it.", [("simple", "Simple"), ("advanced", "Advanced")]),
     ("general", "theme", "choice", "system", "Theme for new visitors", "", [("system", "Same as the device"), ("light", "Light"), ("dark", "Dark")]),
     ("general", "timezone", "zone", "", "Time zone", "For example America/Chicago. Empty: each visitor's own time zone; in reports, the server's.", None),
@@ -62,15 +68,42 @@ SCHEMA = [
     ("monitoring", "monitor_fail_after", "number", 3, "Down after this many failed tests in a row", "A higher number ignores short hiccups.", (1, 20)),
     ("monitoring", "monitor_recover_after", "number", 2, "Working again after this many good tests in a row", "", (1, 20)),
     ("monitoring", "monitor_slow_after", "number", 5, "Judge slowness over this many tests", "Delay, jitter and packet loss are averaged over them and compared with the thresholds of the server settings.", (2, 60)),
+    ("early", "early", "flag", True, "Look for early signs of trouble", "Only while the network is watched. It mostly reads what was recorded anyway.", None),
+    ("early", "early_checks", "many", [c[0] for c in EARLY], "What is looked at", "", EARLY),
+    ("early", "cert_days", "many", ["30", "14", "7", "3", "1"], "Warn before a certificate expires", "Each step gives a new notification.", [(str(d), "%d day%s" % (d, "" if d == 1 else "s")) for d in (30, 14, 7, 3, 1)]),
+    ("early", "speed_on", "flag", False, "Measure the speed of the internet connection at intervals", "It downloads a file for up to 8 seconds. Others may notice that on a slow line, and it counts towards a data limit.", None),
+    ("early", "speed_url", "url", "", "Address of a large file for the speed test", "Best from your own provider, 10 MB or more. A public test by Cloudflare: https://speed.cloudflare.com/__down?bytes=50000000", "optional"),
+    ("early", "speed_every", "choice", 24, "Measure every", "", [(6, "6 hours"), (12, "12 hours"), (24, "24 hours")]),
+    ("early", "speed_mb", "number", 50, "Data for one speed test at most (MB)", "", (2, 1000)),
+    ("devices", "device_look", "choice", 15, "Look which devices are there", "One small test message to each device in the list. Important devices are watched all the time.", [(0, "Never"), (15, "Every 15 minutes"), (60, "Every hour")]),
+    ("devices", "device_networks", "networks", [], "Networks that may be scanned for devices", "For example 192.168.1.0/24. Only enter networks that you are responsible for: a scan sends a message to every address in them. At most 4096 addresses in each.", None),
+    ("devices", "device_scan", "choice", 0, "Scan them by itself", "", [(0, "Never, only when somebody starts it"), (1, "Every hour"), (6, "Every 6 hours"), (24, "Every day")]),
+    ("devices", "device_unknown", "flag", True, "Tell when a scan finds an unknown device", "In the notification center.", None),
+    ("sites", "site_offline_after", "number", 5, "A location counts as offline after so many minutes without a report", "Each location reports once a minute.", (3, 1440)),
     ("storage", "monitor_days", "number", 90, "Keep the history for (days)", "Every single test is kept for 2 days, and quarter-hour values after that.", (7, 1100)),
     ("storage", "monitor_max_mb", "number", 200, "Size of the history at most (MB)", "If it grows larger, the oldest part is deleted.", (10, 5000)),
     ("storage", "report_months", "number", 24, "Keep weekly and monthly reports for (months)", "", (1, 120)),
+    ("backup", "backup_every", "choice", 0, "Make a backup by itself", "Without passwords. It is kept on this server; copy it elsewhere from time to time, or put the folder for backups on another disk.", [(0, "Never"), (1, "Every day"), (7, "Every week, on Monday")]),
+    ("backup", "backup_time", "time", "02:30", "At", "", None),
+    ("backup", "backup_history", "flag", False, "With the monitoring history", "The backup becomes much larger.", None),
+    ("backup", "backup_keep", "number", 14, "How many of them are kept", "The oldest are deleted. Backups that you make by hand stay.", (1, 365)),
     ("alerts", "alert_down", "flag", True, "When something stops working", "", None),
     ("alerts", "alert_slow", "flag", False, "When a connection is slow or loses data", "", None),
     ("alerts", "alert_recovery", "flag", True, "When it works again", "Only for problems that a message was sent about.", None),
+    ("alerts", "alert_warnings", "flag", False, "When there is an early warning", "For example, a certificate that expires soon.", None),
+    ("alerts", "alert_devices", "flag", False, "When a scan finds an unknown device", "For important devices, you choose in the list of devices.", None),
+    ("alerts", "alert_sites", "flag", True, "When something stops working at another location", "Turn this off if the locations send their own messages.", None),
     ("alerts", "alert_after", "number", 0, "Wait before the first message (minutes)", "Problems that end sooner are recorded, but no message is sent.", (0, 1440)),
     ("alerts", "alert_max", "number", 4, "Messages about the same part per hour at most", "Keeps an unstable connection from filling your inbox.", (1, 60)),
     ("alerts", "alert_remind", "number", 0, "Remind while a problem lasts, every (hours)", "0 sends no reminders.", (0, 168)),
+    ("quiet", "quiet", "flag", False, "Keep quiet at certain times", "Messages then wait until the time is over. The notification center shows everything at once.", None),
+    ("quiet", "quiet_from", "time", "22:00", "From", "", None),
+    ("quiet", "quiet_to", "time", "07:00", "Until", "", None),
+    ("quiet", "quiet_weekend", "flag", False, "Also all day on Saturday and Sunday", "", None),
+    ("quiet", "quiet_urgent", "flag", False, "Send messages about outages even then", "Everything else waits.", None),
+    ("digest", "digest_daily", "flag", False, "Daily summary", "In the notification center, and as a message if email or a webhook is turned on.", None),
+    ("digest", "digest_weekly", "flag", False, "Weekly summary, on Mondays", "", None),
+    ("digest", "digest_time", "time", "08:00", "Time of the summaries", "", None),
     ("alerts", "alert_weekly", "flag", False, "Send the weekly report by email", "", None),
     ("alerts", "alert_monthly", "flag", False, "Send the monthly report by email", "", None),
 ]
@@ -109,6 +142,18 @@ def _destination(text):
     if text.startswith("*."):
         return "*." + host_name(text[2:])
     return host_name(text)
+
+
+def _own_network(text):
+    try:
+        net = ipaddress.ip_network(text, strict=False)
+    except ValueError:
+        raise UserError("%s is not a network such as 192.168.1.0/24" % text[:60])
+    if net.version != 4 or net.num_addresses > 4096:
+        raise UserError("%s is too large to scan; the limit is a /20 with 4096 addresses" % text[:60])
+    if net.is_global or net.is_multicast or net.is_loopback:
+        raise UserError("%s is not a private network" % text[:60])
+    return str(net)
 
 
 def web_url(text, schemes=("http", "https")):
@@ -151,12 +196,12 @@ def _clean(kind, value, extra, label):
         if not isinstance(value, list) or len(value) > 1000 or not all(isinstance(v, str) and re.match(r"^[0-9a-f]{12}$", v) for v in value):
             raise UserError("bad choice for %s" % label)
         return list(dict.fromkeys(value))
-    if kind in ("addresses", "domains", "destinations"):
+    if kind in ("addresses", "domains", "destinations", "networks"):
         if isinstance(value, str):
             value = re.split(r"[\s,;]+", value.strip())
         if not isinstance(value, list) or len(value) > 100 or not all(isinstance(v, str) for v in value):
             raise UserError("%s must be a list" % label)
-        convert = {"addresses": _address, "domains": lambda t: host_name(t.lstrip("*").lstrip("."), "domain"), "destinations": _destination}[kind]
+        convert = {"addresses": _address, "domains": lambda t: host_name(t.lstrip("*").lstrip("."), "domain"), "destinations": _destination, "networks": _own_network}[kind]
         try:
             return list(dict.fromkeys(convert(v.strip()) for v in value if v.strip()))
         except UserError as e:
@@ -164,6 +209,17 @@ def _clean(kind, value, extra, label):
     if not isinstance(value, str) or len(value) > 500:
         raise UserError("%s must be text" % label)
     value = value.strip()
+    if kind == "url" and extra == "optional" and not value:
+        return value
+    if kind == "line":
+        if len(value) > 60 or re.search(r"[\x00-\x1f\x7f]", value):
+            raise UserError("%s must be one line of at most 60 characters" % label)
+        return value
+    if kind == "time":
+        m = re.match(r"^(\d\d?):(\d\d)$", value)
+        if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+            raise UserError("%s must be a time such as 22:00" % label)
+        return "%02d:%s" % (int(m.group(1)), m.group(2))
     if kind == "zone":
         if value and not re.match(r"^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$", value):
             raise UserError("%s: use a name such as Europe/Berlin" % label)
@@ -190,6 +246,8 @@ def validate(changes, base=None):
             raise UserError("the \"good\" limit for %s must be below the \"warn\" limit" % what)
     if not out["internet_targets"]:
         raise UserError("enter at least one address that proves internet access")
+    if out["speed_on"] and not out["speed_url"]:
+        raise UserError("enter the address of a file for the speed test")
     if out["dns_policy"] == "approved" and not out["dns_approved"]:
         raise UserError("enter at least one approved DNS server, or choose another DNS policy")
     return out
@@ -224,7 +282,7 @@ def current():
             try:
                 out = validate({key: value}, out)
             except UserError:
-                if key in ("dns_policy", "latency_good_ms", "latency_warn_ms", "dns_good_ms", "dns_warn_ms"):
+                if key in ("dns_policy", "latency_good_ms", "latency_warn_ms", "dns_good_ms", "dns_warn_ms", "speed_on"):
                     try:                               # these depend on one another: try them together
                         out = validate({k: v for k, v in stored.items() if k in DEFAULTS}, out)
                     except UserError:

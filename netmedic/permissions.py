@@ -16,10 +16,10 @@ from .settings import write_json
 
 STANDARD, TECHNICIAN, ADMINISTRATOR = "standard", "technician", "administrator"
 ROLES = [(STANDARD, "Standard user", "Guided tests, saved services, the monitoring page and simple reports. Sees only their own runs and no internal addresses."),
-         (TECHNICIAN, "Technician", "Everything above, plus all tools, captures, files, snapshots, known good baselines, everybody's runs and technician reports."),
-         (ADMINISTRATOR, "Administrator", "Everything above, plus settings, monitoring, alerts, saved services and accounts.")]
+         (TECHNICIAN, "Technician", "Everything above, plus all tools, captures, files, snapshots, known good baselines, incidents, devices, everybody's runs and technician reports."),
+         (ADMINISTRATOR, "Administrator", "Everything above, plus settings, monitoring, alerts, locations, backups, saved services and accounts.")]
 RANK = {r[0]: n for n, r in enumerate(ROLES)}
-NEEDS = {"solve": STANDARD, "read": STANDARD, "tools": TECHNICIAN, "files": TECHNICIAN, "favorites": TECHNICIAN, "all runs": TECHNICIAN, "technical details": TECHNICIAN, "baselines": TECHNICIAN,
+NEEDS = {"solve": STANDARD, "read": STANDARD, "tools": TECHNICIAN, "files": TECHNICIAN, "favorites": TECHNICIAN, "all runs": TECHNICIAN, "technical details": TECHNICIAN, "baselines": TECHNICIAN, "incidents": TECHNICIAN, "devices": TECHNICIAN, "sites": ADMINISTRATOR, "backup": ADMINISTRATOR, "setup": ADMINISTRATOR, "system": TECHNICIAN,
          "settings": ADMINISTRATOR, "services": ADMINISTRATOR, "accounts": ADMINISTRATOR, "history": ADMINISTRATOR, "monitoring": ADMINISTRATOR, "alerts": ADMINISTRATOR}
 ROUNDS = 600000
 MAX_ACCOUNTS = 100
@@ -33,6 +33,11 @@ def allowed(role, what):
 
 def _hash(password, salt, rounds):
     return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8", "replace"), bytes.fromhex(salt), rounds).hex()
+
+
+def usable(a):
+    """Is this a password hash that check() can work with?"""
+    return bool(isinstance(a.get("hash"), str) and re.match(r"^[0-9a-f]{64}$", a["hash"]) and isinstance(a.get("salt"), str) and re.match(r"^[0-9a-f]{32}$", a["salt"]) and not isinstance(a.get("rounds"), bool) and isinstance(a.get("rounds"), int) and 100000 <= a["rounds"] <= 10000000)
 
 
 class Accounts:
@@ -87,6 +92,20 @@ class Accounts:
             new[name.lower()] = a
             write_json(self.path, list(new.values()))
             self.all, self.damaged = new, False
+
+    def replace(self, wanted):
+        """The accounts of a backup instead of the present ones. Without its password in the backup, an account keeps the present one; if it has none, it is left out. Returns the names of those that changed."""
+        with self.lock:
+            new = {}
+            for k, a in wanted.items():
+                if usable(a):
+                    new[k] = a
+                elif k in self.all:
+                    new[k] = dict(self.all[k], role=a["role"])
+            write_json(self.path, list(new.values()))
+            changed = [a["name"] for k, a in self.all.items() if new.get(k) != a] + [a["name"] for k, a in new.items() if k not in self.all]
+            self.all, self.damaged = new, False
+            return changed
 
     def delete(self, name):
         with self.lock:

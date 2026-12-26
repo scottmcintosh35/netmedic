@@ -1,19 +1,19 @@
 // The settings of the monitoring: what is watched, how long it is kept, who gets a message, and planned maintenance.
-import {$, api, button, confirmButton, errorLine, h, linkButton, say, size, statusIcon, table, when} from "/api.js";
+import {$, api, button, check, choose, confirmButton, errorLine, h, input, linkButton, redraw, say, size, statusIcon, table, when} from "/api.js";
 import {settingsForm} from "/settings.js";
 
 export async function monitoring(box) {
   const error = errorLine(), stored = h("section", {class: "panel"}, h("h2", null, "Stored history"));
   let services = [];
   try { services = (await api("/api/services")).services; } catch (e) { error.textContent = e.message; }
-  const form = await settingsForm(["monitoring", "storage"], {monitor_skip: skipped => {
+  const form = await settingsForm(["monitoring", "early", "devices", "sites", "storage"], {monitor_skip: skipped => {
     const boxes = services.map(x => [x.id, h("input", {type: "checkbox", checked: !skipped.includes(x.id)}), x.name]);
     return {read: () => boxes.filter(b => !b[1].checked).map(b => b[0]), element: h("fieldset", {class: "wide"}, h("legend", null, "Saved services that are watched"), boxes.length ? h("div", {class: "checks"}, boxes.map(([, e, t]) => h("label", {class: "plaincheck"}, e, t))) : h("p", {class: "dim"}, "None yet. ", h("a", {href: "#/settings/services"}, "Add a service"), " to watch it."))};
   }}, () => setTimeout(draw, 600));
   async function draw() {
     let m;
     try { m = await api("/api/monitor?period=1h"); } catch (e) { error.textContent = e.message; return; }
-    stored.replaceChildren(h("h2", null, "Stored history"), m.problem && h("p", {class: "row nowrap start"}, statusIcon("attention", 20), h("span", null, m.problem)),
+    redraw(stored, h("h2", null, "Stored history"), m.problem && h("p", {class: "row nowrap start"}, statusIcon("attention", 20), h("span", null, m.problem)),
       h("dl", {class: "kv"}, h("dt", null, "State"), h("dd", null, m.running ? "NetMedic is watching" : "Turned off"), h("dt", null, "Since"), h("dd", null, m.since ? when(m.since) : "Nothing is stored yet"), h("dt", null, "Size"), h("dd", null, m.size ? size(m.size) : "–"), h("dt", null, "Where"), h("dd", null, "monitor.db in the data folder of the server. In Docker that folder is a volume, so the history survives restarts and updates.")),
       h("div", {class: "row"}, linkButton("Open the monitoring page", "pulse", "#/monitor"), confirmButton("Delete the whole history", "Delete all of it for good?", async () => { try { await api("/api/monitor", {method: "DELETE"}); say("Deleted"); await draw(); } catch (e) { error.textContent = e.message; } })),
       h("p", {class: "dim small"}, "Deleting it also deletes the weekly and monthly reports. Known good baselines and settings stay."));
@@ -27,12 +27,8 @@ export async function alerts(box) {
   const error = errorLine(), channels = h("div", {class: "stack"}), windows = h("section", {class: "panel"}), log = h("section", {class: "panel"});
   let d = await api("/api/alerts"), m = await api("/api/monitor?period=1h");
   const off = m.on ? null : h("p", {class: "hint"}, "Monitoring is turned off, so there is nothing to send messages about. ", h("a", {href: "#/settings/monitoring"}, "Turn it on"));
-  const form = await settingsForm(["alerts"]);
+  const form = await settingsForm(["alerts", "quiet", "digest"]);
   box.append(...[off].filter(Boolean), error, channels, form, windows, log);
-
-  const input = (id, label, value, help, props = {}) => { const e = h(props.rows ? "textarea" : "input", {id, value, autocomplete: "off", spellcheck: false, "aria-describedby": help ? id + "-help" : null, ...props}); return [e, h("div", {class: "field"}, h("label", {htmlFor: id}, label), e, help && h("small", {id: id + "-help"}, help))]; };
-  const choose = (id, label, options, now, help) => { const e = h("select", {id}, options.map(([v, t]) => h("option", {value: v, selected: v === now}, t))); return [e, h("div", {class: "field"}, h("label", {htmlFor: id}, label), e, help && h("small", null, help))]; };
-  const check = (id, label, on, help) => { const e = h("input", {type: "checkbox", id, checked: on}); return [e, h("div", {class: "check"}, e, h("label", {htmlFor: id}, label), help && h("small", null, help))]; };
 
   /** The form of one channel: save it, and send a test message with what is stored. */
   function channel(name, title, about, fields, body) {

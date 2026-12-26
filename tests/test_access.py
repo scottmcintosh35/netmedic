@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Roles, guided tests over HTTP, stored runs, reports and settings of the browser interface."""
+import http.client
 import json
 import os
 import re
@@ -45,6 +46,15 @@ class Access(Base):
             job = self.get("/api/jobs/" + job["id"], cookie)
         return job
 
+    def until_progress(self, job, cookie):
+        """Listen to a running test until it says how far it is. On a busy computer it takes a while until it begins."""
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        c.request("GET", "/api/jobs/%s/events" % job, headers={"Cookie": cookie})
+        r = c.getresponse()
+        while b'"progress"' not in r.readline():
+            self.assertFalse(r.isclosed(), "the test ended early")
+        c.close()
+
     def test_the_main_password_has_a_name(self):
         """It works without a name and with the name "administrator", and its runs belong to that name."""
         for cookie in (self.cookie, self.sign_in("administrator"), self.sign_in("Administrator")):
@@ -65,7 +75,15 @@ class Access(Base):
         table += [("GET", "/api/monitor?period=1h", None, "sta"), ("GET", "/api/monitor/series?target=internet&period=1h", None, "sta"), ("GET", "/api/monitor/reports", None, "sta"), ("GET", "/api/baselines", None, "sta"), ("GET", "/api/changes", None, "sta"),
                   ("DELETE", "/api/baselines/0123456789ab", None, "ta"), ("DELETE", "/api/monitor", None, "a"), ("GET", "/api/alerts", None, "a"), ("POST", "/api/alerts", {}, "a"), ("POST", "/api/alerts/test", {"channel": "email"}, "a"),
                   ("POST", "/api/alerts/windows", window, "a"), ("DELETE", "/api/alerts/windows/0123456789ab", None, "a"), ("GET", "/api/alerts/x", None, "a")]
+        table += [("GET", "/api/" + x, None, "sta") for x in ("incidents", "incidents?q=x&state=open", "notices", "notices/count", "warnings", "calendar", "calendar?month=2026-11", "calendar/2026-11-05", "sites")]
+        table += [("POST", "/api/notices/read", {"all": True}, "sta"), ("GET", "/api/incidents/99", None, "sta"), ("POST", "/api/incidents/99", {"ack": True}, "ta"), ("DELETE", "/api/incidents/99/notes/1", None, "ta"), ("POST", "/api/notices/99/ack", {}, "ta"), ("POST", "/api/warnings/99", {"dismissed": True}, "ta")]
+        table += [("GET", "/api/devices", None, "ta"), ("GET", "/api/devices/99", None, "ta"), ("GET", "/api/devices/export", None, "ta"), ("POST", "/api/devices", {"name": "x"}, "ta"), ("POST", "/api/devices/import", {"csv": "name"}, "ta"), ("POST", "/api/devices/scan", {}, "a"), ("DELETE", "/api/devices/99", None, "ta"),
+                  ("POST", "/api/devices/99/state", {"state": "ignored"}, "ta"), ("POST", "/api/devices/99/log", {"text": "x"}, "ta"), ("DELETE", "/api/devices/99/log/1", None, "ta")]
+        table += [("POST", "/api/sites", {"name": "Berlin", "address": "https://main.example.com/"}, "a"), ("POST", "/api/sites/99", {"name": "x"}, "a"), ("DELETE", "/api/sites/99", None, "a"), ("GET", "/api/sites/reporting", None, "a"), ("POST", "/api/sites/reporting", {"code": "x"}, "a"), ("DELETE", "/api/sites/reporting", None, "a")]
+        table += [("GET", "/api/backup", None, "a"), ("POST", "/api/backup", {}, "a"), ("POST", "/api/backup/upload", "x", "a"), ("POST", "/api/backup/check", {"name": "x"}, "a"), ("POST", "/api/backup/restore", {"name": "x", "parts": ["settings"]}, "a"), ("GET", "/api/backup/files/netmedic-manual-20260101-000000.zip", None, "a"),
+                  ("DELETE", "/api/backup/files/netmedic-manual-20260101-000000.zip", None, "a"), ("GET", "/api/system", None, "ta"), ("DELETE", "/api/system/journal", None, "a"), ("GET", "/api/setup", None, "a"), ("POST", "/api/setup", {"state": "later"}, "a"), ("POST", "/api/setup/test", {}, "a")]
         for method, path, body, who in table:
+            self.assertEqual(self.call(method, path, body)[0], 401, (method, path))             # nobody without a session
             for letter, cookie in (("s", self.sam), ("t", self.toni), ("a", self.ada)):
                 status = self.call(method, path, body, cookie)[0]
                 self.assertEqual(status == 403, letter not in who, (method, path, letter, status))
@@ -213,7 +231,7 @@ class Access(Base):
 
     def test_progress_and_cancelling(self):
         job = self.solve(self.sam, wait=False, problem="drops", minutes=1)
-        time.sleep(4)
+        self.until_progress(job["id"], self.sam)
         self.assertEqual(self.get("/api/jobs/" + job["id"], self.sam)["status"], "running")
         self.assertIn(job["id"], [j["id"] for j in self.get("/api/status", self.sam)["running"]])
         self.assertEqual(self.call("DELETE", "/api/jobs/" + job["id"], None, self.sam)[0], 400)
@@ -247,10 +265,41 @@ class Access(Base):
         doctor = next(c for c in self.get("/api/commands", self.toni)["commands"] if c["name"] == "doctor")
         self.assertEqual(next(f["default"] for f in doctor["fields"] if f["dest"] == "name"), "localhost")
 
+    def test_what_standard_users_do_not_see(self):
+        """The new pages answer them, but without addresses and without what only concerns the staff."""
+        self.post_ok("/api/devices", {"name": "Secret box", "address": "192.0.2.77", "notes": "behind the door"}, self.toni)
+        everything = json.dumps([self.get("/api/" + x, self.sam) for x in ("incidents", "notices", "warnings", "calendar", "sites", "session")])
+        for secret in ("192.0.2.77", "Secret box", "behind the door"):
+            self.assertNotIn(secret, everything)
+        self.assertIn("192.0.2.77", self.call("GET", "/api/devices/export", cookie=self.toni)[1].decode())
+
+    def test_backups_over_http(self):
+        made = self.post_ok("/api/backup", {})["made"]
+        status, data, r = self.call("GET", "/api/backup/files/" + made, cookie=self.cookie)
+        self.assertEqual((status, data[:2], r.getheader("Content-Disposition"), r.getheader("X-Content-Type-Options")), (200, b"PK", 'attachment; filename="%s"' % made, "nosniff"))
+        self.assertEqual(self.call("GET", "/api/backup/files/..%2f..%2fpassword", cookie=self.cookie)[0], 404)
+        status, data, _ = self.call("POST", "/api/backup/upload", data, self.cookie)
+        up = json.loads(data)["made"]
+        self.assertEqual([p["changes"] for p in self.post_ok("/api/backup/check", {"name": up})["parts"] if p["part"] == "services"], [[]])
+        self.assertEqual(self.call("POST", "/api/backup/upload", b"no backup at all", self.cookie)[0], 400)
+        done = self.post_ok("/api/backup/restore", {"name": up, "parts": ["services", "settings", "accounts"]})
+        safety = done["restored"]["safety"]
+        self.assertEqual(self.call("GET", "/api/backup/files/" + safety, cookie=self.cookie)[0], 409)
+        self.assertEqual(self.get("/api/session", self.toni)["name"], "Toni")                   # nothing changed for them, so they stay signed in
+        for name in (made, up, safety):
+            self.assertEqual(self.call("DELETE", "/api/backup/files/" + name, cookie=self.cookie)[0], 200)
+
+    def test_incidents_and_notifications_over_http(self):
+        for path in ("/api/incidents?page=x", "/api/incidents?state=odd", "/api/notices?site=x", "/api/calendar?month=2026-13", "/api/calendar/2026-02-31", "/api/devices/0x1"):
+            self.assertIn(self.call("GET", path, cookie=self.cookie)[0], (400, 404), path)
+        self.assertEqual(self.call("POST", "/api/sites/report", b"{}")[0], 401)                 # without a signature
+        self.assertEqual(self.call("GET", "/api/sites/report", cookie=self.cookie)[0], 404)
+
     def test_help(self):
         d = self.get("/api/help", self.sam)
         words = "IP Address, DNS, DHCP, Gateway, Subnet, Router, Switch, Firewall, Port, Latency, Jitter, Packet Loss, Bandwidth, Throughput, MTU, TCP, UDP, TLS, VPN, VLAN, MAC Address".split(", ")
-        self.assertEqual({g["word"] for g in d["glossary"]}, set(words) | {"Availability", "Known good baseline", "Maintenance window", "Webhook"})
+        self.assertEqual({g["word"] for g in d["glossary"]}, set(words) | {"Availability", "Known good baseline", "Maintenance window", "Webhook", "Certificate", "Incident", "Quiet hours", "Trend"})
+        self.assertLessEqual({"Incidents", "Notifications", "The calendar", "Early warnings", "Several locations", "Devices"}, {t["title"] for t in d["topics"]})
         self.assertNotIn("tools", d)
         self.assertGreater(len(self.get("/api/help", self.toni)["tools"]), 30)
 

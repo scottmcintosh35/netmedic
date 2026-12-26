@@ -1,5 +1,5 @@
 // "What Changed?": the network now compared with a time when it was known to be good.
-import {ago, api, badge, button, can, confirmButton, errorLine, h, say, state, statusIcon, table, when} from "/api.js";
+import {ago, api, badge, button, can, confirmButton, errorLine, h, monitorTabs, say, state, statusIcon, table, when} from "/api.js";
 import {explain} from "/help.js";
 import {icon} from "/icons.js";
 
@@ -7,8 +7,7 @@ const SIGN = {problem: "problem", attention: "attention", info: "info"};
 
 export async function changesPage(main, _, query) {
   const error = errorLine(), result = h("div", {class: "stack"}), saved = h("div", {class: "stack"}), tech = can("baselines");
-  main.append(h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/monitor"}, icon("back", 16), "Back to monitoring")),
-    h("div", {class: "pagehead"}, h("h1", null, "What Changed?"), h("p", {class: "lead"}, "NetMedic compares the network now with a known good baseline: a picture of the network that was saved while everything worked.")), error, result, saved);
+  main.append(h("div", {class: "pagehead"}, h("h1", null, "What Changed?"), h("p", {class: "lead"}, "NetMedic compares the network now with a known good baseline: a picture of the network that was saved while everything worked.")), monitorTabs("changes"), error, result, saved);
   let list = [], chosen = query.get("baseline"), turn = 0;
 
   async function load() {

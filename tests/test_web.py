@@ -255,7 +255,9 @@ class Server(Base):
         self.assertIn("attachment", r.getheader("Content-Disposition"))
         self.assertEqual(self.events("snapshot", {"name": "before"})[-1]["code"], 0)
         self.assertIn("before", json.loads(self.call("GET", "/api/files", cookie=self.cookie)[1])["snapshots"])
-        self.assertEqual(self.events("diff", {"old": "before"})[-1]["code"], 0)
+        said = self.events("diff", {"old": "before"})
+        found = [e["text"] for e in said if e["t"] == "item" and e["text"] != "nothing changed"]                   # another program on this computer may open or close a port meanwhile
+        self.assertEqual(([t for t in found if not t.startswith("listening ")], said[-1]["code"]), ([], int(bool(found))))
 
     def test_upload(self):
         pcap = bytes.fromhex("d4c3b2a1020004000000000000000000ffff000001000000")

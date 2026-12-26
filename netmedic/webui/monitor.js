@@ -1,5 +1,5 @@
 // Monitoring: how things are now, when something failed, how fast it was, and the weekly and monthly reports.
-import {advanced, api, button, can, duration, errorLine, h, linkButton, percentText, plural, poll, say, state, statusIcon, statusText, table, upper, when} from "/api.js";
+import {advanced, api, button, can, duration, errorLine, h, linkButton, monitorTabs, percentText, plural, poll, say, state, statusIcon, statusText, table, upper, when} from "/api.js";
 import {historyCharts, timeAxis, timeline} from "/charts.js";
 import {explain} from "/help.js";
 import {icon} from "/icons.js";
@@ -10,11 +10,12 @@ const remember = {period: "24h", target: null, graphs: null};
 
 export function monitorPage(main, _, query) {
   if (query.get("period")) remember.period = query.get("period");
+  if (query.get("target")) { remember.target = query.get("target"); remember.graphs = true; }
   const error = errorLine(), now = h("section", {class: "panel summary", "aria-label": "Right now"}, h("p", {class: "dim"}, "Loading…")), periods = h("div", {class: "segments", role: "group", "aria-label": "Period"}), body = h("div", {class: "stack"});
   const rows = h("div", {class: "watchlist"}), legend = h("ul", {class: "legend"}), events = h("div"), graphs = h("div"), values = h("div"), picker = h("select", {id: "watch-target"}), reports = h("div");
   const folded = h("details", {class: "panel", open: remember.graphs ?? advanced(), ontoggle: ev => { remember.graphs = ev.target.open; if (ev.target.open) drawGraphs(); }}, h("summary", null, "Graphs of speed and availability"),
     h("div", {class: "stack"}, h("div", {class: "row"}, h("label", {htmlFor: "watch-target"}, "Show"), picker), graphs, h("details", {ontoggle: ev => { if (ev.target.open) drawGraphs(); }}, h("summary", null, "Show as a table"), values)));
-  main.append(h("div", {class: "pagehead"}, h("h1", null, "Monitoring"), h("p", {class: "lead"}, `What NetMedic sees from the server ${state.me.host}, day and night.`)), error, now, body);
+  main.append(h("div", {class: "pagehead"}, h("h1", null, "Monitoring"), h("p", {class: "lead"}, `What NetMedic sees from the server ${state.me.host}, day and night.`)), monitorTabs("monitor"), error, now, body);
   let d = null, all = false, turn = 0, built = false;
   picker.addEventListener("change", () => { remember.target = picker.value; drawGraphs(); });
 
@@ -40,7 +41,7 @@ export function monitorPage(main, _, query) {
       built = true;
       body.replaceChildren(h("div", {class: "row spread"}, h("h2", {class: "big"}, "Over time"), periods),
         h("section", {class: "panel"}, h("div", {class: "sectionhead flush"}, h("h3", null, "When it worked, and when it did not"), h("p", {class: "dim"}, "Each line is one part. Point at a mark to see when it began and ended.")), rows, legend), h("section", {class: "panel"}, h("h3", null, "Interruptions and slow periods"), events),
-        folded, h("section", {class: "panel"}, h("h3", null, "What changed?"), h("p", null, "If something stopped working, compare the network with the last time it was known to be good. NetMedic explains each difference in plain words."), h("div", {class: "row"}, linkButton("See what changed", "compare", "#/changes"))),
+        folded,
         h("section", {class: "panel"}, h("h3", null, "Health reports"), reports));
       drawReports();
     }
@@ -131,7 +132,8 @@ export async function healthPage(main, id) {
 }
 /** The line about monitoring on the home page. */
 export function watchLine(m) {
-  if (m.on) return h("p", {class: "row nowrap start"}, statusIcon(m.status, 18), h("span", null, "Watched all the time: ", h("a", {href: "#/monitor", "data-key": "monitor"}, m.headline), m.problem && h("span", {class: "dim"}, " " + m.problem)));
+  if (m.on) return [h("p", {class: "row nowrap start"}, statusIcon(m.status, 18), h("span", null, "Watched all the time: ", h("a", {href: "#/monitor", "data-key": "monitor"}, m.headline), m.problem && h("span", {class: "dim"}, " " + m.problem))),
+    m.warnings ? h("p", {class: "row nowrap start"}, statusIcon("attention", 18), h("a", {href: "#/warnings", "data-key": "warnings"}, plural(m.warnings, "early warning"))) : null];
   if (m.problem) return h("p", {class: "row nowrap start"}, statusIcon("attention", 18), h("span", null, "Monitoring does not run: ", h("a", {href: "#/monitor"}, m.problem)));
   return can("monitoring") ? h("p", {class: "dim"}, "NetMedic can also watch the network by itself. ", h("a", {href: "#/monitor"}, "See how")) : null;
 }

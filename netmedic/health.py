@@ -80,3 +80,40 @@ def score(findings, measured, offline=False, limits=None):
         exact = limit
     value = int(round(max(0.0, exact)))
     return {"score": value, "grade": "good" if value >= 90 and not any(lost >= 0.4 for lost, _ in parts.values()) else "fair" if value >= 50 else "poor", "deductions": deductions, "untested": untested, "tested_weight": weight, "applicable_weight": whole}
+
+
+# (kind of part, name, weight, is a failure so weighty that the limit applies)
+WATCHED = [("gateway", "Router", 25, True), ("internet", "Internet access", 25, True), ("dns", "Name lookup", 15, True), ("service", "Websites and services", 20, True), ("device", "Important devices", 15, False)]
+
+
+def watched_score(parts, now):
+    """The score of a location, from what its monitoring says: what is wrong now, and what failed within the last 24 hours.
+
+    parts: [{"part", "name", "status", "day": percent available in 24 hours or None}]. Of each kind, the worst part counts."""
+    found = {}
+    for key, label, weight, _ in WATCHED:
+        mine = []
+        for p in parts:
+            if p["part"] != key or p["status"] == "untested" and p["day"] is None:
+                continue
+            current = {"problem": 1.0, "attention": 0.4}.get(p["status"], 0.0)
+            past = 0.5 * between(100 - p["day"], 0.0, 2.0) if p["day"] is not None else 0.0          # half an hour without it: half of the points
+            mine.append((current, "%s does not answer" % p["name"] if current == 1 else "%s is slow or loses data" % p["name"]) if current >= past and current else (past, "%s was available for %.2f%% of the last 24 hours" % (p["name"], p["day"]) if past else None))
+        if mine:
+            found[key] = max(mine, key=lambda x: x[0])
+    untested = [label for key, label, _, _ in WATCHED if key not in found]
+    if not found:
+        return {"score": None, "why": "Nothing was measured yet.", "untested": untested, "deductions": []}
+    weight, exact, deductions = sum(w for k, _, w, _ in WATCHED if k in found), 100.0, []
+    for key, label, w, _ in WATCHED:
+        lost, why = found.get(key, (0.0, None))
+        if lost:
+            exact -= 100.0 * w / weight * lost
+            deductions.append({"part": label, "points": round(100.0 * w / weight * lost, 1), "why": why})
+    down = [k for k, _, _, weighty in WATCHED if weighty and k in found and found[k][0] == 1]
+    limit = LIMIT_DOWN if "gateway" in down or "internet" in down else LIMIT_PROBLEM if down else 100
+    if exact > limit:
+        deductions.append({"part": "Limit", "points": round(exact - limit, 1), "why": "while this lasts, the score can be at most %d" % limit})
+        exact = limit
+    value = int(round(max(0.0, exact)))
+    return {"score": value, "grade": "good" if value >= 90 and not any(lost >= 0.4 for lost, _ in found.values()) else "fair" if value >= 50 else "poor", "deductions": deductions, "untested": untested}

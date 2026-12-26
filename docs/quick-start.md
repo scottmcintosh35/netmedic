@@ -62,8 +62,20 @@ last hour to the last 90 days, and press or point at a red piece to see when it 
 
 ![Monitoring: uptime, and a timeline of the interruptions](monitoring.jpg)
 
-**See what changed** on the same page compares the network with a time when everything worked, and says in plain words what is
+**Calendar** shows a whole month: green days were good, on yellow ones something was slow, on red ones something failed. Gray means that NetMedic did not watch
+long enough to say. Choose a day to see what happened.
+
+![The health calendar: one color for each day](calendar.jpg)
+
+**Incidents** lists each outage with everything that it affected, and whether somebody already takes care of it.
+
+**See what changed** compares the network with a time when everything worked, and says in plain words what is
 different now.
+
+## 7. The bell
+
+The bell at the top shows what has happened since you last looked. Open an entry to read more; it is then marked as read, only for you.
+If a warning says **estimate**, NetMedic calculated what may happen if things go on like this. It has not happened, and may not.
 
 ## Good to know
 

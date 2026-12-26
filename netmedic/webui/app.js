@@ -1,15 +1,22 @@
 // The frame around every page: signing in, the header, the menu and the address of each page.
 import {$, advanced, api, can, h, say, state} from "/api.js";
 import {drawTools, filesPage, loadTools, runPage, runsPage, toolsPage} from "/advanced.js";
+import {calendarPage} from "/calendar.js";
 import {changesPage} from "/changes.js";
 import {homePage} from "/dashboard.js";
+import {devicesPage} from "/devices.js";
 import {closeTip, helpPage} from "/help.js";
 import {icon} from "/icons.js";
+import {incidentsPage} from "/incidents.js";
 import {healthPage, monitorPage} from "/monitor.js";
+import {bell, noticesPage} from "/notices.js";
 import {reportPage} from "/reports.js";
 import {jobPage} from "/results.js";
 import {settingsPage} from "/settings.js";
+import {setupPage} from "/setup.js";
 import {solvePage} from "/simple.js";
+import {sitesPage} from "/sites.js";
+import {warningsPage} from "/warnings.js";
 
 const dark = matchMedia("(prefers-color-scheme: dark)");
 const stored = k => { try { return localStorage.getItem(k); } catch { return null; } }, store = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } };
@@ -30,7 +37,7 @@ $("theme").addEventListener("click", () => preferences.setTheme(document.documen
 
 // --- signing in ---------------------------------------------------------------------------------------
 async function showLogin(expired) {
-  state.leave(); state.leave = () => {}; closeTip(); state.me = null;
+  state.leave(); state.leave = () => {}; closeTip(); bell(false); state.me = null;
   $("shell").hidden = true; $("login").hidden = false; $("main").replaceChildren(); $("password").value = "";
   $("login-error").textContent = expired ? "Your session has ended. Sign in again to continue where you were." : "";
   document.title = "Sign in - NetMedic";
@@ -59,20 +66,22 @@ $("search").addEventListener("keydown", ev => { if (ev.key === "Enter") { const 
 for (const b of document.querySelectorAll("#mode button")) b.addEventListener("click", () => { if (b.dataset.mode !== state.mode) { preferences.mode(b.dataset.mode); say(b.dataset.mode === "simple" ? "Simple mode" : "Advanced mode"); } });
 function frame() {
   const me = state.me;
-  $("host").textContent = me.host; $("host").title = "The server that runs the tests"; $("version").textContent = "Version " + me.version; $("side-host").textContent = `${me.host}, version ${me.version}`;
+  $("site").textContent = $("site").title = me.site_name; $("site").hidden = !me.site_name; $("host").textContent = me.host; $("host").title = "The server that runs the tests"; $("version").textContent = "Version " + me.version; $("side-host").textContent = `${me.host}, version ${me.version}`;
   $("mode").hidden = !can("tools"); $("logout").title = `Signed in as ${me.name}`;
   for (const b of document.querySelectorAll("#mode button")) b.setAttribute("aria-pressed", b.dataset.mode === state.mode);
   $("shell").dataset.mode = advanced() ? "advanced" : "simple"; $("tools").hidden = !advanced();
 }
 function drawMenu(page) {
-  const links = advanced() ? [["", "Home", "home"], ["solve", "Guided tests", "heart"], ["monitor", "Monitoring", "pulse"], ["changes", "What Changed?", "compare"], ["runs", "Runs", "history"], ["files", "Files and snapshots", "folder"], ["tools", "All tools explained", "tools"], ["help", "Help", "help"], ["settings", "Settings", "settings"]]
-    : [["", "Home", "home"], ["monitor", "Monitoring", "pulse"], ["runs", can("all runs") ? "Runs" : "My tests", "history"], ["help", "Help", "help"], ["settings", "Settings", "settings"]];
-  $("nav").replaceChildren(...links.map(([p, text, pic]) => h("a", {href: "#/" + p, class: p === "settings" ? "onlysmall" : null, "aria-current": page === p || p === "monitor" && (page === "health" || page === "changes" && !advanced()) ? "page" : null}, icon(pic, 20), h("span", null, text))));
+  const more = [state.me.locations || can("sites") ? ["sites", "Locations", "destination"] : null, can("devices") ? ["devices", "Devices", "server"] : null].filter(Boolean), about = {health: "monitor", changes: "monitor", incidents: "monitor", warnings: "monitor", calendar: "monitor", setup: "settings"}, here = about[page] || page;
+  const links = advanced() ? [["", "Home", "home"], ["solve", "Guided tests", "heart"], ["monitor", "Monitoring", "pulse"], ...more, ["runs", "Runs", "history"], ["files", "Files and snapshots", "folder"], ["tools", "All tools explained", "tools"], ["help", "Help", "help"], ["settings", "Settings", "settings"]]
+    : [["", "Home", "home"], ["monitor", "Monitoring", "pulse"], ...more, ["runs", can("all runs") ? "Runs" : "My tests", "history"], ["help", "Help", "help"], ["settings", "Settings", "settings"]];
+  $("nav").replaceChildren(...links.map(([p, text, pic]) => h("a", {href: "#/" + p, class: p === "settings" ? "onlysmall" : null, "aria-current": here === p ? "page" : null}, icon(pic, 20), h("span", null, text))));
   drawTools();
 }
 
 // --- pages ------------------------------------------------------------------------------------------------
 const PAGES = {"": ["Home", homePage], solve: ["Guided tests", solvePage], job: ["Result", jobPage], report: ["Report", reportPage], runs: ["Runs", runsPage], help: ["Help", helpPage], settings: ["Settings", settingsPage], monitor: ["Monitoring", monitorPage], changes: ["What Changed?", changesPage], health: ["Health report", healthPage],
+  incidents: ["Incidents", incidentsPage], warnings: ["Early warnings", warningsPage], calendar: ["Health calendar", calendarPage], notices: ["Notifications", noticesPage], sites: ["Locations", sitesPage], devices: ["Devices", devicesPage, "devices"], setup: ["Setup", setupPage, "setup"],
   tools: ["All tools", toolsPage, "tools"], run: ["Tool", runPage, "tools"], files: ["Files", filesPage, "files"]};
 let first = true;
 function route() {
@@ -97,7 +106,8 @@ async function start() {
   state.me = me; state.glossary = null; preferences.apply();
   if (can("tools")) await loadTools(); else state.favorites = [];
   $("login").hidden = true; $("shell").hidden = false; $("password").value = "";
-  frame(); route();
+  if (me.setup === "open" && /^(#\/?)?$/.test(location.hash)) history.replaceState(null, "", "#/setup");         // a new installation: ask the first questions
+  frame(); bell(true); route();
 }
 preferences.apply();
 start().catch(e => { showLogin().then(() => { $("login-error").textContent = e.message; }); });

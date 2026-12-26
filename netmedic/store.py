@@ -3,8 +3,13 @@
 Every single test is kept for two days. Each one is also added to a value for its quarter of an hour, and those are kept
 as long as the settings say, so that 90 days of ten targets need about ten megabytes. The ordinary rollback journal is
 used and not WAL, because the data folder of a container may be on a network drive, where WAL does not work.
+
+The file also holds incidents, notifications, early warnings, the devices and the other locations. A file of an older
+version is upgraded in one transaction, after a copy of it was made.
 """
+import json
 import os
+import shutil
 import threading
 import time
 
@@ -16,10 +21,12 @@ except ImportError:                                    # some very small Python 
     sqlite3 = None
 
 FILE = "monitor.db"
-SCHEMA = 1
+SCHEMA = 2
+OLD_COPY = "monitor-before-1.5.0.db"                       # the file as it was before the upgrade; deleted after 30 days
 SLOT, RAW_SECONDS = 900, 2 * 86400
 MISSING = "This Python was installed without SQLite, so nothing can be recorded. Install the package python3-sqlite3 (or libsqlite3) and restart NetMedic."
-TABLES = """
+# One entry for each version of the file: what it added.
+TABLES = ["""
 CREATE TABLE target (id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, kind TEXT NOT NULL, icon TEXT, created REAL NOT NULL, removed REAL);
 CREATE TABLE sample (target INTEGER NOT NULL, time REAL NOT NULL, ok INTEGER NOT NULL, ms REAL, loss REAL, jitter REAL, PRIMARY KEY (target, time)) WITHOUT ROWID;
 CREATE TABLE slot (target INTEGER NOT NULL, start INTEGER NOT NULL, tests INTEGER NOT NULL, failed INTEGER NOT NULL, ms_count INTEGER NOT NULL, ms_sum REAL NOT NULL, ms_min REAL, ms_max REAL,
@@ -31,8 +38,38 @@ CREATE TABLE incident (id INTEGER PRIMARY KEY, target INTEGER NOT NULL, kind TEX
 CREATE INDEX incident_start ON incident (start);
 CREATE TABLE message (id INTEGER PRIMARY KEY, created REAL NOT NULL, channel TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, next REAL, sent REAL, error TEXT);
 CREATE TABLE report (id TEXT PRIMARY KEY, kind TEXT NOT NULL, start REAL NOT NULL, end REAL NOT NULL, created REAL NOT NULL, data TEXT NOT NULL);
-"""
-DATA_TABLES = ("sample", "slot", "span", "incident", "message", "report", "target")
+""", """
+ALTER TABLE incident ADD COLUMN cid INTEGER;
+ALTER TABLE incident ADD COLUMN noticed REAL;
+ALTER TABLE incident ADD COLUMN cleared REAL;
+CREATE INDEX incident_case ON incident (cid);
+CREATE INDEX incident_news ON incident (id) WHERE cleared IS NULL;
+CREATE TABLE cases (id INTEGER PRIMARY KEY, site INTEGER NOT NULL DEFAULT 0, rid INTEGER, root TEXT NOT NULL, name TEXT NOT NULL, part TEXT NOT NULL, start REAL NOT NULL, end REAL, planned INTEGER NOT NULL DEFAULT 0,
+  cut INTEGER NOT NULL DEFAULT 0, parts TEXT, acked REAL, acked_by TEXT, resolution TEXT, resolved REAL, resolved_by TEXT);
+CREATE INDEX cases_start ON cases (start);
+CREATE UNIQUE INDEX cases_remote ON cases (site, rid);
+CREATE TABLE case_note (id INTEGER PRIMARY KEY, cid INTEGER NOT NULL, time REAL NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL);
+CREATE INDEX case_note_case ON case_note (cid);
+CREATE TABLE notice (id INTEGER PRIMARY KEY, time REAL NOT NULL, last REAL NOT NULL, count INTEGER NOT NULL DEFAULT 1, kind TEXT NOT NULL, severity TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, detail TEXT,
+  site INTEGER NOT NULL DEFAULT 0, device INTEGER, link TEXT, tag TEXT, technical INTEGER NOT NULL DEFAULT 0, acked REAL, acked_by TEXT);
+CREATE INDEX notice_last ON notice (last);
+CREATE TABLE notice_read (notice INTEGER NOT NULL, user TEXT NOT NULL, PRIMARY KEY (notice, user)) WITHOUT ROWID;
+CREATE TABLE warning (id INTEGER PRIMARY KEY, key TEXT NOT NULL, kind TEXT NOT NULL, severity TEXT NOT NULL, basis TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, forecast TEXT, detail TEXT, link TEXT,
+  level INTEGER NOT NULL DEFAULT 0, first REAL NOT NULL, last REAL NOT NULL, ended REAL, dismissed REAL, dismissed_by TEXT);
+CREATE INDEX warning_key ON warning (key, ended);
+CREATE TABLE certificate (key TEXT PRIMARY KEY, name TEXT NOT NULL, expires REAL, issuer TEXT, checked REAL NOT NULL, error TEXT);
+CREATE TABLE port (iface TEXT NOT NULL, time REAL NOT NULL, speed INTEGER, duplex TEXT, errors INTEGER NOT NULL, packets INTEGER NOT NULL, PRIMARY KEY (iface, time)) WITHOUT ROWID;
+CREATE TABLE speed (time REAL PRIMARY KEY, mbit REAL, ms REAL, bytes INTEGER, error TEXT);
+CREATE TABLE device (id INTEGER PRIMARY KEY, name TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', category TEXT NOT NULL, address TEXT NOT NULL DEFAULT '', mac TEXT UNIQUE, ip TEXT, location TEXT NOT NULL DEFAULT '',
+  department TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', important INTEGER NOT NULL DEFAULT 0, tell INTEGER NOT NULL DEFAULT 1, schedule TEXT, state TEXT NOT NULL DEFAULT 'known', source TEXT NOT NULL, created REAL NOT NULL, first REAL, last REAL, checked REAL);
+CREATE TABLE device_log (id INTEGER PRIMARY KEY, device INTEGER NOT NULL, time REAL NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL);
+CREATE INDEX device_log_device ON device_log (device);
+CREATE TABLE site (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, text TEXT NOT NULL DEFAULT '', department TEXT NOT NULL DEFAULT '', key TEXT NOT NULL, created REAL NOT NULL, seen REAL, stamp INTEGER NOT NULL DEFAULT 0, report TEXT);
+CREATE TABLE day (site INTEGER NOT NULL, date TEXT NOT NULL, status TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (site, date)) WITHOUT ROWID;
+CREATE TABLE log (id INTEGER PRIMARY KEY, time REAL NOT NULL, last REAL NOT NULL, count INTEGER NOT NULL, level TEXT NOT NULL, source TEXT NOT NULL, text TEXT NOT NULL);
+"""]
+# What "delete the history" deletes. The devices, the locations and the journal stay.
+DATA_TABLES = ("sample", "slot", "span", "incident", "message", "report", "target", "cases", "case_note", "notice", "notice_read", "warning", "certificate", "port", "speed", "day")
 
 
 class StoreError(UserError):
@@ -86,12 +123,69 @@ class Store:
         try:
             if self.db.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok":
                 raise sqlite3.DatabaseError("malformed")
-            if not self._version():
+            version = self._version()
+            if not version:
                 self.db.execute("PRAGMA auto_vacuum = INCREMENTAL")
-                self.db.executescript("BEGIN;" + TABLES + "PRAGMA user_version = %d; COMMIT;" % SCHEMA)
+            if version < SCHEMA:
+                self._upgrade(version)
         except (sqlite3.Error, StoreError):
             self.db.close()
             raise
+
+    def _upgrade(self, version):
+        """Bring an empty file or one of an older version up to date: completely, or not at all."""
+        if version:
+            self._keep_copy()
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            for step in TABLES[version:]:
+                for sql in step.split(";\n"):
+                    if sql.strip():
+                        self.db.execute(sql)
+            if version == 1:
+                self._old_incidents()
+            self.db.execute("PRAGMA user_version = %d" % SCHEMA)
+            self.db.execute("COMMIT")
+        except sqlite3.Error:
+            if self.db.in_transaction:
+                self.db.execute("ROLLBACK")
+            raise
+
+    def _keep_copy(self):
+        """The upgrade cannot lose anything, but only a copy lets somebody return to the version before."""
+        where = os.path.join(os.path.dirname(self.path), OLD_COPY)
+        if os.path.exists(where) or shutil.disk_usage(os.path.dirname(self.path)).free < 2 * os.path.getsize(self.path) + (20 << 20):
+            return
+        try:
+            self.copy(where)
+        except (OSError, sqlite3.Error):
+            if os.path.exists(where):
+                os.unlink(where)
+
+    def _old_incidents(self):
+        """Interruptions from before there were incidents: each becomes one, together with those that it caused."""
+        rows = [dict(r) for r in self.db.execute("SELECT i.id, i.start, i.end, i.planned, i.cut, i.cause, t.key, t.name, t.kind FROM incident i JOIN target t ON t.id = i.target WHERE i.kind = 'down' ORDER BY i.cause IS NOT NULL, i.start")]
+        roots = []
+        for r in rows:
+            first = next((x for x in roots if r["cause"] == x["key"] and x["start"] - 900 <= r["start"] <= (x["end"] or 9e18) + 900), None)
+            if not first:
+                r["cid"] = self.db.execute("INSERT INTO cases (root, name, part, start, end, planned, cut) VALUES (?, ?, ?, ?, ?, ?, ?)", (r["key"], r["name"], r["kind"], r["start"], r["end"], r["planned"], r["cut"])).lastrowid
+                first = r
+                roots.append(r)
+            else:
+                self.db.execute("UPDATE cases SET start = min(start, ?), end = CASE WHEN end IS NULL OR ? IS NULL THEN NULL ELSE max(end, ?) END WHERE id = ?", (r["start"], r["end"], r["end"], first["cid"]))
+            self.db.execute("UPDATE incident SET cid = ? WHERE id = ?", (first["cid"], r["id"]))
+        self.db.execute("UPDATE incident SET noticed = ifnull(alerted, start), cleared = end WHERE end IS NOT NULL")      # nothing old appears as news
+
+    def copy(self, where):
+        """A complete copy of the file, also while it is in use."""
+        os.close(os.open(where, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
+        out = sqlite3.connect(where)
+        try:
+            with self.lock:
+                self.db.backup(out)
+        finally:
+            out.close()
 
     def _version(self):
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
@@ -210,18 +304,35 @@ class Store:
     def clean_up(self, now, days, max_mb, report_months):
         """Delete what is older than the settings allow; then the oldest part of the rest until the file is small enough."""
         def cut(limit):
+            self._seal(limit)
             self.write(("DELETE FROM slot WHERE start < ?", (limit,)), ("DELETE FROM span WHERE end < ?", (limit,)), ("UPDATE span SET start = ? WHERE start < ?", (limit, limit)),
                        ("DELETE FROM incident WHERE end < ?", (limit,)), ("DELETE FROM sample WHERE time < ?", (max(limit, now - RAW_SECONDS),)))
         cut(now - days * 86400)
-        self.write(("DELETE FROM message WHERE created < ? AND next IS NULL", (now - 30 * 86400,)), ("DELETE FROM report WHERE end < ?", (now - report_months * 30.5 * 86400,)),
+        months, history = now - report_months * 30.5 * 86400, now - days * 86400
+        self.write(("DELETE FROM message WHERE created < ? AND next IS NULL", (now - 30 * 86400,)), ("DELETE FROM report WHERE end < ?", (months,)), ("DELETE FROM cases WHERE end < ?", (min(months, history),)),
+                   ("DELETE FROM case_note WHERE cid NOT IN (SELECT id FROM cases)", ()), ("DELETE FROM day WHERE date < ?", (time.strftime("%Y-%m-%d", time.gmtime(months)),)), ("DELETE FROM warning WHERE ended < ?", (min(months, history),)),
+                   ("DELETE FROM notice WHERE last < ?", (history,)), ("DELETE FROM notice_read WHERE notice NOT IN (SELECT id FROM notice)", ()), ("DELETE FROM port WHERE time < ?", (history,)), ("DELETE FROM speed WHERE time < ?", (history,)),
+                   ("DELETE FROM log WHERE last < ? OR id NOT IN (SELECT id FROM log ORDER BY last DESC LIMIT 300)", (now - 60 * 86400,)),
                    ("DELETE FROM target WHERE removed IS NOT NULL AND id NOT IN (SELECT target FROM span) AND id NOT IN (SELECT target FROM incident)", ()))
         for _ in range(60):
             oldest = self.oldest()
             if self.size() <= max_mb << 20 or not oldest or now - oldest < 86400:
                 break
             cut(oldest + (now - oldest) / 10.0)
+        old = os.path.join(os.path.dirname(self.path), OLD_COPY)
+        if os.path.exists(old) and os.path.getmtime(old) < now - 30 * 86400:
+            os.unlink(old)
         with self.lock:
             self.db.execute("PRAGMA incremental_vacuum").fetchall()
+
+    def _seal(self, limit):
+        """Before the single interruptions of an incident are deleted, write into it what was affected: incidents are kept longer."""
+        for c in self.all("SELECT DISTINCT cid FROM incident WHERE end < ? AND cid IS NOT NULL", limit):
+            self.write(("UPDATE cases SET parts = ? WHERE id = ? AND parts IS NULL", (json.dumps(self.parts(c["cid"])), c["cid"])))
+
+    def parts(self, case):
+        """What belonged to an incident of this installation, the oldest first."""
+        return self.all("SELECT t.key, t.name, t.kind AS part, i.kind, i.start, i.end, i.detail, i.cut FROM incident i JOIN target t ON t.id = i.target WHERE i.cid = ? ORDER BY i.start, i.id", case)
 
     def clear(self):
         """Forget everything that was recorded."""

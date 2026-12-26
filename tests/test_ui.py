@@ -9,7 +9,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from netmedic import profiles, web, workflows  # noqa: E402
+from netmedic import endpoints, profiles, web, workflows  # noqa: E402
 
 FOLDER = os.path.join(ROOT, "netmedic", "webui")
 
@@ -71,7 +71,7 @@ class Page(unittest.TestCase):
             server = f.read()
         for s in JS.values():
             for path in re.findall(r'["`](/api/\w+)', s):
-                self.assertTrue('"%s' % path in server or path in ("/api/services", "/api/accounts"), path)
+                self.assertTrue('"%s' % path in server or path in ("/api/services", "/api/accounts") or path[5:] in endpoints.ROUTES, path)
 
     def test_text_is_readable(self):
         """WCAG AA: 4.5 to 1 for text, 3 to 1 for the edges of input fields; for both themes."""

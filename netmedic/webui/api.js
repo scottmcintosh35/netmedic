@@ -115,6 +115,23 @@ export function table(headers, rows, props = {}) {
   return h("div", {class: "scroll", tabIndex: 0, role: "region", "aria-label": props.label || "Table"}, h("table", {class: "cardlike " + (props.class || "")}, headers && h("thead", null, h("tr", null, headers.map(x => h("th", {scope: "col", class: x.num ? "num" : null}, x.text ?? x)))),
     h("tbody", null, rows.map(r => h("tr", null, r.map((c, i) => c instanceof HTMLTableCellElement ? c : h("td", {"data-label": headers ? headers[i].text ?? headers[i] : null, class: headers && headers[i].num ? "num" : null}, c instanceof Node || Array.isArray(c) ? c : String(c ?? "–"))))))));
 }
+/** Put new content into a box that redraws itself, and leave the keyboard where it was. */
+export function redraw(box, ...kids) {
+  const all = () => [...box.querySelectorAll("a, button, input, select, summary, textarea")], at = box.contains(document.activeElement) ? all().indexOf(document.activeElement) : -1;
+  box.replaceChildren(...kids.flat(3).filter(k => k !== null && k !== undefined && k !== false && k !== ""));
+  if (at >= 0) { const e = all()[at]; if (e) e.focus({preventScroll: true}); }
+}
+/** The pages about the monitoring belong together. */
+export const monitorTabs = here => h("nav", {class: "tabs", "aria-label": "Monitoring"}, [["monitor", "Now"], ["incidents", "Incidents"], ["warnings", "Early warnings"], ["calendar", "Calendar"], ["changes", "What changed?"]].map(([p, t]) => h("a", {href: "#/" + p, "aria-current": p === here ? "page" : null}, t)));
+// Fields of a form: each gives [the element, the element with its label and help].
+export const input = (id, label, value, help, props = {}) => { const e = h(props.rows ? "textarea" : "input", {id, value, autocomplete: "off", spellcheck: false, "aria-describedby": help ? id + "-help" : null, ...props}); return [e, h("div", {class: "field"}, h("label", {htmlFor: id}, label), e, help && h("small", {id: id + "-help"}, help))]; };
+export const choose = (id, label, options, now, help) => { const e = h("select", {id, "aria-describedby": help ? id + "-help" : null}, options.map(([v, t]) => h("option", {value: v, selected: v === now}, t))); return [e, h("div", {class: "field"}, h("label", {htmlFor: id}, label), e, help && h("small", {id: id + "-help"}, help))]; };
+export const check = (id, label, on, help) => { const e = h("input", {type: "checkbox", id, checked: on, "aria-describedby": help ? id + "-help" : null}); return [e, h("div", {class: "check"}, e, h("label", {htmlFor: id}, label), help && h("small", {id: id + "-help"}, help))]; };
+/** A day such as 2027-01-15 in words. */
+export const dayText = (date, options = {weekday: "long", day: "numeric", month: "long", year: "numeric"}) => { const [y, m, d] = date.split("-").map(Number); return new Date(y, m - 1, d || 1).toLocaleDateString(undefined, options); };
+export const queryText = values => { const q = new URLSearchParams(Object.entries(values).filter(([, v]) => v !== "" && v !== null && v !== undefined && v !== 0 && v !== false)).toString(); return q ? "?" + q : ""; };
+/** Earlier and later pages of a long list. */
+export const pager = (d, go) => d.pages > 1 ? h("div", {class: "row"}, h("button", {type: "button", disabled: d.page < 1, onclick: () => go(d.page - 1)}, "Newer"), h("span", {class: "dim"}, `Page ${d.page + 1} of ${d.pages}`), h("button", {type: "button", disabled: d.page + 1 >= d.pages, onclick: () => go(d.page + 1)}, "Older")) : null;
 export async function solve(request) {
   const job = await api("/api/solve", {body: request});
   location.hash = "#/job/" + job.id + (request.then ? "?then=" + request.then : "");

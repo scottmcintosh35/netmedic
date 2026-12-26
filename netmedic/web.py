@@ -27,15 +27,17 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import dns, guide, kernel, permissions, profiles, reports, results, settings, summaries, workflows
+from . import dns, early, endpoints, guide, kernel, permissions, profiles, reports, results, settings, summaries, workflows
+from .backup import Backups
 from .baselines import Baselines
 from .core import VERSION, UserError, ui
 from .history import History
 from .monitoring import PERIODS, Monitor
 from .permissions import ADMINISTRATOR, MAIN, STANDARD, allowed
 from .privacy import HIDDEN, display_target, safe_text, safe_values
+from .wizard import Wizard
 
-SCRIPTS = ["app", "api", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching"]
+SCRIPTS = ["app", "api", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "sites", "system", "setup"]
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
 ASSETS.update({"/%s.js" % n: (n + ".js", "text/javascript; charset=utf-8") for n in SCRIPTS})
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
@@ -313,9 +315,10 @@ class App:
 
     def __init__(self, password, data, secure=False):
         self.password = hashlib.sha256(password.encode()).digest()
-        self.data, self.folder, self.secure = data, os.path.join(data, "files"), secure
-        os.makedirs(self.folder, mode=0o700, exist_ok=True)
+        self.data, self.folder, self.secure, self.fingerprint = data, os.path.join(data, "files"), secure, ""         # fingerprint: SHA-256 of the own certificate
+        self.wizard = Wizard(data)                     # looks at the folder before anything else is made there
         os.environ["XDG_STATE_HOME"] = data            # snapshots of the child processes go here too
+        os.makedirs(self.folder, mode=0o700, exist_ok=True)
         os.environ["NETMEDIC_DATA"] = data             # and they read the settings and saved services here
         self.sessions, self.failures, self.jobs = {}, {}, {}
         self.lock = threading.Lock()
@@ -324,11 +327,28 @@ class App:
         self.accounts, self.history = permissions.Accounts(data), History(data)
         self.monitor, self.baselines = Monitor(data), Baselines(data)
         self.comparing, self.compared = threading.Lock(), (None, 0.0, None)
+        self._load_runs()
+        self.clean_up()
+        self.backups = Backups(self)
+        self.monitor.chores.append(self.backups.tick)
+
+    def _load_runs(self):
         for d in self.history.load():
-            job = self._restore(d)
+            job = d["id"] not in self.jobs and self._restore(d)
             if job:
                 self.jobs[job.id] = job
-        self.clean_up()
+
+    def reload(self):
+        """Files were replaced by a restore: read them again."""
+        self.commands = describe_commands()
+        self.favorites = self._load_favorites()
+        stored = {d["id"] for d in self.history.load()}
+        with self.lock:
+            for key in [k for k, j in self.jobs.items() if j.ended and k not in stored]:
+                del self.jobs[key]
+        self._load_runs()
+        self.compared, self.monitor.cleaned = (None, 0.0, None), 0.0
+        self.monitor.refresh()
 
     def _restore(self, d):
         """A run from before the start of this server. One that never ended was interrupted: its result is incomplete."""
@@ -633,7 +653,7 @@ class App:
                     c["value"] = "Offline mode"
         server = card("host", "NetMedic server", stage("host", whole))       # no card of its own, but its warnings must not get lost
         server = server if server["status"] in ("attention", "problem") else None
-        watch = self.watching()
+        watch = self.watching(technical)
         known = [c["status"] for c in cards] + ([server["status"]] if server else []) + watch.pop("services", [])
         overall = next((x for x in ("problem", "attention", "healthy") if x in known), "untested")
         scored = next((j for j in fresh if (j.result.get("health") or {}).get("score") is not None), None)
@@ -644,14 +664,14 @@ class App:
                "running": [j.summary(technical) for j in self.jobs.values() if not j.ended and mine(j)], "offline": s["offline"], "monitor": watch}
         return out if technical else safe_values(out)
 
-    def watching(self):
+    def watching(self, technical=True):
         """One line about the monitoring for the home page."""
         m = self.monitor
         with m.lock:
-            if not m.running:
+            if not m.on:
                 return {"on": False, "problem": m.problem if settings.current()["monitor"] else None}
             status, headline, text = m.overall()
-            return {"on": True, "status": status, "headline": headline, "text": text, "problem": m.problem, "services": [t.state() for t in m.targets.values() if t.service and (t.down or t.slow)]}
+            return {"on": True, "status": status, "headline": headline, "text": text, "problem": m.problem, "warnings": early.standing(m.store, technical), "services": [t.state() for t in m.targets.values() if t.kind in ("service", "device") and (t.down or t.slow)]}
 
     def compare(self, who, key):
         """What changed since a baseline. One comparison at a time, and its result serves everybody who asks within ten seconds."""
@@ -668,7 +688,7 @@ class App:
         """What the page needs to know once after signing in."""
         s = settings.current()
         return {"name": who["name"], "role": who["role"], "role_text": next(r[1] for r in permissions.ROLES if r[0] == who["role"]), "can": [k for k in permissions.NEEDS if allowed(who["role"], k)], "version": VERSION,
-                "host": socket.gethostname(), "settings": {k: s[k] for k in ("mode", "theme", "timezone", "time_format", "duration", "offline", "website_access", "redact_reports", "score")},
+                "host": socket.gethostname(), "site_name": s["site_name"], "setup": self.wizard.state if allowed(who["role"], "setup") else None, "locations": len(self.monitor.names()) - 1, "settings": {k: s[k] for k in ("mode", "theme", "timezone", "time_format", "duration", "offline", "website_access", "redact_reports", "score")},
                 "workflows": workflows.WORKFLOWS, "services": sorted((profiles.public(x) for x in self.services().values()), key=lambda x: (x["category"].lower(), x["name"].lower())), "statuses": results.STATUS}
 
     def report(self, who, job, query):
@@ -721,6 +741,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     server_version, sys_version = "netmedic", ""
     timeout = 30
     app = None
+    reply = Reply
 
     def log_message(self, fmt, *args):
         pass
@@ -757,9 +778,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise Reply(413, {"error": "that is too large (limit %d MB)" % (limit >> 20 or 1)})
         return int(length)
 
-    def _request_json(self):
+    def _request_json(self, limit=65536):
         try:
-            data = json.loads(self.rfile.read(self._body(65536)).decode())
+            data = json.loads(self.rfile.read(self._body(limit)).decode())
             if not isinstance(data, dict):
                 raise ValueError
             return data
@@ -802,6 +823,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise Reply(429, {"error": "Too many attempts. Try again in %d seconds." % result})
             cookie = "netmedic_session=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d%s" % (result, 7 * 86400, "; Secure" if app.secure else "")
             return self._json({"ok": True}, extra=(("Set-Cookie", cookie),))
+        if self.command == "POST" and path == "/api/sites/report":
+            return endpoints.site_report(self, app)        # another NetMedic: its signature is checked there
         who = app.who(self._token())
         if get and path == "/api/session":                 # the only thing told to strangers: is a name needed to sign in?
             return self._json(app.about(who) if who else {"accounts": bool(app.accounts.all)})
@@ -920,7 +943,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not FILE_NAME.match(name):
                 raise Reply(400, {"error": "File names may only contain letters, digits, dot, dash and underscore"})
             return self._file(name)
-        raise Reply(404, {"error": "not found"})
+        answer = endpoints.route(self, app, who, path, query)
+        if answer is endpoints.MISSING:
+            raise Reply(404, {"error": "not found"})
+        return self._json(answer) if answer is not None else None
 
     def _period(self, query):
         period = query.get("period", ["24h"])[0]
@@ -935,14 +961,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise UserError(self.app.monitor.problem or "there is no monitoring history")
         if not key:
             return self._json(summaries.listing(store, now))
-        r = summaries.render(summaries.load(store, key, now), technical)
+        self.send_report(summaries.render(summaries.load(store, key, now), technical), form, query.get("download") == ["1"])
+
+    def send_file(self, name, kind, body):
+        """Something made for a download."""
+        self._head(200, kind, len(body), (("Content-Disposition", 'attachment; filename="%s"' % name),))
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def send_path(self, path):
+        """A file from the disk, as a download."""
+        with open(path, "rb") as f:
+            self._head(200, "application/octet-stream", os.fstat(f.fileno()).st_size, (("Content-Disposition", 'attachment; filename="%s"' % os.path.basename(path)),))
+            if self.command != "HEAD":
+                shutil.copyfileobj(f, self.wfile)
+
+    def send_report(self, r, form, download):
+        """A report as JSON, text or a page."""
         kind, body, name = {"json": ("application/json", lambda: json.dumps(r, default=str), ".json"), "text": ("text/plain; charset=utf-8", lambda: reports.as_text(r), ".txt"),
                             "html": ("text/html; charset=utf-8", lambda: reports.as_html(r), ".html")}.get(form) or (None, None, None)
         if not kind:
             raise UserError("bad request")
         data = body().encode()
         extra = (("Content-Security-Policy", reports.CSP),) if form == "html" else ()
-        self._head(200, kind, len(data), extra + ((("Content-Disposition", 'attachment; filename="%s%s"' % (r["id"], name)),) if query.get("download") == ["1"] else ()))
+        self._head(200, kind, len(data), extra + ((("Content-Disposition", 'attachment; filename="%s%s"' % (r["id"], name)),) if download else ()))
         if self.command != "HEAD":
             self.wfile.write(data)
 
@@ -1149,6 +1191,10 @@ def cmd_web(args):
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(cert, key or None)
         Handler.app = App(password, data, bool(context))
+        if cert:
+            with open(cert, encoding="ascii", errors="replace") as f:
+                first = re.search(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", f.read(), re.S)
+            Handler.app.fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(first.group())).hexdigest() if first else ""
     except OSError as e:
         raise UserError("cannot start: %s" % e)
     try:

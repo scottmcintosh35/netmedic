@@ -18,7 +18,8 @@ export function homePage(main) {
   // The rest appears together with the status, so that nothing moves under a finger; with a slow connection it does not wait.
   const rest = h("div", {class: "stack", hidden: true}), show = () => { rest.hidden = false; };
   setTimeout(show, 1500);
-  main.append(h("h1", {class: "offscreen"}, "Home"), banner(state.me.host), error, summary, rest);
+  const unfinished = ["open", "later"].includes(state.me.setup) && h("p", {class: "hint row spread"}, h("span", null, "NetMedic is not completely set up yet."), h("span", {class: "row"}, h("a", {href: "#/setup"}, "Continue the setup"), h("button", {type: "button", class: "quiet", onclick: async ev => { const p = ev.currentTarget.closest("p"); try { await api("/api/setup", {body: {state: "done"}}); state.me.setup = "done"; p.remove(); } catch (e) { error.textContent = e.message; } }}, "Do not remind me")));
+  main.append(...[h("h1", {class: "offscreen"}, "Home"), banner(state.me.host), unfinished, error, summary, rest].filter(Boolean));
   if (tech) rest.append(parts, extra);
   else rest.append(h("section", null, h("div", {class: "sectionhead"}, h("h2", {class: "big"}, "What problem are you experiencing?"), h("p", {class: "dim"}, "Choose the one that fits best.")), problemCards()), parts);
   let detailsOpen = false;
