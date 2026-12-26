@@ -3,11 +3,12 @@
 web.py has checked who asks before anything here runs. Each function gets a Call, checks the role that the action needs,
 and returns what is sent as JSON; None means that it has answered already, and MISSING that the address does not exist.
 """
+import os
 import re
 import time
 from urllib.parse import unquote
 
-from . import daybook, devices, early, incidents, notices, settings, sites
+from . import backup, daybook, devices, early, incidents, notices, settings, sites
 from .core import UserError
 from .permissions import allowed
 
@@ -212,7 +213,38 @@ def site_report(handler, app):
     handler.wfile.write(got[0])
 
 
-ROUTES = {"incidents": _incidents, "notices": _notices, "warnings": _warnings, "devices": _devices, "calendar": _calendar, "sites": _sites}
+def _backup(c, rest):
+    c.need("backup")
+    job, m = c.app.backups, re.match(r"^/files/([\w.-]{1,80})$", rest)
+    if c.method == "GET" and not rest:
+        return job.view()
+    if c.method == "POST" and not rest:
+        r = c.body()
+        if set(r) - {"history", "private", "password"} or not all(isinstance(r.get(k, False), bool) for k in ("history", "private")):
+            raise UserError("bad request")
+        name = job.make("manual", r.get("history", False), r.get("private", False), r.get("password") or None)
+        return dict(job.view(), made=name)
+    if c.method == "POST" and rest == "/upload":
+        name = job.upload(c.handler.rfile, c.handler._body(backup.MAX_TOTAL))
+        return dict(job.view(), made=name)
+    if c.method == "POST" and rest in ("/check", "/restore"):
+        r = c.body()
+        if rest == "/check":
+            return job.preview(r.get("name"), r.get("password") or None)
+        done = job.restore(r.get("name"), r.get("parts"), r.get("password") or None, c.who["name"])
+        return dict(job.view(), restored=done)
+    if m and c.method == "GET":
+        path = job.path(m.group(1))
+        if m.group(1).startswith("netmedic-safety-"):
+            raise c.handler.reply(409, {"error": "A safety backup contains passwords and stays on the server. Make a backup by hand to download one."})
+        return c.handler.send_path(path)
+    if m and c.method == "DELETE":
+        os.unlink(job.path(m.group(1)))
+        return job.view()
+    return MISSING
+
+
+ROUTES = {"incidents": _incidents, "notices": _notices, "warnings": _warnings, "devices": _devices, "calendar": _calendar, "sites": _sites, "backup": _backup}
 
 
 def route(handler, app, who, path, query):

@@ -21,7 +21,7 @@ from .core import UserError
 from .early import Early
 from .sites import Sites
 from .parts import BASIC, ORDER, plain
-from .store import Store, StoreError
+from .store import FILE, Store, StoreError
 
 # key: (label, length, seconds per point of a graph; 0 = every single test)
 PERIODS = {"1h": ("1 hour", 3600, 0), "24h": ("24 hours", 86400, 300), "7d": ("7 days", 7 * 86400, 1800), "30d": ("30 days", 30 * 86400, 7200), "90d": ("90 days", 90 * 86400, 21600)}
@@ -130,6 +130,7 @@ class Monitor:
         self.targets, self.running, self.problem, self.store, self.held = {}, False, None, None, None
         self.side = None                                   # threads for slow work, so that the tests never wait for it
         self.basic, self.pool, self.synced, self.cleaned, self.stopping, self.thread = None, None, 0.0, 0.0, False, None
+        self.chores = []                                   # what else has to be looked at every few seconds: called with (settings, now)
         self.beat, self.tested, self.told = None, None, 0.0       # when the loop last went round, and when a test last ended
         self.on, self.alerts, self.early = False, Alerts(data), Early(self)          # on: the network of this installation is watched
         self.devices, self.sites = devices.Devices(self), Sites(self)
@@ -185,6 +186,19 @@ class Monitor:
                 pass
             except StoreError as e:
                 self.failed(e)
+
+    def swap(self, path):
+        """Another history file takes the place of the present one."""
+        with self.lock:
+            where = os.path.join(self.data, FILE)
+            if self.store:
+                self.store.close()
+            os.replace(path, where)
+            self.targets, self.running, self.on = {}, False, False
+            self.open_store()
+            self.refresh()
+            if not self.store:
+                raise UserError(self.problem)
 
     def failed(self, e):
         """The history cannot be written: say so on the pages, and note it once."""
@@ -271,6 +285,8 @@ class Monitor:
     def tick(self):
         """Start what is due. Returns the seconds to sleep."""
         s, now, mono = settings.current(), time.time(), time.monotonic()
+        for chore in self.chores:
+            chore(s, now)
         with self.lock:
             if not self.synced or mono - self.synced > 10:
                 self.synced = mono

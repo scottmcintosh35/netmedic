@@ -171,7 +171,12 @@ class Sites:
     def __init__(self, monitor):
         self.monitor, self.path = monitor, os.path.join(monitor.data, "reporting.json")
         self.since, self.refused = time.time(), 0.0        # nobody could reach this NetMedic before it was started
-        self.last, self.tried, self.error, self.full, self.due, self.busy = None, None, None, 0.0, 0.0, False
+        self.busy = False
+        self.load()
+
+    def load(self):
+        """Read to whom this installation reports."""
+        self.last, self.tried, self.error, self.full, self.due = None, None, None, 0.0, 0.0
         self.reporting, self.damaged = dict(KEPT), False
         try:
             with open(self.path, encoding="utf-8") as f:

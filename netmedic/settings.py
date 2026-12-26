@@ -19,7 +19,7 @@ EARLY = [("certificates", "Certificates of saved websites that expire soon"), ("
 PARTS = [("gateway", "Router"), ("internet", "Internet"), ("dns", "Name lookup"), ("services", "Saved services"), ("devices", "Important devices")]
 
 GROUPS = [("general", "General"), ("diagnostics", "Diagnostics"), ("limits", "Thresholds"), ("privacy", "Privacy"),
-          ("monitoring", "Monitoring"), ("early", "Early warnings"), ("devices", "Devices"), ("sites", "Locations"), ("storage", "How long the history is kept"), ("alerts", "When to send a message"),
+          ("monitoring", "Monitoring"), ("early", "Early warnings"), ("devices", "Devices"), ("sites", "Locations"), ("storage", "How long the history is kept"), ("backup", "Backups by schedule"), ("alerts", "When to send a message"),
           ("quiet", "Quiet hours"), ("digest", "Summaries")]
 # (group, key, kind, default, label, help, choices or (lowest, highest))
 SCHEMA = [
@@ -83,6 +83,10 @@ SCHEMA = [
     ("storage", "monitor_days", "number", 90, "Keep the history for (days)", "Every single test is kept for 2 days, and quarter-hour values after that.", (7, 1100)),
     ("storage", "monitor_max_mb", "number", 200, "Size of the history at most (MB)", "If it grows larger, the oldest part is deleted.", (10, 5000)),
     ("storage", "report_months", "number", 24, "Keep weekly and monthly reports for (months)", "", (1, 120)),
+    ("backup", "backup_every", "choice", 0, "Make a backup by itself", "Without passwords. It is kept on this server; copy it elsewhere from time to time, or put the folder for backups on another disk.", [(0, "Never"), (1, "Every day"), (7, "Every week, on Monday")]),
+    ("backup", "backup_time", "time", "02:30", "At", "", None),
+    ("backup", "backup_history", "flag", False, "With the monitoring history", "The backup becomes much larger.", None),
+    ("backup", "backup_keep", "number", 14, "How many of them are kept", "The oldest are deleted. Backups that you make by hand stay.", (1, 365)),
     ("alerts", "alert_down", "flag", True, "When something stops working", "", None),
     ("alerts", "alert_slow", "flag", False, "When a connection is slow or loses data", "", None),
     ("alerts", "alert_recovery", "flag", True, "When it works again", "Only for problems that a message was sent about.", None),

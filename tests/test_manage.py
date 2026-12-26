@@ -2,6 +2,7 @@
 """Incidents, notifications, early warnings, devices, locations, backups and the calendar, without a network."""
 import hashlib
 import http.server
+import io
 import json
 import os
 import re
@@ -14,10 +15,11 @@ import tempfile
 import threading
 import time
 import unittest
+import zipfile
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from netmedic import daybook, devices, early, health, incidents, journal, localtime, monitoring, notices, profiles, reports, settings, sites, store, summaries, web  # noqa: E402
+from netmedic import alerts, backup, daybook, devices, early, health, incidents, journal, localtime, monitoring, notices, profiles, reports, settings, sites, store, summaries, web  # noqa: E402
 from netmedic.core import UserError  # noqa: E402
 from test_monitor import BAD, GOOD, START, Base  # noqa: E402
 
@@ -1139,6 +1141,266 @@ class Score(unittest.TestCase):
         self.assertEqual((r["score"], r["deductions"][0]["why"]), (77, "Printer does not answer"))                    # a printer is no reason for a limit
         r = score(self.part("gateway"), self.part("internet", "healthy", 99.0))
         self.assertEqual((r["score"], r["deductions"][0]["why"], r["untested"]), (88, "X was available for 99.00% of the last 24 hours", ["Name lookup", "Websites and services", "Important devices"]))
+
+
+class Backup(Base):
+    config = {"timezone": "Europe/Berlin", "monitor": False}
+    PASSWORD = "a password for the file"
+
+    def setUp(self):
+        super().setUp()
+        self.app = self.start()
+
+    def start(self):
+        app = web.App("a long password", self.dir)
+        self.addCleanup(self.close, app.monitor)
+        return app
+
+    def fill(self):
+        """Something of everything that people enter."""
+        app, store = self.app, self.app.monitor.store
+        self.set(site_name="Main office", monitor_interval=300)
+        profiles.save(self.dir, {"name": "Shop", "type": "website", "address": "https://shop.example.com/"})
+        devices.save(store, {"name": "Printer", "address": "192.0.2.50", "mac": "00:1a:2b:00:00:01", "schedule": {"days": [0], "from": "08:00", "to": "18:00"}}, now=START)
+        devices.add_log(store, 1, "Ann", {"text": "New toner"}, START)
+        app.monitor.sites.add({"name": "Berlin"}, START)
+        app.accounts.save("Ann", "technician", "ann long password")
+        app.star("ping", {}, True)
+        app.monitor.alerts._save(email=dict(alerts.EMAIL, on=True, host="mail.example.com", user="u", password="mail-secret", sender="a@example.com", to=["b@example.com"]), webhook=dict(alerts.WEBHOOK, on=True, url="https://hooks.example.com/token-secret", secret="hook-secret"),
+                                 windows=[dict(alerts.clean_window({"name": "Update", "repeat": "daily", "start": "03:00", "minutes": 30}), id="ab")])
+        os.makedirs(app.baselines.folder, exist_ok=True)
+        settings.write_json(os.path.join(app.baselines.folder, "0123456789ab.json"), {"id": "0123456789ab", "name": "Good", "created": START, "author": "Ann", "healthy": True, "problems": [], "config": {}, "measured": {"parts": {}, "services": {}}})
+        settings.write_json(os.path.join(app.history.folder, "0" * 16 + ".json"), {"id": "0" * 16, "title": "ping", "command": "ping", "started": START, "ended": START + 1, "code": 0, "owner": "Ann"})
+
+    def state(self):
+        s = self.app.backups.collect(True, True)
+        s["history"] = sorted(s["history"])
+        return json.loads(json.dumps(s))
+
+    def bytes_of(self, path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    def content(self, name, password=None):
+        """Everything in a backup as one text."""
+        data = self.bytes_of(self.app.backups.path(name))
+        with zipfile.ZipFile(io.BytesIO(backup.unseal(data, password) if password else data)) as z:
+            return b"\n".join(z.read(n) for n in z.namelist())
+
+    def test_there_and_back(self):
+        self.fill()
+        before, b = self.state(), self.app.backups
+        name = b.make()
+        text, key = self.content(name), before["sites"]["sites.json"][0]["key"]
+        for secret in (b"mail-secret", b"token-secret", b"hook-secret", key.encode(), before["accounts"]["accounts.json"][0]["hash"].encode(), b"a long password"):
+            self.assertNotIn(secret, text)
+        self.assertIn(b"New toner", text)
+        self.assertEqual(os.stat(b.path(name)).st_mode & 0o777, 0o600)
+        self.assertEqual([r["changes"] for r in b.preview(name)["parts"]], [[]] * 8)                             # nothing has changed yet
+        store = self.app.monitor.store
+        self.set(site_name="Elsewhere")
+        profiles.delete(self.dir, next(iter(profiles.load(self.dir))))
+        devices.save(store, {"name": "Scanner", "address": "192.0.2.50"}, 1)
+        devices.save(store, {"name": "UPS"})
+        self.app.monitor.sites.change(1, {"name": "Bonn"})
+        self.app.accounts.save("Ann", "standard")
+        self.app.accounts.save("Eve", "administrator", "eve long password")
+        self.app.star("ping", {}, False)
+        self.app.monitor.alerts._save(windows=[], webhook=dict(alerts.WEBHOOK))
+        self.app.baselines.delete("0123456789ab")
+        changed = self.state()
+        p = {r["part"]: r for r in b.preview(name)["parts"]}
+        self.assertEqual(p["settings"]["changes"], ["Name of this installation: Main office, now Elsewhere"])
+        self.assertEqual((p["services"]["changes"], p["devices"]["changes"], p["sites"]["changes"]), (["Added: Shop"], ["Changed: Printer", "Removed: UPS"], ["Changed: Berlin"]))
+        self.assertEqual((p["accounts"]["changes"], p["baselines"]["changes"]), (["Changed: Ann", "Removed: Eve"], ["Added: Good"]))
+        self.assertEqual((p["alerts"]["changes"], len(p["alerts"]["warnings"])), (["Added: maintenance window Update"], 1))              # and that the webhook stays off
+        self.assertEqual(self.state(), changed)                                            # looking changes nothing
+        done = b.restore(name, [k for k, _ in backup.PARTS if k != "history"], None, "Ada")
+        after = self.state()
+        self.assertEqual({k: v for k, v in after.items() if k not in ("alerts", "history")}, {k: v for k, v in before.items() if k not in ("alerts", "history")})
+        self.assertEqual((after["alerts"]["alerts.json"]["email"], after["alerts"]["alerts.json"]["webhook"]["on"]), (before["alerts"]["alerts.json"]["email"], False))                      # the webhook address is not known any more
+        self.assertEqual([n["title"] for n in store.all("SELECT * FROM notice")], ["A backup was restored"])
+        b.restore(done["safety"], [k for k, _ in backup.PARTS if k != "history"], None, "Ada")                  # and everything back, passwords included
+        self.assertEqual(self.state(), changed)
+        self.assertEqual(self.start().monitor.alerts.email["password"], "mail-secret")
+
+    def test_only_some_parts(self):
+        self.fill()
+        name = self.app.backups.make()
+        self.set(site_name="Elsewhere")
+        devices.delete(self.app.monitor.store, 1)
+        self.app.backups.restore(name, ["devices"], None, "Ada")
+        self.assertEqual((settings.current()["site_name"], self.app.monitor.store.one("SELECT name FROM device")["name"]), ("Elsewhere", "Printer"))
+        for bad in ([], ["history"], ["nonsense"], "devices", None):
+            self.assertRaises(UserError, self.app.backups.restore, name, bad, None, "Ada")
+        self.assertRaises(UserError, self.app.backups.restore, "../x.zip", ["devices"], None, "Ada")
+
+    def test_the_history(self):
+        self.set(monitor=True)
+        m = self.app.monitor
+        with mock.patch.object(m, "_test"):
+            m.sync(settings.current(), START)
+        self.feed(m, "gateway", "++---+++")
+        m.sites.add({"name": "Berlin"}, START)
+        m.alerts.webhook = dict(alerts.WEBHOOK, on=True, url="http://127.0.0.1:9/")
+        m.alerts.queue("problem", "Old message", "x", START)
+        key, name = m.store.one("SELECT key FROM site")["key"], self.app.backups.make(history=True)
+        with zipfile.ZipFile(self.app.backups.path(name)) as z:
+            self.assertNotIn(key.encode(), z.read("history/monitor.db"))
+        self.feed(m, "gateway", "---+++", START + 9000)
+        devices.save(m.store, {"name": "New one"})
+        p = next(r for r in self.app.backups.preview(name)["parts"] if r["part"] == "history")
+        self.assertIn("from 15 Jan 2027 to 15 Jan 2027", p["changes"][0])
+        self.app.backups.restore(name, ["history"], None, "Ada")
+        self.assertEqual([m.store.one("SELECT count(*) AS n FROM " + t)["n"] for t in ("sample", "cases", "device", "site")], [8, 1, 1, 1])                                                # the devices are a part of their own
+        self.assertEqual((m.store.one("SELECT key FROM site")["key"], m.store.one("SELECT next FROM message")["next"]), (key, None))              # no old message is sent again
+        with mock.patch.object(m, "_test"):
+            m.sync(settings.current(), START + 20000)
+        self.feed(m, "gateway", "+++", START + 20000)
+        self.assertEqual(m.store.one("SELECT count(*) AS n FROM sample")["n"], 11)
+        self.app.backups.restore(next(x["name"] for x in self.app.backups.list() if x["kind"] == "safety"), ["history"], None, "Ada")
+        self.assertEqual(m.store.one("SELECT count(*) AS n FROM cases")["n"], 2)
+
+    def forge(self, name, change=None, files=None, drop=()):
+        """A copy of a backup with something different in it, and a list of contents that fits."""
+        where = os.path.join(self.app.backups.folder, "netmedic-upload-20270101-0000%02d.zip" % len(os.listdir(self.app.backups.folder)))
+        with zipfile.ZipFile(self.app.backups.path(name)) as z:
+            all_files = {n: z.read(n) for n in z.namelist() if n not in drop}
+        m = json.loads(all_files.pop("manifest.json").decode())
+        for n, data in (files or {}).items():
+            all_files[n] = data if isinstance(data, bytes) else json.dumps(data).encode()
+        m["files"] = {n: {"size": len(d), "sha256": hashlib.sha256(d).hexdigest()} for n, d in all_files.items()}
+        if change:
+            change(m)
+        with zipfile.ZipFile(where, "w") as z:
+            for n, d in dict(all_files, **{"manifest.json": json.dumps(m).encode()}).items():
+                z.writestr(n, d)
+        return os.path.basename(where)
+
+    def refused(self, name, words, **more):
+        with self.assertRaises(UserError) as e:
+            self.app.backups.preview(name, **more)
+        self.assertIn(words, str(e.exception))
+
+    def test_damaged_and_strange_files(self):
+        self.fill()
+        b, before = self.app.backups, self.state()
+        name = b.make()
+        self.assertEqual(len(b.preview(self.forge(name))["parts"]), 8)
+        data = self.bytes_of(b.path(name))
+        where = os.path.join(b.folder, "netmedic-upload-20260101-000000.zip")
+        for bad in (data[:len(data) // 2], b"", b"PK\x03\x04 nothing", data[:200] + bytes([data[200] ^ 1]) + data[201:]):
+            with open(where, "wb") as f:
+                f.write(bad)
+            self.assertRaises(UserError, b.preview, os.path.basename(where))
+        self.refused(self.forge(name, lambda m: m["files"]["settings.json"].update(sha256="0" * 64)), "settings.json is not as it was")
+        self.refused(self.forge(name, lambda m: m.update(format=2, version="9.0")), "NetMedic 9.0, which is newer")
+        self.refused(self.forge(name, lambda m: m["files"].pop("settings.json")), "not complete")
+        self.refused(self.forge(name, lambda m: m.update(program="x")), "not a backup of NetMedic")
+        for strange in ("../../etc/passwd", "/etc/passwd", "password", "baselines/../x.json", "history/runs/x.json", "SETTINGS.json"):
+            self.refused(self.forge(name, files={strange: {}}), "does not belong there")
+        for n, value in (("settings.json", {"monitor_interval": -5}), ("settings.json", []), ("services.json", [{"id": "x"}]), ("services.json", [{"id": "0123456789ab", "name": "x", "type": "website", "address": "file:///etc/passwd"}]), ("accounts.json", [{"name": "administrator", "role": "administrator"}]),
+                         ("accounts.json", [{"name": "x", "role": "root"}]), ("accounts.json", [{"name": "x", "role": "standard", "hash": "0", "salt": "0", "rounds": 1}]), ("devices.json", {"devices": [{"id": 1}], "log": []}), ("sites.json", [{"id": 1, "name": "", "text": "", "department": "", "created": 1}]), ("alerts.json", {"email": 5}),
+                         ("alerts.json", {"webhook": {"on": True, "url": "file:///x"}}), ("baselines/0123456789ab.json", {"id": "other"}), ("favorites.json", {"a": 1})):
+            self.refused(self.forge(name, files={n: value}), "is not valid")
+        strange = b.preview(self.forge(name, files={"settings.json": {"from_the_future": 1}}))
+        self.assertIn("from_the_future", strange["notes"][0])
+        with mock.patch.object(backup, "MAX_JSON", 50):
+            self.refused(name, "too large")
+        self.assertEqual(self.state(), before)
+        self.assertEqual([n for n in os.listdir(b.folder) if not backup.NAME.match(n)], [])                     # no temporary files are left
+
+    def test_the_history_of_other_versions(self):
+        b = self.app.backups
+        name, folder = b.make(history=True), tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        old_file(folder)
+        data = self.bytes_of(os.path.join(folder, "monitor.db"))
+        older = self.forge(name, lambda m: m.update(schema=1), {"history/monitor.db": data})
+        self.assertIn("15 Jan 2027", next(r for r in b.preview(older)["parts"] if r["part"] == "history")["changes"][0])
+        b.restore(older, ["history"], None, "Ada")
+        self.assertEqual(self.app.monitor.store.one("SELECT count(*) AS n FROM cases")["n"], 2)
+        self.refused(self.forge(name, lambda m: m.update(schema=99)), "newer NetMedic")
+        self.refused(self.forge(name, files={"history/monitor.db": b"no database"}), "damaged")
+
+    def test_a_restore_that_fails_is_undone(self):
+        self.fill()
+        name = self.app.backups.make()
+        self.set(site_name="Elsewhere")
+        devices.save(self.app.monitor.store, {"name": "UPS"})
+        before, real, calls = self.state(), profiles._store, []
+
+        def once(*a):
+            calls.append(1)
+            if len(calls) == 1:
+                raise UserError("the disk is full")
+            return real(*a)
+        with mock.patch.object(backup.profiles, "_store", once), self.assertRaises(UserError) as e:
+            self.app.backups.restore(name, ["settings", "devices", "services"], None, "Ada")
+        self.assertIn("put back as it was: the disk is full", str(e.exception))
+        self.assertEqual(self.state(), before)
+
+    @unittest.skipUnless(backup.Fernet, "the package cryptography is not installed")
+    def test_encrypted_with_passwords(self):
+        self.fill()
+        b, before = self.app.backups, self.state()
+        for bad in (dict(private=True), dict(password="short"), dict(private=True, password="x" * 11)):
+            self.assertRaises(UserError, b.make, **bad)
+        name = b.make(private=True, password=self.PASSWORD)
+        raw = self.bytes_of(b.path(name))
+        self.assertTrue(name.endswith(".nmb") and raw.startswith(backup.MAGIC) and b"Printer" not in raw and b"settings.json" not in raw)
+        self.assertIn(b"mail-secret", self.content(name, self.PASSWORD))
+        self.refused(name, "Enter its password")
+        self.refused(name, "password is wrong", password="another password")
+        with open(b.path(name), "ab") as f:
+            f.write(b"x")
+        self.refused(name, "password is wrong", password=self.PASSWORD)
+        name = b.make(private=True, password=self.PASSWORD)
+        self.app.accounts.delete("Ann")
+        self.app.monitor.alerts._save(email=dict(alerts.EMAIL))
+        self.app.monitor.sites.remove(1)
+        b.restore(name, ["accounts", "alerts", "sites"], self.PASSWORD, "Ada")
+        self.assertEqual({k: v for k, v in self.state().items() if k != "history"}, {k: v for k, v in before.items() if k != "history"})
+
+    def test_without_the_library(self):
+        with mock.patch.object(backup, "Fernet", None):
+            with self.assertRaises(UserError) as e:
+                self.app.backups.make(private=True, password=self.PASSWORD)
+            self.assertIn("python3-cryptography", str(e.exception))
+            self.assertFalse(self.app.backups.view()["encryption"])
+            self.assertTrue(self.app.backups.make())
+
+    def test_by_schedule(self):
+        b, day = self.app.backups, localtime.moment(2027, 1, 20, 12)
+        self.assertIsNone(b.due(settings.current(), day))
+        self.set(backup_every=1, backup_time="02:30", backup_keep=9)
+        s = settings.current()
+        self.assertEqual(b.due(s, day), localtime.moment(2027, 1, 20, 2, 30))              # there is none yet: now
+        for n in range(4):
+            name = b.make("auto")
+            os.utime(b.path(name), (day - 9000 + n, day - 9000 + n))
+        self.set(backup_keep=2)
+        b.make("manual")
+        self.assertEqual(sorted(x["kind"] for x in b.list()), ["auto", "auto", "manual"])        # what somebody made by hand stays
+        self.assertEqual(b.due(s, day), localtime.moment(2027, 1, 21, 2, 30))
+        self.set(backup_every=7)
+        self.assertEqual(b.due(settings.current(), day), localtime.moment(2027, 1, 25, 2, 30))
+        self.assertEqual(b.due(settings.current(), day + 6 * 86400), localtime.moment(2027, 1, 25, 2, 30))
+        with mock.patch.object(b, "make", side_effect=UserError("the disk is full")):
+            b._scheduled(s)
+        n = self.app.monitor.store.one("SELECT title, body, severity FROM notice")
+        self.assertEqual((n["title"], n["severity"], b.error), ("The scheduled backup failed", "problem", "the disk is full"))
+        self.assertIn("tries again in an hour", n["body"])
+        self.assertGreater(b.next_try, time.time() + 3000)
+
+    def test_what_was_left_behind(self):
+        b = self.app.backups
+        b.make()
+        os.mkdir(os.path.join(b.folder, "check-abcdefgh"))
+        for n in ("netmedic-manual-20270101-000000.zip.part", "netmedic-manual-20270101-000000.zip.db.part", "somebody.txt"):
+            open(os.path.join(b.folder, n), "w").close()
+        backup.Backups(self.app)
+        self.assertEqual(len(os.listdir(b.folder)), 2)                                     # the backup, and the file that is not ours
 
 
 class Journal(Base):

@@ -28,6 +28,7 @@ import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import dns, endpoints, guide, kernel, permissions, profiles, reports, results, settings, summaries, workflows
+from .backup import Backups
 from .baselines import Baselines
 from .core import VERSION, UserError, ui
 from .history import History
@@ -324,11 +325,28 @@ class App:
         self.accounts, self.history = permissions.Accounts(data), History(data)
         self.monitor, self.baselines = Monitor(data), Baselines(data)
         self.comparing, self.compared = threading.Lock(), (None, 0.0, None)
+        self._load_runs()
+        self.clean_up()
+        self.backups = Backups(self)
+        self.monitor.chores.append(self.backups.tick)
+
+    def _load_runs(self):
         for d in self.history.load():
-            job = self._restore(d)
+            job = d["id"] not in self.jobs and self._restore(d)
             if job:
                 self.jobs[job.id] = job
-        self.clean_up()
+
+    def reload(self):
+        """Files were replaced by a restore: read them again."""
+        self.commands = describe_commands()
+        self.favorites = self._load_favorites()
+        stored = {d["id"] for d in self.history.load()}
+        with self.lock:
+            for key in [k for k, j in self.jobs.items() if j.ended and k not in stored]:
+                del self.jobs[key]
+        self._load_runs()
+        self.compared, self.monitor.cleaned = (None, 0.0, None), 0.0
+        self.monitor.refresh()
 
     def _restore(self, d):
         """A run from before the start of this server. One that never ended was interrupted: its result is incomplete."""
@@ -948,6 +966,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._head(200, kind, len(body), (("Content-Disposition", 'attachment; filename="%s"' % name),))
         if self.command != "HEAD":
             self.wfile.write(body)
+
+    def send_path(self, path):
+        """A file from the disk, as a download."""
+        with open(path, "rb") as f:
+            self._head(200, "application/octet-stream", os.fstat(f.fileno()).st_size, (("Content-Disposition", 'attachment; filename="%s"' % os.path.basename(path)),))
+            if self.command != "HEAD":
+                shutil.copyfileobj(f, self.wfile)
 
     def send_report(self, r, form, download):
         """A report as JSON, text or a page."""
