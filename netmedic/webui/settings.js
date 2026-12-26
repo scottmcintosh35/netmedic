@@ -1,22 +1,24 @@
 // Settings: what each visitor may choose for this browser, and for administrators the settings of the server.
 import {api, button, can, confirmButton, errorLine, h, plural, say, state, table} from "/api.js";
+import {access} from "/access.js";
+import {accountPanels} from "/account.js";
 import {preferences} from "/app.js";
 import {icon} from "/icons.js";
 import {backup, system} from "/system.js";
 import {alerts, monitoring} from "/watching.js";
 
-const TABS = [["", "This browser", null], ["server", "Server", "settings"], ["monitoring", "Monitoring", "monitoring"], ["alerts", "Alerts", "alerts"], ["services", "Saved services", "services"], ["accounts", "Accounts", "accounts"], ["backup", "Backup", "backup"], ["system", "System health", "system"]];
+const TABS = [["", "You", null], ["server", "Server", "settings"], ["monitoring", "Monitoring", "monitoring"], ["alerts", "Alerts", "alerts"], ["services", "Saved services", "services"], ["accounts", "Accounts and access", "accounts"], ["backup", "Backup", "backup"], ["system", "System health", "system"]];
 export function settingsPage(main, tab, query) {
   const tabs = TABS.filter(([, , need]) => !need || can(need)), here = tabs.find(([id]) => id === (tab || "")) || tabs[0], box = h("div", {class: "stack"});
   main.append(h("div", {class: "pagehead"}, h("h1", null, "Settings")), tabs.length > 1 && h("nav", {class: "tabs", "aria-label": "Settings"}, tabs.map(([id, text]) => h("a", {href: "#/settings" + (id ? "/" + id : ""), "aria-current": id === here[0] ? "page" : null}, text))) || "", box);
-  ({"": personal, server, monitoring, alerts, services, accounts, backup, system})[here[0]](box, query);
+  ({"": personal, server, monitoring, alerts, services, accounts: access, backup, system})[here[0]](box, query);
 }
-function personal(box) {
+async function personal(box) {
   const pick = (legend, name, options, now, set) => h("fieldset", null, h("legend", null, legend), h("div", {class: "choices inline"}, options.map(([v, t, x]) => h("label", {class: "choice"}, h("input", {type: "radio", name, value: v, checked: v === now, onchange: () => { set(v); say(t); }}), h("span", null, h("b", null, t), x && h("span", {class: "dim"}, x))))));
   box.append(h("section", {class: "panel"}, h("h2", null, "How NetMedic looks here"), h("p", {class: "dim"}, "Stored in this browser only."),
     can("tools") ? pick("Interface", "mode", [["simple", "Simple", "Choose a problem, get a plain answer"], ["advanced", "Advanced", "All tools and technical details"]], state.mode, preferences.mode) : null,
-    pick("Theme", "theme", [["system", "Same as the device"], ["light", "Light"], ["dark", "Dark"]], preferences.theme(), preferences.setTheme)),
-    h("section", {class: "panel"}, h("h2", null, "Your account"), h("dl", {class: "kv"}, h("dt", null, "Signed in as"), h("dd", null, state.me.name), h("dt", null, "Access"), h("dd", null, state.me.role_text)), can("settings") ? null : h("p", {class: "dim"}, "Other settings can be changed by an administrator.")));
+    pick("Theme", "theme", [["system", "Same as the device"], ["light", "Light"], ["dark", "Dark"]], preferences.theme(), preferences.setTheme)));
+  await accountPanels(box);
 }
 
 // --- server settings ------------------------------------------------------------------------------
@@ -105,31 +107,5 @@ async function services(box) {
     });
     editor.replaceChildren(form); sync(); form.scrollIntoView({block: "start"}); (template ? template[0] : name).focus({preventScroll: true});
   }
-  await load();
-}
-
-// --- accounts -----------------------------------------------------------------------------------------
-async function accounts(box) {
-  const error = errorLine(), list = h("div"), bad = errorLine(), name = h("input", {id: "a-name", required: true, maxLength: 40, autocomplete: "off"}), password = h("input", {id: "a-password", type: "password", minLength: 10, autocomplete: "new-password", "aria-describedby": "a-password-help"}), role = h("select", {id: "a-role"}), help = h("small"), save = h("button", {class: "primary"}, "Save account");
-  let d;
-  const form = h("form", {class: "panel"}, h("h2", null, "Add or change an account"), h("div", {class: "fields"}, h("div", {class: "field"}, h("label", {htmlFor: "a-name"}, "Name"), name), h("div", {class: "field"}, h("label", {htmlFor: "a-role"}, "Access"), role, help),
-    h("div", {class: "field"}, h("label", {htmlFor: "a-password"}, "Password"), password, h("small", {id: "a-password-help"}, "At least 10 characters. Leave it empty to keep the password of an existing account."))), bad, h("div", {class: "row"}, save));
-  form.addEventListener("submit", async ev => {
-    ev.preventDefault(); save.disabled = true; bad.textContent = "";
-    try { await api("/api/accounts", {body: {name: name.value.trim(), role: role.value, ...(password.value ? {password: password.value} : {})}}); form.reset(); about(); await load(); say("Saved"); } catch (e) { bad.textContent = e.message; }
-    save.disabled = false;
-  });
-  const about = () => { help.textContent = (d.roles.find(r => r.id === role.value) || {}).help || ""; };
-  role.addEventListener("change", about);
-  async function load() {
-    try { d = await api("/api/accounts"); } catch (e) { error.textContent = e.message; return; }
-    if (d.damaged) error.textContent = "The file with the accounts is damaged. Only the main password works until you save an account again.";
-    if (!role.options.length) role.append(...d.roles.map(r => h("option", {value: r.id}, r.label)));
-    about();
-    const label = Object.fromEntries(d.roles.map(r => [r.id, r.label]));
-    list.replaceChildren(table(["Name", "Access", "Actions"], [["administrator", "Administrator (the main password)", ""], ...d.accounts.map(a => [a.name, label[a.role], h("div", {class: "row"}, h("button", {type: "button", "aria-label": "Change " + a.name, onclick: () => { name.value = a.name; role.value = a.role; about(); password.focus(); }}, "Change"),
-      confirmButton("Delete", "Delete for good?", async () => { try { await api("/api/accounts/" + encodeURIComponent(a.name), {method: "DELETE"}); } catch (e) { error.textContent = e.message; } load(); }, {"aria-label": "Delete " + a.name}))])], {label: "Accounts"}));
-  }
-  box.append(h("section", {class: "panel"}, h("h2", null, "Accounts"), h("p", {class: "dim"}, "Without accounts, everybody who knows the main password is an administrator. Once there is an account, the sign-in page also asks for a name."), error, list), form);
   await load();
 }

@@ -5,6 +5,9 @@ For whoever installs NetMedic and looks after it. Installation itself is in the 
 
 * [First steps](#first-steps)
 * [Accounts and permissions](#accounts-and-permissions)
+* [Active Directory and LDAP](#active-directory-and-ldap)
+* [Single sign-on](#single-sign-on)
+* [HTTPS](#https)
 * [Saved services](#saved-services)
 * [Monitoring](#monitoring)
 * [Incidents](#incidents)
@@ -40,7 +43,7 @@ Without the assistant:
 
 1. **Settings → Server**: enter a name for this installation and the time zone. Reports, the calendar and quiet hours use that zone.
 2. **Settings → Saved services**: add the website, printer, file server and VPN that people ask about most.
-3. **Settings → Accounts**: add an account for everybody else, usually as **Standard user**.
+3. **Settings → Accounts and access**: add an account for everybody else, usually as **Standard user**, or connect your [directory](#active-directory-and-ldap).
 4. **Settings → Server**: on a network without internet access, see [Isolated networks](#isolated-networks).
 5. Optional: turn on [monitoring](#monitoring), save a [baseline](#baselines-and-what-changed) while everything works, and set up [alerts](#alerts).
 
@@ -66,12 +69,104 @@ The server checks this for every request. Simple and Advanced mode only change w
 
 * The main password (`NETMEDIC_PASSWORD`) always works and is the administrator. Leave the name empty, or enter `administrator`.
 * As long as there are no accounts, signing in works as in earlier versions.
-* Changing the password or role of an account, or deleting it, signs that person out at once.
+* A new password, a block, the end of an account and its deletion sign that person out at once. A new role or limit applies from the next click.
 * Passwords have at least 10 characters. Only a salted hash is stored (PBKDF2-SHA256, 600,000 rounds).
-* A session ends after 12 hours without use, and when NetMedic restarts. Repeated wrong passwords have to wait.
+* A session ends after 12 hours without use, and when NetMedic restarts. Repeated wrong passwords have to wait. Both can be set under [Rules](#rules).
 
 A standard user cannot reach internal addresses through NetMedic, unless you save them as a service or enter them under
 **Approved test destinations**. That also holds for a name that points to an internal address, and for a website that forwards to one.
+
+Everything below is optional and in **Settings → Accounts and access**. Until you change something there, signing in works as before.
+
+### People
+
+For each account you can set a **last day**, **block** it, limit it to certain **locations**, and have the person **choose a new password** when signing in. New accounts have to, unless you untick it: then only that person knows it.
+
+Whoever is limited to other locations sees the state, the incidents and the calendar of those, and nothing about this installation: no tests, devices, monitoring, name or addresses.
+
+### Own roles
+
+Under **Roles** you make roles between the three that exist, for example a help desk that may work on incidents but not use the tools. What a permission needs is ticked with it. Accounts, backups and the setup
+assistant stay with administrators, because each of them would let somebody give themselves every other right.
+
+### Second step
+
+After the password, NetMedic asks for a number from an authenticator app (TOTP, RFC 6238: Microsoft Authenticator, Google Authenticator, Aegis and others). Everybody with an account of NetMedic can turn it on under
+**Settings → You**. Under **Rules** you decide whether administrators or everybody have to; whoever has no app connected yet does it at the next click.
+
+* The app needs the right time, and so does the server. A number may be 30 seconds early or late, and works once.
+* There are ten **recovery codes** for a lost phone. Each works once. If those are gone too, an administrator presses **Remove second step** under **People**.
+* It concerns accounts of NetMedic. For people of a directory or a provider, the rules there apply. **The main password never needs a second step**: it is the way in when all else fails. Make it long, keep it in a
+  safe place, and use accounts for daily work.
+
+### Rules
+
+| Rule | Default | |
+|---|---|---|
+| Second step | nobody has to | Or administrators, or everybody. |
+| Wrong tries before one has to wait | 5 | Counted for a name at one address. Three times as many for a name from everywhere, four times as many for an address. The wait begins with 30 seconds and doubles up to 15 minutes. Tries from another address never hold up the main password. |
+| Shortest password | 10 | For new passwords, 10 to 64. |
+| Sign out after hours without use | 12 | 1 to 168. |
+| A session lasts at most | no limit | In hours, up to 720. |
+| Keep the access log for | 365 days | 30 to 3650, and at most 200,000 entries. |
+| Trusted proxies | none | Behind a reverse proxy, every visitor seems to have its address. Enter the address of the proxy, and NetMedic believes what it says in `X-Forwarded-For`. Enter nothing that visitors could use themselves. |
+
+### Sessions and the access log
+
+**Sessions** shows who is signed in, how, from where and since when, and ends a session. That person can sign in again; to keep them out, block them.
+
+The **access log** shows who signed in, who was refused and why, and who changed what. It names the settings that were changed, not their values, and never a password. A name that nobody has is not recorded, because people
+sometimes type their password there. It can be searched and exported as CSV, and nobody can change or empty it in the browser. It is `access.db` in the data folder and is not part of a backup.
+
+## Active Directory and LDAP
+
+People sign in with the name and password that they use for Windows, and their groups decide what they may do. **Settings → Accounts and access → Active Directory and LDAP.** Set up [HTTPS](#https) first.
+
+1. In the directory, make an ordinary account for NetMedic that may do nothing but read, for example `netmedic@example.com`. It needs no special rights.
+2. Enter the **servers** by the names in their certificates, not by address, for example `dc1.example.com`. With several, the next one is asked if one does not answer. **LDAPS** uses port 636, **StartTLS** port 389; add another port after
+   a colon. There is no way without encryption.
+3. If your certificates come from an authority of your own, paste **its certificate** (PEM). For Windows: `certutil -ca.cert ca.cer`, then `certutil -encode ca.cer ca.pem`. A domain controller answers on port 636 only once it has a certificate.
+4. **Where to search**: the top of the domain, such as `DC=example,DC=com`, or the part with the people who may use NetMedic.
+5. Choose a role for at least one **group**, by its full name (DN), for example `CN=IT-Support,OU=Groups,DC=example,DC=com`. In Windows, `Get-ADGroup IT-Support` shows it. Groups in groups count. Whoever is in several gets the role of
+   the first one in the list. **Whoever is in none does not get in.**
+6. **Test it**, with the name of somebody if you like. Each step says whether it works and, if not, why. Then turn it on and save.
+
+People can enter `sam`, `sam@example.com` or `EXAMPLE\sam`. For OpenLDAP, FreeIPA and others choose **Another LDAP directory**; there the name is the attribute `uid`, unless you enter another one.
+
+* The password is handed to the directory once and forgotten. It is not stored and not logged.
+* **When somebody leaves**: every 15 minutes NetMedic checks everybody who is signed in. Whoever was disabled or deleted, whose account has ended, or who has lost the group is signed out then. A Windows account that is locked after wrong passwords cannot sign in, but stays signed in where it is. If no server of the directory answers, people who are signed in may stay for
+  up to 4 hours; both can be changed.
+* An account of NetMedic with the same name goes first.
+* A second step for Windows accounts is not possible this way. Use single sign-on for that.
+
+## Single sign-on
+
+A button on the sign-in page leads to your provider, where people sign in with everything that it demands, such as a second step. NetMedic never sees the password. It uses OpenID Connect; SAML and Kerberos are not supported.
+NetMedic has to be reached with an `https://` address, see [HTTPS](#https), and its server has to reach the provider.
+
+**Microsoft Entra ID**
+
+1. In the Entra admin center: **App registrations → New registration**. Choose accounts in this organizational directory only, and as redirect URI of the kind **Web** the address that NetMedic shows, for example `https://netmedic.example.com/sso/answer`.
+2. **Certificates & secrets → New client secret**. Copy its *value* now, not its ID, and note when it ends: single sign-on stops on that day.
+3. **Token configuration → Add groups claim → Security groups**.
+4. In NetMedic: address of the provider `https://login.microsoftonline.com/TENANT-ID/v2.0` with the *Directory (tenant) ID*, the *Application (client) ID*, and the secret. As groups enter their **object IDs**.
+
+Microsoft leaves the groups out for people who are in more than 200 of them; NetMedic then refuses them and says so in the access log. **App roles** avoid that: make them under **App roles**, assign groups to them, enter `roles` as the claim, and the
+value of each app role instead of an object ID.
+
+**Keycloak**: a client with **Client authentication** on, the redirect URI, and a mapper of the kind *Group Membership* with the claim name `groups` that is added to the ID token. The address is `https://login.example.com/realms/NAME`; a group is
+written as Keycloak sends it, usually with its path, such as `/it`. **Authentik and others** work the same way, if they send groups or roles.
+
+* If you do not know what the provider sends, let somebody try: the access log shows the groups that came with a refusal.
+* NetMedic asks the provider only when somebody signs in. **Whoever leaves can therefore stay until the session ends**, 8 hours unless you change it. To be sure, block the name under **People** and it ends at once.
+* Signing out of NetMedic does not sign out at the provider.
+
+## HTTPS
+
+Without it, passwords travel readable from the browser to NetMedic, and single sign-on does not work. Either way is enough:
+
+* **A reverse proxy** such as Caddy, nginx or Traefik on the same server: set `NETMEDIC_BIND` to `127.0.0.1`, forward to port 8787 without buffering, pass on `X-Forwarded-For` and `X-Forwarded-Proto`, and enter the address of the proxy under **Rules → Trusted proxies**.
+* **A certificate of its own**: mount the files and set `NETMEDIC_CERT` and `NETMEDIC_KEY` to their paths, or use `netmedic web --cert FILE --key FILE`.
 
 ## Saved services
 
@@ -331,7 +426,7 @@ name asks for the password again.
 | JSON | see below |
 
 ```json
-{"source": "netmedic", "version": "1.5.0", "host": "server1", "time": 1798761600.0, "title": "NetMedic: The router does not answer", "text": "...",
+{"source": "netmedic", "version": "1.6.0", "host": "server1", "time": 1798761600.0, "title": "NetMedic: The router does not answer", "text": "...",
  "events": [{"event": "problem", "kind": "down", "target": "Router", "part": "gateway", "start": 1798761540.0, "end": null, "also_affected": ["Internet"]}]}
 ```
 
@@ -555,9 +650,9 @@ somebody typed.
 ## Backup and restore
 
 **Settings → Backup.** A backup is one file with everything that people entered: settings, saved services, devices with their maintenance history, locations, maintenance windows,
-baselines, accounts and favorites. The monitoring history with incidents, notifications and stored runs can be added. Captures and the main password are never in it.
+baselines, accounts, own roles with the ways to sign in, and favorites. The monitoring history with incidents, notifications and stored runs can be added. Captures, the access log and the main password are never in it.
 
-**Passwords are left out** unless you ask for them: those of accounts, the mailbox and the webhook, and the keys of locations. A backup with them must be encrypted.
+**Passwords are left out** unless you ask for them: those of accounts and their second step, the account for the directory, the secret of single sign-on, the mailbox and the webhook, and the keys of locations. A backup with them must be encrypted.
 
 **Encryption** is done by the Python package [cryptography](https://cryptography.io) (scrypt and Fernet), with a password of at least 12 characters. The Docker image contains it. The
 single file needs it on the server, for example `apt install python3-cryptography`; without it everything else works, and encrypted backups say what is missing. An encrypted
@@ -602,7 +697,9 @@ Everything is in the data folder: `/data` in the container (the `data` volume), 
 |---|---|
 | `settings.json` | changed settings |
 | `services.json` | saved services |
-| `accounts.json` | names, levels and password hashes |
+| `accounts.json` | names, roles, limits and password hashes, **with the secrets of the second step** |
+| `access.json` | own roles, rules, blocked names, and the settings of the directory and of single sign-on, **with their password and secret** |
+| `access.db` | the access log (SQLite) |
 | `favorites.json` | favorites |
 | `password` | the main password, only if NetMedic made it up |
 | `history/` | stored runs |
@@ -621,7 +718,7 @@ deletes it. If `monitor.db` is ever damaged, NetMedic keeps it under another nam
 
 ## Upgrading
 
-From 1.4.0 or any earlier version, nothing has to be converted by hand. Everything that is stored stays where it is.
+From 1.5.0 or any earlier version, nothing has to be converted by hand. Everything that is stored stays where it is.
 
 1. **Portainer**: open the stack, **Pull and redeploy**, turn on **Re-pull image and redeploy**, then **Update**.
    **Compose**: `docker compose pull && docker compose up -d`.
@@ -629,7 +726,9 @@ From 1.4.0 or any earlier version, nothing has to be converted by hand. Everythi
 2. Reload the page in the browser and sign in with the same password as before.
 3. What you turned on before stays on, and everything new that contacts somebody or sends something is off: speed test, scans, scheduled backups, summaries, quiet hours, other locations.
 
-At the first start NetMedic brings `monitor.db` to the new format in one step, after making a copy of it (`monitor-before-1.5.0.db`). If that fails, the old file is unchanged and the Monitoring page says why.
+**Coming from 1.5.0**: the history keeps its format, accounts keep their passwords, and everything new for signing in is off. Everybody has to sign in again once, as after every restart.
+
+**Coming from 1.4.0 or earlier**: at the first start NetMedic brings `monitor.db` to the new format in one step, after making a copy of it (`monitor-before-1.5.0.db`). If that fails, the old file is unchanged and the Monitoring page says why.
 The early warnings and the look at devices from the list run while monitoring is on. The image is larger than before (about 116 instead of 78 MB), because of the package for encrypted backups.
 
 What you may notice, coming from 1.2.0 or earlier:
@@ -638,9 +737,12 @@ What you may notice, coming from 1.2.0 or earlier:
 * `netmedic check URL` now tests exactly that page. It ends with exit code 1 when the page is missing or the server reports an error.
 * Runs that an older version showed are not taken over, because it kept them only in memory.
 
-To go back, deploy the old version again: set `NETMEDIC_VERSION` to `1.4.0`. Everything works there except the monitoring history: 1.4.0 says that it was written by a newer version, leaves it alone, and records nothing.
-It is complete again when you return to 1.5.0. To record in 1.4.0 meanwhile, stop NetMedic, move `monitor.db` (and `monitor.db-wal`, if there is one) elsewhere, and rename `monitor-before-1.5.0.db` to `monitor.db`; what was recorded since the upgrade is then missing.
-If you save settings in 1.4.0, those that only 1.5.0 knows are lost. In 1.3.0 there is no monitoring, and in 1.2.0 there are no accounts either, only the main password.
+**To go back to 1.5.0**, set `NETMEDIC_VERSION` to `1.5.0`. The history goes on. That version knows no own roles, limits, blocks, last days and second steps. So that nobody gets in without them, **accounts with any of these do not work there**, and people of a
+directory or with single sign-on cannot sign in. They are back when you return to 1.6.0, unless you change an account in 1.5.0 meanwhile: that writes the list without them. A backup made by 1.6.0 cannot be restored in 1.5.0.
+
+**To go back to 1.4.0**: set `NETMEDIC_VERSION` to `1.4.0`. The same holds for accounts, and everything else works except the monitoring history: 1.4.0 says that it was written by a newer version, leaves it alone, and records nothing.
+It is complete again when you return. To record in 1.4.0 meanwhile, stop NetMedic, move `monitor.db` (and `monitor.db-wal`, if there is one) elsewhere, and rename `monitor-before-1.5.0.db` to `monitor.db`; what was recorded since the upgrade is then missing.
+If you save settings in 1.4.0, those that only later versions know are lost. In 1.3.0 there is no monitoring, and in 1.2.0 there are no accounts either, only the main password.
 
 ## Troubleshooting
 
@@ -648,6 +750,13 @@ If you save settings in 1.4.0, those that only 1.5.0 knows are lost. In 1.3.0 th
 |---|---|
 | "Your session has ended" | 12 hours without use, a restart, or a changed account. Sign in again; you return to the same page. |
 | Nobody can sign in with an account | `accounts.json` is damaged. The main password still works; save the accounts again. |
+| "Wrong name or password", but both are right | **Access log** says why: blocked, ended, not in a group, or an expired Windows password. The sign-in page does not, because it would help somebody who is guessing. |
+| The directory test: "authority that is not known" | Paste the certificate of the authority that signed the certificate of the server, not that of the server. |
+| The directory test: "another name" | Enter the server by the name that is in its certificate. |
+| A number from the app is always wrong | The clock of the phone or of the server is off. Turn on automatic time on both. |
+| Single sign-on: "NetMedic has no role for you" | The access log shows the groups that the provider sent. Compare them with the list, letter by letter. |
+| The provider complains about the redirect URI | Register the address that NetMedic shows, including `https://` and the port. |
+| Everybody has the same address in the access log | NetMedic is behind a proxy. Enter it under **Rules → Trusted proxies**. |
 | Forgotten main password | Set a new `NETMEDIC_PASSWORD` and deploy again. A made up one is in the file `password` in the data folder. |
 | "... is not an approved destination" for a standard user | Save it as a service, or add it to **Approved test destinations**. |
 | A test is "Incomplete" | The result names what is missing. Often it is a privilege: the container needs `NET_RAW` and `NET_ADMIN`. |
@@ -680,7 +789,10 @@ Python 3.8 or later and the standard library, nothing else; `cryptography` is op
 | `diagnose.py` | `doctor` and `check` |
 | `workflows.py` | guided tests |
 | `health.py` | the score |
-| `profiles.py`, `settings.py`, `permissions.py` | services, settings, accounts |
+| `profiles.py`, `settings.py` | services, settings |
+| `permissions.py`, `access.py` | accounts; own roles, rules and the ways to sign in |
+| `signin.py`, `totp.py`, `accesslog.py` | sessions and waits, the second step, the access log |
+| `directory.py`, `ldap.py`, `ber.py`, `sso.py` | Active Directory and LDAP, OpenID Connect |
 | `monitoring.py`, `store.py` | testing at intervals, deciding what is down, the SQLite file |
 | `alerts.py` | what is worth a message, maintenance, email and webhook |
 | `incidents.py`, `daybook.py`, `notices.py` | incidents, calendar, notifications with quiet hours and summaries |
@@ -689,7 +801,7 @@ Python 3.8 or later and the standard library, nothing else; `cryptography` is op
 | `backup.py`, `journal.py`, `system.py`, `wizard.py` | backups, own errors, System Health, setup assistant |
 | `summaries.py`, `baselines.py`, `localtime.py` | health reports, What Changed?, time zones |
 | `privacy.py`, `reports.py`, `history.py` | removing secrets, reports, stored runs |
-| `web.py`, `endpoints.py` | the server, which runs every test as a separate process; the addresses of the pages of 1.5.0 |
-| `webui/` | the page: `dashboard.js`, `simple.js`, `advanced.js`, `results.js`, `reports.js`, `settings.js`, `monitor.js`, `changes.js`, `watching.js`, `incidents.js`, `calendar.js`, `warnings.js`, `notices.js`, `devices.js`, `sites.js`, `system.js`, `setup.js`, `help.js` and shared parts |
+| `web.py`, `endpoints.py` | the server, which runs every test as a separate process; the addresses of the newer pages |
+| `webui/` | the page: `dashboard.js`, `simple.js`, `advanced.js`, `results.js`, `reports.js`, `settings.js`, `monitor.js`, `changes.js`, `watching.js`, `incidents.js`, `calendar.js`, `warnings.js`, `notices.js`, `devices.js`, `sites.js`, `system.js`, `setup.js`, `help.js`, `access.js`, `account.js`, `qr.js` and shared parts |
 
 To add an explanation, add its code to `explanations.py`; a test fails for a code without one.

@@ -25,9 +25,14 @@ def add(store, now, kind, severity, title, body="", detail=None, site=0, device=
                                          (now, now, kind, severity, title, body, detail, site, device, link, tag, int(technical)))]))
 
 
-def count(store, user, technical):
+def within(names):
+    only = getattr(names, "only", None)
+    return "" if only is None else " AND site IN (%s)" % only
+
+
+def count(store, user, technical, names=None):
     """What the bell shows: how many are unread, and whether a problem is among them."""
-    r = store.one("SELECT count(*) AS n, sum(severity = 'problem') AS bad FROM notice WHERE id NOT IN (SELECT notice FROM notice_read WHERE user = ?)" + ("" if technical else " AND technical = 0"), user)
+    r = store.one("SELECT count(*) AS n, sum(severity = 'problem') AS bad FROM notice WHERE id NOT IN (SELECT notice FROM notice_read WHERE user = ?)" + ("" if technical else " AND technical = 0") + within(names), user)
     return {"unread": r["n"], "problems": r["bad"] or 0}
 
 
@@ -42,7 +47,7 @@ def search(store, user, technical, names, kind="", severity="", site=None, devic
     if unread:
         where.append("id NOT IN (SELECT notice FROM notice_read WHERE user = ?)")
         values.append(user)
-    where = " AND ".join(where)
+    where = " AND ".join(where) + within(names)
     total = store.one("SELECT count(*) AS n FROM notice WHERE " + where, *values)["n"]
     rows = store.all("SELECT n.*, EXISTS (SELECT 1 FROM notice_read r WHERE r.notice = n.id AND r.user = ?) AS read FROM (SELECT * FROM notice WHERE %s ORDER BY last DESC, id DESC LIMIT %d OFFSET %d) n" % (where, PAGE, page * PAGE), user, *values)
     hide = {"tag", "technical"} | (set() if technical else {"detail", "acked_by"})
@@ -50,7 +55,7 @@ def search(store, user, technical, names, kind="", severity="", site=None, devic
             "kinds": KINDS, "severities": SEVERITIES}
 
 
-def mark(store, user, request):
+def mark(store, user, request, names=None):
     """Read or unread: {"ids": [...], "read": true}, or everything up to a certain entry: {"all": the newest number that was seen}."""
     ids, last, read = request.get("ids"), request.get("all"), request.get("read", True)
     if not isinstance(read, bool) or set(request) - {"ids", "all", "read"} or (ids is None) == (last is None):
@@ -58,17 +63,17 @@ def mark(store, user, request):
     if last is not None:
         if isinstance(last, bool) or not isinstance(last, int):
             raise UserError("bad request")
-        store.write(("INSERT OR IGNORE INTO notice_read (notice, user) SELECT id, ? FROM notice WHERE id <= ?", (user, last)))
+        store.write(("INSERT OR IGNORE INTO notice_read (notice, user) SELECT id, ? FROM notice WHERE id <= ?" + within(names), (user, last)))
         return
     if not isinstance(ids, list) or not 0 < len(ids) <= 500 or any(isinstance(i, bool) or not isinstance(i, int) for i in ids):
         raise UserError("bad request")
-    store.write(*[("INSERT OR IGNORE INTO notice_read (notice, user) SELECT id, ? FROM notice WHERE id = ?", (user, i)) if read else ("DELETE FROM notice_read WHERE user = ? AND notice = ?", (user, i)) for i in ids])
+    store.write(*[("INSERT OR IGNORE INTO notice_read (notice, user) SELECT id, ? FROM notice WHERE id = ?" + within(names), (user, i)) if read else ("DELETE FROM notice_read WHERE user = ? AND notice = ?", (user, i)) for i in ids])
 
 
-def acknowledge(store, user, key, now):
+def acknowledge(store, user, key, now, names=None):
     """Somebody takes care of it. For an outage, its incident is acknowledged as well."""
     from . import incidents
-    n = store.one("SELECT * FROM notice WHERE id = ?", key)
+    n = store.one("SELECT * FROM notice WHERE id = ?" + within(names), key)
     if not n:
         raise UserError("that notification no longer exists")
     if (n["link"] or "").startswith("#/incidents/") and n["kind"] == "outage" and store.one("SELECT 1 AS x FROM cases WHERE id = ?", int(n["link"][12:])):

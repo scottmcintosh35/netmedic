@@ -1,0 +1,152 @@
+{
+ "realm": "office",
+ "enabled": true,
+ "sslRequired": "all",
+ "groups": [
+  {
+   "name": "it",
+   "subGroups": [
+    {
+     "name": "network"
+    }
+   ]
+  },
+  {
+   "name": "sales"
+  }
+ ],
+ "clients": [
+  {
+   "clientId": "netmedic",
+   "enabled": true,
+   "protocol": "openid-connect",
+   "publicClient": false,
+   "standardFlowEnabled": true,
+   "directAccessGrantsEnabled": false,
+   "redirectUris": [
+    "https://netmedic.example.test:8787/sso/answer"
+   ],
+   "attributes": {
+    "pkce.code.challenge.method": "S256"
+   },
+   "protocolMappers": [
+    {
+     "name": "groups",
+     "protocol": "openid-connect",
+     "protocolMapper": "oidc-group-membership-mapper",
+     "config": {
+      "claim.name": "groups",
+      "full.path": "true",
+      "id.token.claim": "true",
+      "access.token.claim": "false",
+      "userinfo.token.claim": "true"
+     }
+    }
+   ],
+   "secret": "client-secret-for-tests"
+  },
+  {
+   "clientId": "netmedic-public",
+   "enabled": true,
+   "protocol": "openid-connect",
+   "publicClient": true,
+   "standardFlowEnabled": true,
+   "directAccessGrantsEnabled": false,
+   "redirectUris": [
+    "https://netmedic.example.test:8787/sso/answer"
+   ],
+   "attributes": {
+    "pkce.code.challenge.method": "S256"
+   },
+   "protocolMappers": [
+    {
+     "name": "groups",
+     "protocol": "openid-connect",
+     "protocolMapper": "oidc-group-membership-mapper",
+     "config": {
+      "claim.name": "groups",
+      "full.path": "true",
+      "id.token.claim": "false",
+      "access.token.claim": "false",
+      "userinfo.token.claim": "true"
+     }
+    }
+   ]
+  }
+ ],
+ "users": [
+  {
+   "username": "sam",
+   "enabled": true,
+   "firstName": "Sam",
+   "lastName": "Test",
+   "email": "sam@example.test",
+   "emailVerified": true,
+   "groups": [
+    "/it"
+   ],
+   "credentials": [
+    {
+     "type": "password",
+     "value": "Test-only-7531",
+     "temporary": false
+    }
+   ]
+  },
+  {
+   "username": "tess",
+   "enabled": true,
+   "firstName": "Tess",
+   "lastName": "Test",
+   "email": "tess@example.test",
+   "emailVerified": true,
+   "groups": [
+    "/it/network",
+    "/it"
+   ],
+   "credentials": [
+    {
+     "type": "password",
+     "value": "Test-only-7531",
+     "temporary": false
+    }
+   ]
+  },
+  {
+   "username": "olga",
+   "enabled": true,
+   "firstName": "Olga",
+   "lastName": "Test",
+   "email": "olga@example.test",
+   "emailVerified": true,
+   "groups": [
+    "/sales"
+   ],
+   "credentials": [
+    {
+     "type": "password",
+     "value": "Test-only-7531",
+     "temporary": false
+    }
+   ]
+  },
+  {
+   "username": "dora",
+   "enabled": false,
+   "firstName": "Dora",
+   "lastName": "Test",
+   "email": "dora@example.test",
+   "emailVerified": true,
+   "groups": [
+    "/it"
+   ],
+   "credentials": [
+    {
+     "type": "password",
+     "value": "Test-only-7531",
+     "temporary": false
+    }
+   ]
+  }
+ ]
+}

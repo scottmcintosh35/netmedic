@@ -32,14 +32,15 @@ try:
 except ImportError:                                        # optional; everything else works without it
     Fernet = None
 
-FORMAT, MAGIC = 1, b"NETMEDIC ENCRYPTED BACKUP 1\n"
+FORMAT, MAGIC = 2, b"NETMEDIC ENCRYPTED BACKUP 1\n"
 NAME = re.compile(r"^netmedic-(manual|auto|safety|upload)-\d{8}-\d{6}(?:-\d{1,3})?\.(zip|nmb)$")
 KINDS = {"manual": "Made by hand", "auto": "Made by schedule", "safety": "Made before a restore", "upload": "Uploaded"}
-PARTS = [("settings", "Settings"), ("services", "Saved services"), ("devices", "Devices and their maintenance history"), ("sites", "Locations"), ("alerts", "Email, webhook and maintenance windows"), ("accounts", "Accounts"), ("baselines", "Known good baselines"),
+PARTS = [("settings", "Settings"), ("services", "Saved services"), ("devices", "Devices and their maintenance history"), ("sites", "Locations"), ("alerts", "Email, webhook and maintenance windows"), ("accounts", "Accounts, roles and ways to sign in"), ("baselines", "Known good baselines"),
          ("favorites", "Favorites"), ("history", "Monitoring history, incidents, notifications and stored runs")]
-FILES = {"settings": r"settings\.json", "services": r"services\.json", "devices": r"devices\.json", "sites": r"(?:sites|reporting)\.json", "alerts": r"alerts\.json", "accounts": r"accounts\.json", "baselines": r"baselines/[0-9a-f]{12}\.json", "favorites": r"favorites\.json",
+FILES = {"settings": r"settings\.json", "services": r"services\.json", "devices": r"devices\.json", "sites": r"(?:sites|reporting)\.json", "alerts": r"alerts\.json", "accounts": r"(?:accounts|access)\.json", "baselines": r"baselines/[0-9a-f]{12}\.json", "favorites": r"favorites\.json",
          "history": r"history/(?:monitor\.db|runs/[0-9a-f]{16}\.json)"}
 MAX_JSON, MAX_TOTAL, MAX_FILES, MAX_SEALED = 20 << 20, 6 << 30, 20000, 200 << 20         # MAX_SEALED: Fernet needs the whole file in memory
+WAYS = {"rules": "Rules for signing in", "blocked": "Blocked names", "directory": "Signing in with a directory", "sso": "Single sign-on"}
 KEEP_SAFETY, KEEP_UPLOADS, RETRY = 5, 3, 3600
 DEVICE = ("id",) + devices.FIELDS + ("ip", "state", "source", "created", "first", "last")
 _busy = threading.Lock()
@@ -106,8 +107,8 @@ class Backups:
         if not private:
             for name, key in (("email", "password"), ("webhook", "secret"), ("webhook", "url")):
                 channels[name]["left_out"] = channels[name].get("left_out", []) + [key] * bool(channels[name].pop(key))
-            accounts = [{"name": x["name"], "role": x["role"]} for x in accounts]
-        out["alerts"], out["accounts"] = {"alerts.json": channels}, {"accounts.json": accounts}
+            accounts = [dict(permissions.details(x), name=x["name"], role=x["role"]) for x in accounts]
+        out["alerts"], out["accounts"] = {"alerts.json": channels}, {"accounts.json": accounts, "access.json": self.app.access.for_backup(private)}
         out["baselines"] = {"baselines/%s.json" % b["id"]: self.app.baselines._read(b["id"]) for b in self.app.baselines.list()}
         if store:
             out["devices"] = {"devices.json": {"devices": [{k: d[k] for k in DEVICE} for d in store.all("SELECT * FROM device")], "log": store.all("SELECT device, time, author, text FROM device_log ORDER BY id")}}
@@ -317,10 +318,14 @@ class Backups:
                     out[part] = {"email": mail, "webhook": hook, "windows": windows[:alerts.MAX_WINDOWS], "link": settings.web_url(first["link"]) if first.get("link") else "", "details": first.get("details") is True}
                     self._channels(out[part], self.app.monitor.alerts)
                 elif part == "accounts":
-                    for x in first:
-                        if not permissions._NAME.match(x["name"]) or x["name"].lower() == permissions.MAIN or x["role"] not in permissions.RANK or "hash" in x and not permissions.usable(x):
+                    people = files["accounts.json"]
+                    for x in people:
+                        if not permissions._NAME.match(x["name"]) or x["name"].lower() == permissions.MAIN or not (x["role"] in permissions.RANK or permissions._OWN.match(x["role"])) or "hash" in x and not permissions.usable(x):
                             raise ValueError
-                    out[part] = {x["name"].lower(): {k: x[k] for k in ("name", "role", "hash", "salt", "rounds") if k in x} for x in first}
+                    ways = files.get("access.json")                                        # not in a backup of 1.5 or earlier
+                    if ways is not None:
+                        self.app.access.parse(self.app.access.fitting(ways)[0])
+                    out[part] = {"people": {x["name"].lower(): dict({k: x[k] for k in ("name", "role") + permissions.KEPT if k in x}, **permissions.details(x)) for x in people}, "ways": ways}
                 elif part == "baselines":
                     for n, b in files.items():
                         if b["id"] != n[10:22] or not isinstance(b["name"], str) or not isinstance(b["config"], dict) or not isinstance(b["measured"], dict) or isinstance(b["created"], bool) or not isinstance(b["created"], (int, float)):
@@ -404,11 +409,22 @@ class Backups:
             have = settings.current()
             lines = ["%s: %s, now %s" % (labels[k], _show(v), _show(have[k])) for k, v in new.items() if v != have[k]]
         elif part in ("services", "accounts", "baselines"):
-            now = now or {}
-            lines = lists([x["name"] for k, x in new.items() if k not in now and (part != "accounts" or "hash" in x)], [x["name"] for k, x in new.items() if k in now and any(now[k].get(f) != v for f, v in x.items())], [x["name"] for k, x in now.items() if k not in new])
+            ways, now = new.get("ways") if part == "accounts" else None, now or {}
+            if part == "accounts":
+                new, now = new["people"], now["people"]
+            fields = lambda x, y: set(x) | (set(y) & set(permissions.DETAILS) if ways is not None else set())
+            lines = lists([x["name"] for k, x in new.items() if k not in now and (part != "accounts" or "hash" in x)], [x["name"] for k, x in new.items() if k in now and any(now[k].get(f) != x.get(f) for f in fields(x, now[k]))], [x["name"] for k, x in now.items() if k not in new])
             if part == "accounts":
                 lost = [x["name"] for k, x in new.items() if k not in now and "hash" not in x]
                 warn += ["These accounts have to be added again by hand, because the backup does not contain their passwords: %s" % _names(lost)] * bool(lost)
+            if ways is not None:
+                access = self.app.access
+                content, missing = access.fitting(ways)
+                content = access.parse(content)
+                a, b = content["roles"], access.roles
+                lines += lists(["role " + r["name"] for k, r in a.items() if k not in b], ["role " + r["name"] for k, r in a.items() if k in b and b[k] != r], ["role " + r["name"] for k, r in b.items() if k not in a])
+                lines += [text for k, text in WAYS.items() if content[k] != getattr(access, k)]
+                warn += ["%s will be turned off until you enter its %s again, because the backup does not contain it." % (WAYS[x], "password" if x == "directory" else "client secret") for x in missing]
         elif part == "favorites":
             lines = ["%d favorites, now %d" % (len(new), len(now or []))] if new != now else []
         elif part == "alerts":
@@ -518,8 +534,12 @@ class Backups:
             with a.lock:
                 a._save(windows=parts["alerts"]["windows"], link=parts["alerts"]["link"], details=parts["alerts"]["details"], **channels)
         if "accounts" in parts:
-            for name in app.accounts.replace(parts["accounts"]):
-                app.end_sessions(name)
+            ways = parts["accounts"]["ways"]
+            if ways is not None:
+                app.access.replace(ways)
+            for name in app.accounts.replace(parts["accounts"]["people"], ways is None):
+                app.signin.end_all(name)
+            app.signin.look_again_soon()
         if "baselines" in parts:
             folder = app.baselines.folder
             os.makedirs(folder, mode=0o700, exist_ok=True)

@@ -9,7 +9,10 @@ changes a setting.
 
 Open the address that your IT department gave you, for example `http://SERVER:8787`, and sign in.
 
-If there is a **Name** field and you got only a password, leave the name empty.
+If there is a **Name** field and you got only a password, leave the name empty. If IT told you to use your Windows account, enter that name and password.
+If there is a button such as **Sign in with Microsoft**, that is all you need.
+
+NetMedic may ask you to choose a password of your own, or to connect an authenticator app on your phone. It leads you through it. Keep the recovery codes: they let you in if the phone is lost.
 
 ## 2. Choose your problem
 

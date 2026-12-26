@@ -12,8 +12,8 @@ It needs Python 3.8+ and nothing else: no packages and no internet access (only 
 and the wire directly, so it works on minimal servers where `dig`, `mtr`, `tcpdump` and `nmap` are missing.
 
 * **[Quick start](docs/quick-start.md)**: for everybody who has a problem and no networking knowledge.
-* **[Administrator guide](docs/administrator-guide.md)**: accounts, services, monitoring, devices, locations, alerts, backups, settings, upgrading, troubleshooting.
-* **[Changelog](CHANGELOG.md)**: what is new in 1.5.0.
+* **[Administrator guide](docs/administrator-guide.md)**: accounts, Active Directory, single sign-on, services, monitoring, devices, locations, alerts, backups, settings, upgrading, troubleshooting.
+* **[Changelog](CHANGELOG.md)**: what is new in 1.6.0.
 
 ## Install with Portainer
 
@@ -53,7 +53,7 @@ the source can stay.
 | `NETMEDIC_PASSWORD` | made up | Left empty, a password is made up at the first start and printed in the container log. |
 | `NETMEDIC_PORT` | `8787` | Choose another one if this port is taken. |
 | `NETMEDIC_BIND` | `0.0.0.0` | One address of the server, to listen only there. |
-| `NETMEDIC_VERSION` | `latest` | For example `1.5.0`, to stay on one version. |
+| `NETMEDIC_VERSION` | `latest` | For example `1.6.0`, to stay on one version. |
 | `TZ` | `UTC` | Time zone of the times in the output, for example `America/Chicago`. |
 
 To update, open the stack, choose **Pull and redeploy**, turn on **Re-pull image and redeploy**, then **Update**. Without
@@ -68,7 +68,9 @@ The command line is there too: `docker exec -it netmedic netmedic doctor`.
 * **Simple mode** has ten guided tests, such as "I Cannot Access a Website". **Advanced mode** adds every tool, live traffic and files.
   Switch at the top of the page.
 * Everybody shares the main password until you add **accounts**. A standard user gets the guided tests and nothing else;
-  a technician gets the tools; an administrator also changes the settings.
+  a technician gets the tools; an administrator also changes the settings. **Roles of your own** fill the space between, and an account can be limited to certain locations.
+* **Active Directory, LDAP and single sign-on** (Microsoft Entra ID, Keycloak and others): people use the account that they have, their groups decide the role, and whoever leaves loses access.
+  Accounts of NetMedic can have a **second step** with an authenticator app. An **access log** shows who signed in, who was refused, and who changed what.
 * Save your website, printer or VPN as a **service**, and people test it by name.
 * Press ☆ to keep a tool in your favorites, or after a run to keep it with everything filled in.
 * **Monitoring** is off until an administrator turns it on. Then one page shows what worked and what did not, for the last hour up to the last 90 days,
@@ -86,15 +88,17 @@ The command line is there too: `docker exec -it netmedic netmedic doctor`.
 
 ![The health calendar: one color for each day](docs/calendar.jpg)
 
+![Active Directory: groups decide the role, and the test explains each step](docs/directory.jpg)
+
 All of this is optional. What contacts others or sends something is off until an administrator turns it on. There is no connection to NetBox yet; its CSV export can be imported.
 
-Upgrading from 1.4.0 or earlier keeps everything that is stored: see [Upgrading](docs/administrator-guide.md#upgrading).
+Upgrading from 1.5.0 or earlier keeps everything that is stored: see [Upgrading](docs/administrator-guide.md#upgrading).
 
 ### Keep it private
 
 Technicians and administrators can scan and capture traffic from that server. Use it on a trusted network, and do not forward its
-port from the internet. The connection is plain HTTP; for HTTPS put it behind your reverse proxy and set
-`NETMEDIC_BIND` to `127.0.0.1`, or mount a certificate and set `NETMEDIC_CERT` and `NETMEDIC_KEY` to its paths.
+port from the internet. The connection is plain HTTP; for [HTTPS](docs/administrator-guide.md#https) put it behind your reverse proxy and set
+`NETMEDIC_BIND` to `127.0.0.1`, or mount a certificate and set `NETMEDIC_CERT` and `NETMEDIC_KEY` to its paths. Do that before people enter passwords of your directory; single sign-on needs it.
 
 The container uses the server's network directly (`network_mode: host`), because that is what it tests. It gets two
 privileges, `NET_RAW` and `NET_ADMIN` (packets, and reading the firewall), a read-only system, and no access to Docker.
@@ -162,7 +166,8 @@ Also included: `links` `watch` `neigh` `route` `trace` `subnet` `sockets` `tcp` 
 * **What it contacts.** `doctor` uses 1.1.1.1, 8.8.8.8, www.google.com, Google's captive portal check and pool.ntp.org.
   Change them with options or in the settings, or use `--offline` on isolated networks. `--asn` asks Team Cymru; `--compare` asks
   public resolvers. Nothing else sends names to public DNS servers, unless an administrator allows it. Monitoring, once it is on, tests the same
-  internet addresses, your saved services and devices; messages go only to the mail server and the webhook that you enter, reports only to the main NetMedic that you connect.
+  internet addresses, your saved services and devices; messages go only to the mail server and the webhook that you enter, reports only to the main NetMedic that you connect;
+  names and passwords only to the directory that you enter, over an encrypted connection.
   The speed test is off and has no address until you enter one.
 * **Secrets.** Passwords and tokens in web addresses are used for the test, but never shown, stored or reported.
 * **It changes nothing.** No command alters the configuration of this host. `dhcp` never takes a lease.
@@ -171,6 +176,7 @@ Also included: `links` `watch` `neigh` `route` `trace` `subnet` `sockets` `tcp` 
 ## Limits
 
 * SNMP is v1/v2c only; v3 is not supported.
+* Single sign-on is OpenID Connect only; SAML and Kerberos are not supported.
 * `capture` is written in Python and misses packets on busy links (it tells you when). On those, record with `tcpdump -w`
   and run `netmedic pcap` on the file.
 * `perf` speaks its own protocol, not iperf's, and measures up to several Gbit/s.
@@ -184,6 +190,7 @@ sh build.sh                 # makes dist/netmedic
 python3 tests/run.py        # everything, in parallel; or: python3 tests/run.py Doctor
 node tests/browser.mjs      # every page in a real browser; needs Node 22 and Chrome, Chromium or Edge
 sh tests/persistence.sh IMAGE   # what is stored survives a new container, an update and a step back; needs Docker
+sh tests/directory.sh       # sign in with a real Samba domain controller, OpenLDAP and Keycloak in containers; needs Docker
 python3 tests/make_samples.py   # record the sample results again, after changing what a tool prints
 ```
 

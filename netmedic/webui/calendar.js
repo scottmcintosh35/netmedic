@@ -19,9 +19,9 @@ export async function calendarPage(main, _, query) {
     try { d = await api("/api/calendar" + queryText({month, site})); } catch (e) { if (e.status !== 401) error.textContent = e.message; return; }
     if (mine !== turn || !main.isConnected) return;
     error.textContent = ""; month = d.month; keep();
-    title.textContent = dayText(month, {month: "long", year: "numeric"});
-    const pick = d.sites.length > 1 && choose("c-site", "Location", d.sites.map(x => [String(x.id), x.name]), site || "0");
-    if (pick) pick[0].addEventListener("change", () => { site = pick[0].value === "0" ? "" : pick[0].value; day = ""; detail.replaceChildren(); load(); });
+    title.textContent = dayText(month, {month: "long", year: "numeric"}) + (state.me.here || d.sites.length > 1 ? "" : ", " + d.sites[0].name);
+    const pick = d.sites.length > 1 && choose("c-site", "Location", d.sites.map(x => [String(x.id), x.name]), String(d.site));
+    if (pick) pick[0].addEventListener("change", () => { site = pick[0].value; day = ""; detail.replaceChildren(); load(); });
     tools.replaceChildren(step(d.earlier, "Earlier month", "back"), title, step(d.later, "Later month", "arrow"), ...(pick ? [h("div", {class: "side"}, pick[1])] : []));
     if (focus) { const b = [...tools.querySelectorAll("button")].find(b => b.getAttribute("aria-label") === focus && !b.disabled) || tools.querySelector("button:not(:disabled)"); if (b) b.focus(); }
     const cells = [...Array(d.weekday).fill(null), ...d.days], weeks = [];

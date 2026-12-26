@@ -460,7 +460,7 @@ def _row(store, key, name, text, department, d, seen, limit, technical, now):
     return out
 
 
-def view(monitor, s, technical, may_manage, now):
+def view(monitor, s, technical, may_manage, now, only=None):
     """All locations, this one first, and whether what is wrong now concerns one of them or several."""
     store, limit = monitor.store, s["site_offline_after"] * 60
     names = monitor.names()
@@ -472,6 +472,7 @@ def view(monitor, s, technical, may_manage, now):
         except ValueError:
             d = None
         rows.append(_row(store, r["id"], r["name"], r["text"], r["department"], d, r["seen"], limit, technical, now))
+    rows = [r for r in rows if only is None or r["id"] in only]
     return {"now": now, "sites": rows, "spread": spread(store, rows, now), "offline_after": s["site_offline_after"], "manage": may_manage}
 
 

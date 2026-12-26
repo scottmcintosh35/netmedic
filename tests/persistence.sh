@@ -4,7 +4,7 @@
 # It uses a container and a volume of its own, and removes both at the end.
 set -eu
 export MSYS_NO_PATHCONV=1                                  # Git for Windows: leave /data alone
-NEW=$1 OLD=${2:-ghcr.io/scottmcintosh35/netmedic:1.4.0} NAME=netmedic-persistence-$$
+NEW=$1 OLD=${2:-ghcr.io/scottmcintosh35/netmedic:1.5.0} NAME=netmedic-persistence-$$
 trap 'docker rm -f "$NAME" > /dev/null 2>&1 || true; docker volume rm "$NAME" > /dev/null 2>&1 || true' EXIT INT TERM
 
 replace() {
@@ -16,7 +16,7 @@ replace() {
 ask() {
     echo "== $1"
     { cat << 'PY'
-import json, time, urllib.request
+import json, time, urllib.error, urllib.request
 def call(path, body=None, method=None, cookie=[""]):
     q = urllib.request.Request("http://127.0.0.1:8787" + path, None if body is None else json.dumps(body).encode(), {"X-Netmedic": "1", "Cookie": cookie[0]}, method=method)
     with urllib.request.urlopen(q, timeout=20) as r:
@@ -35,9 +35,15 @@ def wait(what, seconds=30):
     raise SystemExit("waited %d s for nothing" % seconds)
 wait(lambda: call("/healthz") is not None)
 call("/api/login", {"password": "local-test-only"})
-def before():                                              # what the version before has stored
+def refused(name, password):                               # does this account stay outside?
+    try:
+        call("/api/login", {"name": name, "password": password}, cookie=[""])
+    except urllib.error.HTTPError as e:
+        return e.code == 401
+def before(*more):                                         # what the version before has stored; more: accounts that were added since
     assert [s["name"] for s in call("/api/services")["services"]] == ["Ledger"], call("/api/services")
-    assert [a["name"] for a in call("/api/accounts")["accounts"]] == ["Sam"], call("/api/accounts")
+    assert sorted(a["name"] for a in call("/api/accounts")["accounts"]) == sorted(("Sam",) + more), call("/api/accounts")
+    assert call("/api/login", {"name": "Sam", "password": "local-test-sam-1"}, cookie=[""])["ok"]
     assert call("/api/settings")["values"]["latency_warn_ms"] == 150
     assert any(j["command"] == "check" for j in call("/api/jobs")), call("/api/jobs")
 def shown():
@@ -65,6 +71,7 @@ wait(lambda: shown()["incidents"] and points())
 t, i = history()
 assert t["status"] == "problem" and i["end"] is None, (t, i)
 open("/data/expected", "w").write(repr(i["start"]))
+open("/data/setup", "w").write(call("/api/session").get("setup") or "done")          # before 1.5 there was no assistant, and an update must not open it
 before()'
 replace "$NEW"
 ask "update: everything is still there, and the outage is an incident now" '
@@ -73,7 +80,7 @@ began = float(open("/data/expected").read())
 t, i = history()
 assert shown()["on"] and (i["start"], i["end"], t["outages"]) == (began, None, 1), (began, t, i)
 assert [b["name"] for b in call("/api/baselines")] == ["First"] and [w["name"] for w in call("/api/alerts")["windows"]] == ["Nightly"]
-assert call("/api/session")["setup"] == "done"             # the first questions are only for a new installation
+assert call("/api/session")["setup"] == open("/data/setup").read()
 case = next(x for x in call("/api/incidents")["incidents"] if x["name"] == "Ledger")
 assert case["start"] == began, case
 call("/api/incidents/%d" % case["id"], {"note": "Seen after the update"})
@@ -82,10 +89,17 @@ b = call("/api/backup", {"history": True, "private": True, "password": "local-te
 assert b["encryption"] and b["files"][0]["encrypted"], b
 d = call("/api/backup/check", {"name": b["made"], "password": "local-test-backup"})
 assert d["private"] and len(d["parts"]) >= 8, d
-assert {r["key"]: r["status"] for r in call("/api/system")["rows"]}["database"] == "healthy"'
+assert {r["key"]: r["status"] for r in call("/api/system")["rows"]}["database"] == "healthy"
+role = call("/api/access/roles", {"name": "Help desk", "text": "", "can": ["incidents"]})["id"]
+call("/api/accounts", {"name": "Hanna", "role": role, "password": "local-test-hanna-1"})
+call("/api/accounts", {"name": "Bert", "role": "administrator", "password": "local-test-bert-1", "blocked": True})
+call("/api/accounts", {"name": "Lea", "role": "technician", "password": "local-test-lea-1", "sites": [0]})
+call("/api/access/rules", {"idle_hours": 8})
+assert refused("Bert", "local-test-bert-1") and call("/api/access/log")["total"] > 3'
 replace "$NEW"
 ask "a killed and replaced container: the history goes on" '
-before()
+before("Hanna", "Bert", "Lea")
+assert refused("Bert", "local-test-bert-1") and call("/api/access")["rules"]["idle_hours"] == 8 and any(e["text"] == "Role saved" for e in call("/api/access/log")["events"])
 began, had = float(open("/data/expected").read()), points()
 wait(lambda: points() > had, 45)
 t, i = history()
@@ -98,16 +112,21 @@ made = call("/api/backup")["files"][0]["name"]             # and back from the e
 r = call("/api/backup/restore", {"name": made, "parts": ["devices"], "password": "local-test-backup"})
 assert r["restored"]["parts"] and [d["name"] for d in call("/api/devices")["devices"]] == ["Test switch"], r'
 replace "$OLD"
-ask "back to the version before: it works, and leaves the newer history alone" '
-before()
-assert "newer version" in (shown()["problem"] or ""), shown()
-import sqlite3, glob
-copies = [f for f in glob.glob("/data/monitor*.db") if sqlite3.connect(f).execute("PRAGMA user_version").fetchone()[0] == 1]
-assert len(copies) == 1 and sqlite3.connect(copies[0]).execute("SELECT count(*) FROM incident").fetchone()[0] >= 1, copies          # the history from before the update
+ask "back to the version before: it works, and lets nobody in whom it would not limit" '
+before()                                                   # it knows no blocks, limits and own roles, so it must not know these accounts either
+assert refused("Bert", "local-test-bert-1") and refused("Lea", "local-test-lea-1") and refused("Hanna", "local-test-hanna-1")
+if tuple(map(int, call("/api/session")["version"].split("."))) >= (1, 5):
+    assert shown()["on"] and not shown()["problem"] and history()[1]["start"] == float(open("/data/expected").read()), shown()          # the same format: the history goes on
+else:
+    assert "newer version" in (shown()["problem"] or ""), shown()
+    import sqlite3, glob
+    copies = [f for f in glob.glob("/data/monitor*.db") if sqlite3.connect(f).execute("PRAGMA user_version").fetchone()[0] == 1]
+    assert len(copies) == 1 and sqlite3.connect(copies[0]).execute("SELECT count(*) FROM incident").fetchone()[0] >= 1, copies          # the history from before the update
 call("/api/settings", {"latency_warn_ms": 150, "gateway_warn_ms": 40})'
 replace "$NEW"
 ask "and forward again: nothing was lost" '
-before()
+before("Hanna", "Bert", "Lea")
+assert refused("Bert", "local-test-bert-1") and call("/api/login", {"name": "Lea", "password": "local-test-lea-1"}, cookie=[""])["ok"]
 assert shown()["on"] and history()[1]["start"] == float(open("/data/expected").read()) and [b["name"] for b in call("/api/baselines")] == ["First"]
 assert [d["name"] for d in call("/api/devices")["devices"]] == ["Test switch"] and len(call("/api/backup")["files"]) >= 2
 print("the history file has %d KB" % (shown()["size"] / 1024))'
