@@ -213,12 +213,12 @@ for (const [n, width] of WIDTHS.entries()) for (const mode of ["simple", "advanc
 };
 
 // --- running them ------------------------------------------------------------------------------------------------
-const start = Date.now(), word = process.argv[2] || "", names = Object.keys(TESTS).filter(n => word[0] === "!" ? !n.includes(word.slice(1)) : n.includes(word)), failed = [];
+const start = Date.now(), word = process.argv[2] || "", names = Object.keys(TESTS).filter(n => word[0] === "!" ? !n.includes(word.slice(1)) : n.includes(word)), failed = [], passed = [];
 async function run(name) {
   const t = Date.now();
   try {
     const p = await TESTS[name]();
-    must(!p.errors.length, "script errors: " + p.errors.slice(0, 3).join(" | ")); must(!p.outside.length, "loaded from outside: " + p.outside.slice(0, 3)); p.close();
+    must(!p.errors.length, "script errors: " + p.errors.slice(0, 3).join(" | ")); must(!p.outside.length, "loaded from outside: " + p.outside.slice(0, 3)); p.close(); passed.push(name);
     console.log(`ok    ${name} (${((Date.now() - t) / 1000).toFixed(1)} s)`);
   } catch (e) { failed.push(name); console.log(`FAIL  ${name}\n    ${e.message}`); }
 }
@@ -231,5 +231,5 @@ try {
   for (const n of flows) await run(n);                        // one after the other: they change the settings
   for (let i = 0; i < wide.length; i += 5) await Promise.all(wide.slice(i, i + 5).map(run));
 } catch (e) { failed.push("starting"); console.log("FAIL  " + e.message); }
-console.log(`\n${names.length - failed.length} passed, ${failed.length} failed in ${((Date.now() - start) / 1000).toFixed(0)} s`);
+console.log(`\n${passed.length} passed, ${failed.length} failed, ${names.length - passed.length - failed.filter(n => names.includes(n)).length} not run in ${((Date.now() - start) / 1000).toFixed(0)} s`);
 await finish(failed.length ? 1 : 0);
