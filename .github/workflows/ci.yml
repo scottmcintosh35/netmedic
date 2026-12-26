@@ -39,9 +39,10 @@ jobs:
           google-chrome --version && node --version
           (node tests/browser.mjs '!every page' > flows.txt 2>&1 || echo failed >> flows.txt) &
           (node tests/browser.mjs 'every page' > pages.txt 2>&1 || echo failed >> pages.txt) &
+          (node tests/browser.mjs --links > links.txt 2>&1 || echo failed >> links.txt) &
           wait
-          cat flows.txt pages.txt
-          ! grep -qx failed flows.txt pages.txt
+          cat flows.txt pages.txt links.txt
+          ! grep -qx failed flows.txt pages.txt links.txt
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

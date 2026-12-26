@@ -96,9 +96,9 @@ function one(main, id) {
       h("dl", {class: "kv"}, [["Assigned to", person(t)], ["Priority", t.priority], ["Created", `${when(t.created)} by ${t.who}`], ["Last change", t.changed && when(t.changed)], ["Read from Zoho Desk", t.checked && t.state === "there" && ago(t.checked, d.now)]].filter(r => r[1]).map(([k, v]) => [h("dt", null, k), h("dd", null, v)])),
       h("div", {class: "row"}, t.link && outside(t.link, "Open in Zoho Desk"), d.may && t.state === "there" && button("Read the state now", "again", ev => { ev.currentTarget.disabled = true; act({look: true}, "Read").finally(() => { known = ""; }); }), d.may && ["waiting", "failed"].includes(t.state) && confirmButton("Do not send it", "Withdraw this ticket?", () => act({withdraw: true}, "Withdrawn"))));
     redraw(about, h("h2", null, "What it is about"), h("ul", {class: "plainlist"}, t.about.map(a => h("li", null, h("span", {class: "dim"}, a.kind_text + ": "), a.link ? h("a", {href: a.link}, a.text || "open") : a.text)), t.devices.filter(([k]) => !t.about.some(a => a.kind === "device" && a.link.endsWith("/" + k))).map(([k, n]) => h("li", null, h("span", {class: "dim"}, "Device: "), h("a", {href: "#/devices/" + k}, n)))),
-      t.text && h("details", null, h("summary", null, "The text that was sent"), h("p", {class: "pre"}, t.text)));
+      t.text && h("details", null, h("summary", null, t.state === "there" ? "The text that was sent" : "The text"), h("p", {class: "pre"}, t.text)));
     redraw(log, h("ul", {class: "plainlist"}, t.log.map(x => h("li", null, h("span", {class: "dim small"}, `${when(x.time)}, ${x.who}`), h("br"), h("b", null, x.action), x.text && x.action !== "Ticket created" ? h("span", {class: "pre"}, h("br"), x.text) : null))));
-    form.hidden = !d.may || t.state !== "there";
+    form.hidden = !d.may || t.state !== "there"; notes.hidden = form.hidden && !t.log.length;
   }
   state.leave = poll(async alive => { const d = await api("/api/tickets/" + id); if (alive()) draw(d); }, 15000, failed);
 }

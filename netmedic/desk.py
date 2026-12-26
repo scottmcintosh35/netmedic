@@ -757,7 +757,7 @@ class Desk(Service):
             if kind == "port":
                 r = self.links.db.one("SELECT device FROM nic WHERE id = ?", ref)
                 link = "#/devices/%d/ports" % r["device"] if r else ""
-            abouts.append({"kind": kind, "kind_text": tickettext.KINDS[kind], "text": data.get("names", {}).get("%s:%s" % (kind, ref), ""), "link": link % ref if "%s" in link else link})
+            abouts.append({"kind": kind, "kind_text": tickettext.KINDS[kind], "text": re.sub("^Problem with ", "", data.get("names", {}).get("%s:%s" % (kind, ref), "")), "link": link % ref if "%s" in link else link})
         look = "untested" if t["closed"] or t["state"] in ("dropped", "withdrawn", "gone") else "problem" if t["state"] == "failed" else "attention" if t["state"] in ("unsure", "waiting") and t["error"] else "running" if t["state"] in ("waiting", "sending", "unsure") else "healthy" if t["assignee"] else "attention"
         return {"id": t["id"], "number": t["number"], "link": t["url"] or "", "subject": t["subject"], "state": t["state"], "state_text": STATES[t["state"]] or t["status"] or "In Zoho Desk", "status": look, "closed": bool(t["closed"]), "priority": t["priority"] or "", "assignee": t["assignee"] or "", "auto": bool(t["auto"]),
                 "created": t["created"], "changed": t["changed"], "checked": t["checked"], "who": t["who"], "next": t["next"] if t["state"] in ("waiting", "unsure") else None, "error": t["error"], "about": abouts}

@@ -308,7 +308,7 @@ class Snmp:
                 if got == "again":
                     continue
             if got is None:
-                raise SnmpError("silent", "no SNMP answer from %s: %s" % (self.ip, "wrong community, SNMP off, or an access list (devices never say which)" if self.version != 3 else "it answered at first and then stopped"))
+                raise SnmpError("silent", "no SNMP answer from %s: %s" % (self.ip, "wrong community, SNMP off, or an access list (devices never say which)" if self.version != 3 else "it answered at first and then stopped" + (". Often the password or the method of the encryption is wrong then" if self.access.get("priv") else "")))
             _, error, _, found = got
             if error == 1:
                 raise SnmpError("answer", "the answer of %s would be too long" % self.ip)

@@ -85,7 +85,7 @@ def _of_device(links, ref, now, run):
     f["devices"], f["todo"], f["state"] = [d["id"]], TODO["device"] if down else [], "" if t is None else "does not answer" if down else "answers"
     for c, whose in unify.cases_near(links, now - 1, now):
         if d["id"] in whose and c["end"] is None:
-            f["found"].append("Incident #%d since %s: %s" % (c["id"], reports.when(c["start"]), plain("down", c["part"], c["name"])[0]))
+            f["found"].append("Incident %d since %s: %s" % (c["id"], reports.when(c["start"]), plain("down", c["part"], c["name"])[0]))
             f["also"].add(("case", str(c["id"])))
     f["found"] += ["%s. %s" % (w["title"], w["text"]) for w in store.all("SELECT title, text, link FROM warning WHERE ended IS NULL ORDER BY first DESC") if device_in(w["link"]) == d["id"]][:10]
     return f

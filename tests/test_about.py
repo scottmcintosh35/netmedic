@@ -89,6 +89,7 @@ class Device(Everything):
         self.assertEqual((r["name"], r["how"], r["link"]), ("sw-core-1", "same address", self.links.services["netbox"].link(r["ref"])))
         self.assertEqual({k: v for k, v in r["rows"] if k in ("Model", "Serial number", "Asset tag", "Site", "Room", "Rack", "Belongs to")}, {"Model": "EX-24", "Serial number": "SN-1", "Asset tag": "A-1", "Site": "Main office", "Room": "Server room", "Rack": "rack R1, unit 20", "Belongs to": "IT"})
         self.assertIn(["Address", "192.0.2.2", "192.0.2.2", True], r["pairs"])
+        self.assertIn(["Manufacturer and model", "Cisco SIM-9200-24P", "Example Networks EX-24", None], r["pairs"])
         self.assertTrue({f["field"] for f in d["inventory"]["findings"]} & {"Serial number"}, d["inventory"]["findings"])
         m = d["monitoring"]
         self.assertEqual((m["joined"]["name"], m["joined"]["groups"], [p["name"] for p in m["problems"]], [p["name"] for p in m["past"]], m["total"]), ("sw-core", ["Network"], ["Interface Gi1/0/3(): Link down"], ["Unavailable by ICMP ping"], 1))

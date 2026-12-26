@@ -445,14 +445,16 @@ class NetBox(Service):
             rows.append(dict(d, ref=r["ref"], name=r["name"], link=self.link(r["ref"]), device=device if device in names else None, device_name=names.get(device)))
         return {"now": now or time.time(), "kind": kind, "rows": rows, "total": total, "page": page, "pages": (total + PAGE - 1) // PAGE, "counts": {r["kind"]: r["n"] for r in db.all("SELECT kind, count(*) AS n FROM remote WHERE service = 'netbox' GROUP BY kind")}, "state": self.state()}
 
-    def pair(self, d, r, serial=None):
-        """Both sides next to each other: [[label, NetMedic, NetBox, is it the same or None if only one side knows it]]."""
+    def pair(self, d, r, hardware=None):
+        """Both sides next to each other: [[label, NetMedic, NetBox, is it the same or None if only one side knows it]]. hardware: what the device says about itself over SNMP."""
+        hardware = hardware or {}
+        serial = hardware.get("serial")
         ip, kinds = unify.plain_ip(d["address"]) or unify.plain_ip(d["ip"]) if d else "", dict(devices.CATEGORIES)
         rows = [("Name", d and d["name"], r and r["name"], d and r and bool(unify.names_of(d["name"], d["address"]) & unify.names_of(r["name"]))),
                 ("Address", d and (ip or d["address"]), r and r["address"], d and r and (ip in r["addresses"] if ip else None)), ("Hardware address", d and d["mac"], r and ", ".join(r["macs"][:4]), d and r and (d["mac"] in r["macs"] if d["mac"] and r["macs"] else None)),
                 ("Kind", d and kinds.get(d["category"]), r and r["role"], None), ("Location", d and d["location"], r and ", ".join(x for x in (r["site"], r["room"]) if x), d and r and (same_place(d["location"], r) if r["site"] else None)),
                 ("Department", d and d["department"], r and r["department"], d and r and (same(d["department"], r["department"]) if r["department"] else None)), ("Serial number", serial, r and r["serial"], same(serial, r["serial"]) if serial and r else None),
-                ("Manufacturer and model", None, r and " ".join((r["maker"], r["model"])).strip(), None), ("State", d and ("last seen " + day(d["last"]) if d["last"] else "never seen"), r and r["state"], None)]
+                ("Manufacturer and model", " ".join(str(hardware.get(k) or "") for k in ("maker", "model")).strip(), r and " ".join((r["maker"], r["model"])).strip(), None), ("State", d and ("last seen " + day(d["last"]) if d["last"] else "never seen"), r and r["state"], None)]
         return [[label, a or "", b or "", ok if (a or "") or (b or "") else None] for label, a, b, ok in rows if a or b]
 
     def one(self, key):
@@ -472,7 +474,7 @@ class NetBox(Service):
         f = self.one(key)
         d, r = self.both(f)
         a = self.links.db.one("SELECT state FROM agent WHERE device = ?", f["device"]) if f["device"] else None
-        out = {"now": time.time(), "finding": self.shown(f), "sides": self.pair(d, r, (unify.stored_json(a["state"]).get("hardware") or {}).get("serial") if a else None) if d or r else [], "device": {"id": d["id"], "name": d["name"], "state": d["state"]} if d else None, "record": {"ref": r["ref"], "name": r["name"], "link": self.link(r["ref"])} if r else None, "options": [], "may": may, "writes": self.set["write"]}
+        out = {"now": time.time(), "finding": self.shown(f), "sides": self.pair(d, r, unify.stored_json(a["state"]).get("hardware") if a else None) if d or r else [], "device": {"id": d["id"], "name": d["name"], "state": d["state"]} if d else None, "record": {"ref": r["ref"], "name": r["name"], "link": self.link(r["ref"])} if r else None, "options": [], "may": may, "writes": self.set["write"]}
         if f["state"] in ("open", "rejected"):
             out["options"] = self.options(f, d, r)
         return out

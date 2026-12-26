@@ -49,11 +49,11 @@ def _inventory(links, d):
     out = {"state": n.state(), "joined": None, "choices": choices, "findings": n.search(device=d["id"])["findings"][:10] if n.set["compare"] else []}
     if r:
         agent = links.db.one("SELECT state FROM agent WHERE device = ?", d["id"])
-        serial = (unify.stored_json(agent["state"]).get("hardware") or {}).get("serial") if agent else None
+        hardware = unify.stored_json(agent["state"]).get("hardware") if agent else None
         place = ", ".join(str(v) for v in (r.get("rack") and "rack %s" % r["rack"], r.get("position") and "unit %g" % r["position"], r.get("face") and str(r["face"]).lower()) if v)
         rows = [("Role", r.get("role")), ("Manufacturer", r.get("maker")), ("Model", r.get("model")), ("Serial number", r.get("serial")), ("Asset tag", r.get("asset")), ("State", r.get("state")), ("Site", r.get("site")), ("Region", r.get("region")),
                 ("Room", r.get("room")), ("Rack", place), ("Belongs to", r.get("department")), ("Platform", r.get("platform")), ("Main address", r.get("address")), ("Tags", ", ".join(r.get("tags") or []))]
-        out["joined"] = dict(joined, name=r["name"], link=n.link(joined["ref"]), rows=[[k, v] for k, v in rows if v], pairs=n.pair(d, r, serial))
+        out["joined"] = dict(joined, name=r["name"], link=n.link(joined["ref"]), rows=[[k, v] for k, v in rows if v], pairs=n.pair(d, r, hardware))
     return out
 
 
