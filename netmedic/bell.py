@@ -31,14 +31,20 @@ def wishes(app, user):
     return dict(DEFAULTS, **(app.look.db.mine(user, "notices") or {})) if app.look.usable() else dict(DEFAULTS)
 
 
-def wish(app, user, names, body):
-    if not isinstance(body, dict) or set(body) - set(DEFAULTS):
+def clean(d, names):
+    """Wishes, checked. names: the locations that there are."""
+    if set(d) != set(DEFAULTS):
         raise UserError("bad request")
-    d = dict(wishes(app, user), **body)
     kinds, whole = {k for k, _ in KINDS}, lambda v: isinstance(v, int) and not isinstance(v, bool)
     if not isinstance(d["group"], bool) or d["least"] not in RANK or not isinstance(d["off"], list) or not all(isinstance(k, str) and k in kinds for k in d["off"]) or not isinstance(d["sites"], list) or not all(whole(s) and s in names for s in d["sites"]):
         raise UserError("bad request")
-    d.update(off=sorted(set(d["off"])), sites=sorted(set(d["sites"])))
+    return dict(d, off=sorted(set(d["off"])), sites=sorted(set(d["sites"])))
+
+
+def wish(app, user, names, body):
+    if not isinstance(body, dict):
+        raise UserError("bad request")
+    d = clean(dict(wishes(app, user), **body), names)
     app.look.db.choose(user, "notices", None if d == DEFAULTS else d)
     return d
 

@@ -1398,6 +1398,7 @@ class Backup(Base):
     def start(self):
         app = web.App("a long password", self.dir)
         self.addCleanup(self.close, app.monitor)
+        self.addCleanup(app.look.close)
         return app
 
     def fill(self):
@@ -1460,12 +1461,13 @@ class Backup(Base):
         self.assertEqual((p["accounts"]["changes"], p["baselines"]["changes"]), (["Changed: Ann", "Removed: Eve"], ["Added: Good"]))
         self.assertEqual((p["alerts"]["changes"], len(p["alerts"]["warnings"])), (["Added: maintenance window Update"], 1))              # and that the webhook stays off
         self.assertEqual(self.state(), changed)                                            # looking changes nothing
-        done = b.restore(name, [k for k, _ in backup.PARTS if k not in ("connections", "history")], None, "Ada")
+        used = [k for k, _ in backup.PARTS if k in p and k != "history"]
+        done = b.restore(name, used, None, "Ada")
         after = self.state()
         self.assertEqual({k: v for k, v in after.items() if k not in ("alerts", "history")}, {k: v for k, v in before.items() if k not in ("alerts", "history")})
         self.assertEqual((after["alerts"]["alerts.json"]["email"], after["alerts"]["alerts.json"]["webhook"]["on"]), (before["alerts"]["alerts.json"]["email"], False))                      # the webhook address is not known any more
         self.assertEqual([n["title"] for n in store.all("SELECT * FROM notice")], ["A backup was restored"])
-        b.restore(done["safety"], [k for k, _ in backup.PARTS if k not in ("connections", "history")], None, "Ada")                  # and everything back, passwords included
+        b.restore(done["safety"], used, None, "Ada")                  # and everything back, passwords included
         self.assertEqual(self.state(), changed)
         self.assertEqual(self.start().monitor.alerts.email["password"], "mail-secret")
 

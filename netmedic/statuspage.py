@@ -51,13 +51,17 @@ def _harmless(*texts):
                 pass
 
 
-def save(db, data):
-    only(data, *DEFAULTS)
-    d = dict(conf(db), **data)
+def clean(d):
+    """The settings of the page, checked."""
+    only(d, *DEFAULTS)
     out = {"audience": among(d, "audience", [a[0] for a in AUDIENCES]), "title": line(d, "title", 60, True, "The heading"), "intro": words(d, "intro", 500, "The introduction"), "days": among(d, "days", (7, 30, 90)),
            **{k: flag(d, k) for k in ("uptime", "history", "planned")}}
     _harmless(out["title"], out["intro"])
-    db.put("status page", out)
+    return out
+
+
+def save(db, data):
+    db.put("status page", clean(dict(conf(db), **only(data, *DEFAULTS))))
 
 
 def _keys(value, limit, form, what):

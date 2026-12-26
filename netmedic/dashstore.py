@@ -59,6 +59,12 @@ class Dash(Database):
             self.write(("INSERT OR REPLACE INTO kept VALUES (?, ?)", (name, text)))
             self.cache[name] = text
 
+    def renew(self, *steps):
+        """Change more than one value at once, for a restore."""
+        with self.lock:
+            self.write(*steps)
+            self.cache.clear()
+
     def mine(self, user, key, default=None):
         """What one person has chosen."""
         r = self.one("SELECT value FROM person WHERE user = ? AND key = ?", user.lower(), key)
