@@ -104,7 +104,7 @@ After the password, NetMedic asks for a number from an authenticator app (TOTP, 
 | Rule | Default | |
 |---|---|---|
 | Second step | nobody has to | Or administrators, or everybody. |
-| Wrong tries before one has to wait | 5 | Counted for a name at one address. Three times as many for a name from everywhere, four times as many for an address. The wait begins with 30 seconds and doubles up to 15 minutes. |
+| Wrong tries before one has to wait | 5 | Counted for a name at one address. Three times as many for a name from everywhere, four times as many for an address. The wait begins with 30 seconds and doubles up to 15 minutes. Tries from another address never hold up the main password. |
 | Shortest password | 10 | For new passwords, 10 to 64. |
 | Sign out after hours without use | 12 | 1 to 168. |
 | A session lasts at most | no limit | In hours, up to 720. |
@@ -134,7 +134,7 @@ People sign in with the name and password that they use for Windows, and their g
 People can enter `sam`, `sam@example.com` or `EXAMPLE\sam`. For OpenLDAP, FreeIPA and others choose **Another LDAP directory**; there the name is the attribute `uid`, unless you enter another one.
 
 * The password is handed to the directory once and forgotten. It is not stored and not logged.
-* **When somebody leaves**: every 15 minutes NetMedic checks everybody who is signed in. Whoever was disabled, locked, deleted or has lost the group is signed out then. If no server of the directory answers, people who are signed in may stay for
+* **When somebody leaves**: every 15 minutes NetMedic checks everybody who is signed in. Whoever was disabled or deleted, whose account has ended, or who has lost the group is signed out then. A Windows account that is locked after wrong passwords cannot sign in, but stays signed in where it is. If no server of the directory answers, people who are signed in may stay for
   up to 4 hours; both can be changed.
 * An account of NetMedic with the same name goes first.
 * A second step for Windows accounts is not possible this way. Use single sign-on for that.
@@ -155,7 +155,7 @@ Microsoft leaves the groups out for people who are in more than 200 of them; Net
 value of each app role instead of an object ID.
 
 **Keycloak**: a client with **Client authentication** on, the redirect URI, and a mapper of the kind *Group Membership* with the claim name `groups` that is added to the ID token. The address is `https://login.example.com/realms/NAME`; a group is
-written as Keycloak sends it, usually with its path, such as `/it`. **Authentik, Google and others** work the same way, if they send groups or roles.
+written as Keycloak sends it, usually with its path, such as `/it`. **Authentik and others** work the same way, if they send groups or roles.
 
 * If you do not know what the provider sends, let somebody try: the access log shows the groups that came with a refusal.
 * NetMedic asks the provider only when somebody signs in. **Whoever leaves can therefore stay until the session ends**, 8 hours unless you change it. To be sure, block the name under **People** and it ends at once.
