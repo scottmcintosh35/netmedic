@@ -654,7 +654,7 @@ class Pieces(unittest.TestCase):
             app.accounts.delete("Ann")
             self.assertIsNone(app.signin.second(ticket, codes.pop(), "192.0.2.1"))
             with mock.patch.object(permissions, "write_json", side_effect=UserError("the disk is full")), mock.patch("sys.stderr"):          # nobody is kept out, and the number still works only once
-                app.accounts.all = {"ann": dict(permissions.Accounts(folder).all.get("ann", {}), name="Ann", second={"secret": "A" * 32, "last": 0, "codes": []})}
+                app.accounts.all = {"ann": dict(permissions.Accounts(folder).all.get("ann", {}), name="Ann", role="standard", second={"secret": "A" * 32, "last": 0, "codes": []})}
                 number = totp.code("A" * 32, int(began // 30))
                 self.assertEqual([app.accounts.check_second("Ann", number, began) for _ in range(2)], ["app", ""])
 
@@ -742,6 +742,21 @@ class Pieces(unittest.TestCase):
             with open(os.path.join(d, "accounts.json")) as f:
                 self.assertEqual(sorted(json.load(f)[0]), ["hash", "name", "role", "rounds", "salt"])          # nothing that 1.5.0 would not know
             self.assertFalse(os.path.exists(os.path.join(d, "access.json")))
+
+    def test_an_older_version_lets_nobody_in_whom_it_would_not_limit(self):
+        """1.5.0 skips accounts whose role it does not know. It would ignore a block, an end, a limit and the second step."""
+        with tempfile.TemporaryDirectory() as d:
+            a = permissions.Accounts(d)
+            for name, more in (("Plain", {}), ("Changes", {"change": True}), ("Blocked", {"blocked": True}), ("Ends", {"until": "2027-01-31"}), ("Limited", {"sites": [1]}), ("Second", {})):
+                a.save(name, "technician", "a long password", more)
+            a.set_second("Second", totp.new_secret(), 1)
+            old = lambda: sorted(x["name"] for x in json.load(open(os.path.join(d, "accounts.json"))) if x["role"] in permissions.RANK)          # what 1.5.0 checks
+            self.assertEqual(old(), ["Changes", "Plain"])
+            again = permissions.Accounts(d)
+            self.assertEqual((again.damaged, again.all), (False, a.all))
+            self.assertEqual({x["role"] for x in again.list()}, {"technician"})
+            again.save("Blocked", "technician", None, {"blocked": False}), again.set_second("Second")
+            self.assertEqual(old(), ["Blocked", "Changes", "Plain", "Second"])
 
 
 if __name__ == "__main__":

@@ -127,6 +127,11 @@ def details(a):
     return out
 
 
+def on_disk(a):
+    """An account as it is stored. NetMedic 1.5 knows no blocked or limited accounts and no second step, and would let these people in with a password alone. The "+" makes it skip them: after a step back they cannot sign in."""
+    return dict(a, role="+" + a["role"]) if any(a.get(k) for k in ("sites", "until", "blocked", "second")) else a
+
+
 class Accounts:
     """Named accounts in accounts.json: a salted, slow hash of each password, never the password."""
 
@@ -136,6 +141,7 @@ class Accounts:
         try:
             with open(self.path, encoding="utf-8") as f:
                 for a in json.load(f):
+                    a = dict(a, role=re.sub(r"^\+", "", a["role"]))
                     if _NAME.match(a["name"]) and (a["role"] in RANK or _OWN.match(a["role"])) and usable(a):
                         self.all[a["name"].lower()] = dict({k: a[k] for k in ("name", "role") + KEPT if k in a}, **details(a))
         except FileNotFoundError:
@@ -178,7 +184,7 @@ class Accounts:
                 a["hash"] = _hash(password, a["salt"], ROUNDS)
             new = dict(self.all)
             new[name.lower()] = a
-            write_json(self.path, list(new.values()))
+            write_json(self.path, [on_disk(a) for a in new.values()])
             self.all, self.damaged = new, False
 
     # --- the second step
@@ -187,7 +193,7 @@ class Accounts:
         """Store the second step of an account, or take it away. The caller holds the lock."""
         a = {k: v for k, v in self.all[key].items() if k != "second"}
         new = dict(self.all, **{key: dict(a, second=second) if second else a})
-        write_json(self.path, list(new.values()))
+        write_json(self.path, [on_disk(a) for a in new.values()])
         self.all = new
 
     def set_second(self, name, secret=None, step=0):
@@ -239,7 +245,7 @@ class Accounts:
                 have = self.all.get(k, {})
                 if usable(a) or have:
                     new[k] = dict({f: v for f, v in have.items() if f in KEPT and not usable(a) or f in DETAILS and older}, **a)
-            write_json(self.path, list(new.values()))
+            write_json(self.path, [on_disk(a) for a in new.values()])
             changed = [a["name"] for k, a in self.all.items() if new.get(k) != a] + [a["name"] for k, a in new.items() if k not in self.all]
             self.all, self.damaged = new, False
             return changed
@@ -249,5 +255,5 @@ class Accounts:
             if name.lower() not in self.all:
                 raise UserError("that account does not exist")
             new = {k: a for k, a in self.all.items() if k != name.lower()}
-            write_json(self.path, list(new.values()))
+            write_json(self.path, [on_disk(a) for a in new.values()])
             self.all = new
