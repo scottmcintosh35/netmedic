@@ -632,7 +632,7 @@ class Pages(Base):
         for method, p, body, who, status in (("GET", path, None, self.sam, 403), ("GET", "/api/traps", None, self.sam, 403), ("GET", "/api/connections", None, self.sam, 403), ("GET", "/api/connections/snmp", None, self.toni, 403), ("POST", "/api/connections/snmp/try", {}, self.toni, 403), ("DELETE", "/api/connections/snmp", None, self.toni, 403),
                                              ("DELETE", "/api/connections/snmp/profiles/" + key, None, None, 400), ("GET", "/api/connections/other", None, None, 404), ("GET", path + "/99999", None, None, 400), ("GET", "/api/ports/99999", None, None, 400), ("GET", path + "/%d?period=9y" % nic, None, None, 400)):
             self.ask(method, p, body, who, status)
-        self.assertEqual(self.ask("GET", "/api/connections", cookie=self.toni)["connections"][0]["status"], "healthy")
+        self.assertEqual({x["id"]: x["status"] for x in self.ask("GET", "/api/connections", cookie=self.toni)["connections"]}["snmp"], "healthy")
         log = self.ask("GET", "/api/access/log")["events"]
         texts = {(r["text"], r["detail"]) for r in log}
         self.assertIn(("Connection changed", "snmp, on, timeout, tries"), texts)

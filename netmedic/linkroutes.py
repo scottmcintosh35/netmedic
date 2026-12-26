@@ -2,10 +2,10 @@
 import re
 
 from . import ports as portpages
+from .connections import MISSING
 from .core import UserError
 from .permissions import allowed
 
-MISSING = object()                                     # this address does not exist
 LONG = 200000                                          # bytes of a request that may carry a certificate
 
 
@@ -96,4 +96,25 @@ def _traps(c, rest):
     return c.app.links.traps.search(c.get("q"), c.number("device"), c.get("severity"), c.get("category"), c.number("days", None, 1, 400), c.number("page", 0, 0, 100000), key=c.number("id"))
 
 
-ROUTES = {"connections": _connections, "ports": _ports, "traps": _traps}
+def _zabbix(c, rest):
+    """The problems of Zabbix. Reading needs the technical details, acknowledging a permission of its own."""
+    c.need("technical details")
+    c.store()
+    z, m = c.app.links.services["zabbix"], re.match(r"^/(widget|\d{1,20})$", rest)
+    _sure(z.on, "the connection to Zabbix is turned off")
+    if c.method == "GET" and not rest:
+        return z.search(c.get("q"), c.number("least", 0, 0, 5), c.get("state"), c.number("device"), c.number("days", None, 1, 5000), c.number("page", 0, 0, 100000), c.now)
+    if not m:
+        return MISSING
+    if c.method == "GET":
+        return z.widget() if m.group(1) == "widget" else z.detail(m.group(1))
+    if c.method == "POST" and m.group(1) != "widget":
+        c.need("zabbix")
+        body = c.body()
+        _sure(isinstance(body, dict) and set(body) == {"acknowledge"})
+        z.acknowledge(c.who["name"], m.group(1), body["acknowledge"], c.now)
+        return z.detail(m.group(1))
+    return MISSING
+
+
+ROUTES = {"connections": _connections, "ports": _ports, "traps": _traps, "zabbix": _zabbix}

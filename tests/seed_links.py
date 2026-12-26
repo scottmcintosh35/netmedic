@@ -9,12 +9,14 @@ the folder. A line in the file DATA/sim-commands changes something: "plug 3 0", 
 import json
 import os
 import random
+import socket
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sim_devices as sim  # noqa: E402
+import sim_services  # noqa: E402
 from netmedic import connections, devices, monitoring, ports  # noqa: E402
 
 FOLDER, H, D = sys.argv[1], 3600.0, 86400
@@ -51,13 +53,37 @@ def snmp_devices(links, now):
     return switch, ups, nas
 
 
+def free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
 def old_traps(links, now, devices_):
     """Two messages that arrived before, as if the receiver had been on."""
     t = links.traps
-    t.save({"on": True, "listen": "127.0.0.1", "port": 16162, "known": False})
+    t.save({"on": True, "listen": "127.0.0.1", "port": free_port(), "known": False})
     links.db.write(*[("INSERT INTO trap (time, last, count, source, device, oid, title, text, category, severity, version, detail, mark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '2c', ?, ?)",
                       (now - a * H, now - b * H, n, "192.0.2.9", devices_["UPS server room"], oid, title, text, "power", severity, json.dumps({"values": [["1.3.6.1.4.1.318.2.3.3.0", "UPS: " + title]], "uptime": 77}), "seed%d" % a))
                      for a, b, n, oid, title, text, severity in ((30, 29.9, 3, "1.3.6.1.4.1.318.0.5", "Runs on its battery", "There is a power failure. The battery lasts for a limited time.", "problem"), (29.8, 29.8, 1, "1.3.6.1.4.1.318.0.9", "Mains power is back", "The UPS charges its battery again.", "healthy"))])
+
+
+def zabbix(links, now):
+    """Hosts of which some are in the list of devices, with problems now and before."""
+    z = sim_services.Zabbix()
+    web, core, ups, old = z.host("srv-files-1", "192.0.2.21", "Servers", "File server", template="Linux by Zabbix agent"), z.host("sw-core-1", "192.0.2.2", "Network", type="Switch"), z.host("ups-1", "192.0.2.9", "Power"), z.host("srv-app-2", "192.0.2.120", "Servers", location="Server room", template="Linux by Zabbix agent")
+    z.host("prn-label", "192.0.2.31", "Printers", template="Printer by SNMP")
+    z.host("ap-warehouse", "192.0.2.143", "Network", type="Access point", location="Warehouse")
+    z.host_for_netmedic()
+    z.problem(web, "Linux: FS [/srv]: Space is low (used > 80%)", 2, ago=26 * H)
+    z.problem(old, "Nginx: Service is down", 4, ago=0.4 * H)
+    z.problem(core, "Interface Gi1/0/12(): Link down", 1, ago=3 * H)
+    for host, name, severity, ago, lasted in ((web, "Linux: High CPU utilization (over 90% for 5m)", 2, 40 * H, 1500), (web, "Unavailable by ICMP ping", 4, 75.1 * H, 9000), (ups, "APC: UPS is on battery", 4, 30 * H, 700), (core, "Interface Gi1/0/3(): Link down", 3, 57 * H, 7 * H), (old, "Linux: srv-app-2 has been restarted (uptime < 10m)", 2, 110 * H, 600)):
+        z.problem(host, name, severity, ago=ago, lasted=lasted)
+    x = links.services["zabbix"]
+    x.save({"on": True, "url": z.url, "token": z.TOKEN, "write_token": z.WRITER, "ack": True, "least": 1, "every": 1})
+    x.run()
+    return z
 
 
 def main():
@@ -67,6 +93,7 @@ def main():
     links = connections.installed(monitor, FOLDER)
     switch, ups, _ = snmp_devices(links, now)
     old_traps(links, now, {d["name"]: d["id"] for d in monitor.store.all("SELECT id, name FROM device")})
+    z = zabbix(links, now)
     links.stop()
     monitor.store.close()
     print("ready", flush=True)
@@ -85,8 +112,11 @@ def main():
                 switch.rows[int(words[1])]["in_errors"] += int(words[2])
             elif words[0] in ("battery", "power"):
                 ups.output, ups.charge, ups.minutes = (3, 64, 17) if words[0] == "battery" else (2, 100, 42)
+            elif words[0] == "over":                       # every problem in Zabbix is over
+                for k in [k for k, e in z.events.items() if e.get("r_eventid") == "0"]:
+                    z.recover(k)
             elif words[0] == "trap":
-                switch.agent.trap(16162, "1.3.6.1.6.3.1.1.5.3", [(sim.IF + "1.10103", "i", 10103)])
+                switch.agent.trap(links.traps.set["port"], "1.3.6.1.6.3.1.1.5.3", [(sim.IF + "1.10103", "i", 10103)])
 
 
 if __name__ == "__main__":

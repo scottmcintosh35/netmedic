@@ -50,6 +50,7 @@ CREATE TABLE trap (id INTEGER PRIMARY KEY, time REAL NOT NULL, last REAL NOT NUL
   planned INTEGER NOT NULL DEFAULT 0, incident INTEGER);
 CREATE INDEX trap_last ON trap (last);
 """]
+MISSING = object()                                     # an address under /api/ that does not exist
 LIMIT, TIMEOUT = 32 << 20, 20                          # bytes of an answer; seconds
 WAITS = [60, 120, 300, 600, 1800, 3600]                # seconds until the next try after failures in a row
 LOCAL = ("localhost", "127.0.0.1", "::1")
@@ -280,6 +281,9 @@ class Service:
         r = self.links.db.one("SELECT next FROM service WHERE name = ?", self.name)
         return not r or not r["next"] or r["next"] <= now or r["next"] > now + 90000          # the clock was set back
 
+    def also(self, now):
+        """What has to be done more often than the synchronization."""
+
     def round(self, now):
         """One synchronization. Returns what is worth knowing about the other side, as a dictionary."""
         raise NotImplementedError
@@ -406,6 +410,7 @@ class Connections:
                     if x.due(now):
                         x.busy = True
                         self.submit(x.run)
+                x.also(now)
             for p in self.parts:
                 if p.on:
                     p.tick(s, now)
@@ -423,7 +428,7 @@ class Connections:
         """Forget what belongs to devices that no longer exist, and what is too old."""
         db, born, old = self.db, self.born(), now - s["monitor_days"] * 86400
         for r in db.all("SELECT service, ref, device, born FROM link"):
-            if born and born.get(r["device"]) != r["born"]:
+            if born and r["device"] > 0 and born.get(r["device"]) != r["born"]:
                 db.write(("DELETE FROM link WHERE service = ? AND ref = ?", (r["service"], r["ref"])))
         db.write(("DELETE FROM problem WHERE end < ?", (old,)), ("DELETE FROM finding WHERE state != 'open' AND last < ?", (old,)), ("DELETE FROM change WHERE time < ?", (min(old, now - 730 * 86400),)))
         for x in self.all():
@@ -444,7 +449,9 @@ def installed(monitor, data, log=None):
     """The connections that this version knows."""
     from .ports import Ports
     from .traps import Traps
+    from .zabbix import Zabbix
     links = Connections(monitor, data, log)
+    links.services = {x.name: x for x in (Zabbix(links),)}
     links.ports = Ports(links)
     links.traps = Traps(links, links.ports)
     links.parts += [links.ports, links.traps]

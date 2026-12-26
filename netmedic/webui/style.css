@@ -569,6 +569,7 @@ p.onlysmall { display: none; }
 .portkey { display: inline-grid; place-items: center; width: 22px; height: 20px; border: 2px solid var(--edge); border-radius: 5px; background: var(--off-soft); color: var(--off); }
 .portkey.off { border-style: dashed; }
 .portkey.uplink { place-items: start end; border-color: var(--line); }
+.widgets { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; }
 .healthcards { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); align-items: start; }
 .healthcard { padding: 14px 16px; gap: 6px; }
 .healthline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }

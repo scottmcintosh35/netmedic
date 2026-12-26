@@ -18,6 +18,7 @@ import {setupPage} from "/setup.js";
 import {solvePage} from "/simple.js";
 import {sitesPage} from "/sites.js";
 import {trapsPage} from "/traps.js";
+import {zabbixPage} from "/zabbix.js";
 import {warningsPage} from "/warnings.js";
 
 const dark = matchMedia("(prefers-color-scheme: dark)");
@@ -99,7 +100,7 @@ function drawMenu(page) {
     $("nav").replaceChildren(...[["sites", "Locations", "destination"], ["incidents", "Incidents", "pulse"], ["calendar", "Calendar", "history"], ["help", "Help", "help"], ["settings", "Settings", "settings"]].map(([p, text, pic]) => h("a", {href: "#/" + p, class: p === "settings" ? "onlysmall" : null, "aria-current": at === p ? "page" : null}, icon(pic, 20), h("span", null, text))));
     return;
   }
-  const more = [state.me.locations || can("sites") ? ["sites", "Locations", "destination"] : null, can("devices") ? ["devices", "Devices", "server"] : null].filter(Boolean), about = {health: "monitor", changes: "monitor", incidents: "monitor", warnings: "monitor", calendar: "monitor", traps: "monitor", setup: "settings"}, here = about[page] || page;
+  const more = [state.me.locations || can("sites") ? ["sites", "Locations", "destination"] : null, can("devices") ? ["devices", "Devices", "server"] : null].filter(Boolean), about = {health: "monitor", changes: "monitor", incidents: "monitor", warnings: "monitor", calendar: "monitor", traps: "monitor", zabbix: "monitor", setup: "settings"}, here = about[page] || page;
   const links = advanced() ? [["", "Home", "home"], ["solve", "Guided tests", "heart"], ["monitor", "Monitoring", "pulse"], ...more, ["runs", "Runs", "history"], ["files", "Files and snapshots", "folder"], ["tools", "All tools explained", "tools"], ["help", "Help", "help"], ["settings", "Settings", "settings"]]
     : [["", "Home", "home"], ["monitor", "Monitoring", "pulse"], ...more, ["runs", can("all runs") ? "Runs" : "My tests", "history"], ["help", "Help", "help"], ["settings", "Settings", "settings"]];
   $("nav").replaceChildren(...links.map(([p, text, pic]) => h("a", {href: "#/" + p, class: p === "settings" ? "onlysmall" : null, "aria-current": here === p ? "page" : null}, icon(pic, 20), h("span", null, text))));
@@ -108,7 +109,7 @@ function drawMenu(page) {
 
 // --- pages ------------------------------------------------------------------------------------------------
 const PAGES = {"": ["Home", homePage], solve: ["Guided tests", solvePage], job: ["Result", jobPage], report: ["Report", reportPage], runs: ["Runs", runsPage], help: ["Help", helpPage], settings: ["Settings", settingsPage], monitor: ["Monitoring", monitorPage], changes: ["What Changed?", changesPage], health: ["Health report", healthPage],
-  incidents: ["Incidents", incidentsPage], warnings: ["Early warnings", warningsPage], calendar: ["Health calendar", calendarPage], notices: ["Notifications", noticesPage], sites: ["Locations", sitesPage], devices: ["Devices", devicesPage, "devices"], traps: ["Traps", trapsPage, "devices"], setup: ["Setup", setupPage, "setup"],
+  incidents: ["Incidents", incidentsPage], warnings: ["Early warnings", warningsPage], calendar: ["Health calendar", calendarPage], notices: ["Notifications", noticesPage], sites: ["Locations", sitesPage], devices: ["Devices", devicesPage, "devices"], traps: ["Traps", trapsPage, "devices"], zabbix: ["Zabbix", zabbixPage, "technical details"], setup: ["Setup", setupPage, "setup"],
   tools: ["All tools", toolsPage, "tools"], run: ["Tool", runPage, "tools"], files: ["Files", filesPage, "files"]};
 let first = true;
 function route() {
