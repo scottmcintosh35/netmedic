@@ -40,7 +40,7 @@ PARTS = [("settings", "Settings"), ("services", "Saved services"), ("devices", "
 FILES = {"settings": r"settings\.json", "services": r"services\.json", "devices": r"devices\.json", "sites": r"(?:sites|reporting)\.json", "alerts": r"alerts\.json", "accounts": r"(?:accounts|access)\.json", "baselines": r"baselines/[0-9a-f]{12}\.json", "favorites": r"favorites\.json",
          "history": r"history/(?:monitor\.db|runs/[0-9a-f]{16}\.json)"}
 MAX_JSON, MAX_TOTAL, MAX_FILES, MAX_SEALED = 20 << 20, 6 << 30, 20000, 200 << 20         # MAX_SEALED: Fernet needs the whole file in memory
-WAYS = {"rules": "Rules for signing in", "blocked": "Blocked names", "directory": "Signing in with a directory"}
+WAYS = {"rules": "Rules for signing in", "blocked": "Blocked names", "directory": "Signing in with a directory", "sso": "Single sign-on"}
 KEEP_SAFETY, KEEP_UPLOADS, RETRY = 5, 3, 3600
 DEVICE = ("id",) + devices.FIELDS + ("ip", "state", "source", "created", "first", "last")
 _busy = threading.Lock()
@@ -424,7 +424,7 @@ class Backups:
                 a, b = content["roles"], access.roles
                 lines += lists(["role " + r["name"] for k, r in a.items() if k not in b], ["role " + r["name"] for k, r in a.items() if k in b and b[k] != r], ["role " + r["name"] for k, r in b.items() if k not in a])
                 lines += [text for k, text in WAYS.items() if content[k] != getattr(access, k)]
-                warn += ["%s will be turned off until you enter its password again, because the backup does not contain it." % WAYS[x] for x in missing]
+                warn += ["%s will be turned off until you enter its %s again, because the backup does not contain it." % (WAYS[x], "password" if x == "directory" else "client secret") for x in missing]
         elif part == "favorites":
             lines = ["%d favorites, now %d" % (len(new), len(now or []))] if new != now else []
         elif part == "alerts":

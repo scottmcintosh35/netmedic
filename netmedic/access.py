@@ -10,7 +10,7 @@ import re
 import secrets
 import threading
 
-from . import directory, journal, permissions
+from . import directory, journal, permissions, sso
 from .core import UserError
 from .settings import write_json
 
@@ -20,7 +20,7 @@ SECOND = [("nobody", "Nobody has to; everybody may"), ("administrators", "Admini
 NUMBERS = {"idle_hours": (12, 1, 168), "max_hours": (0, 0, 720), "tries": (5, 3, 20), "password_min": (10, 10, 64), "log_days": (365, 30, 3650)}
 RULES = dict({k: v[0] for k, v in NUMBERS.items()}, second="nobody", proxies=[])
 # what a backup leaves out, and the settings that have to be the same for the secret that is used now to fit
-SECRETS = {"directory": ("password", ("kind", "servers", "security", "user"), directory.EMPTY)}
+SECRETS = {"directory": ("password", ("kind", "servers", "security", "user"), directory.EMPTY), "sso": ("secret", ("issuer", "client"), sso.EMPTY)}
 
 
 def _line(data, key, limit, what, empty=True):
@@ -75,7 +75,7 @@ def clean_rules(data, old):
 class Access:
     def __init__(self, folder):
         self.path, self.lock, self.damaged = os.path.join(folder, "access.json"), threading.Lock(), False
-        self.roles, self.rules, self.blocked, self.directory = {}, dict(RULES), [], dict(directory.EMPTY)
+        self.roles, self.rules, self.blocked, self.directory, self.sso = {}, dict(RULES), [], dict(directory.EMPTY), dict(sso.EMPTY)
         self.load()
 
     def load(self):
@@ -110,20 +110,24 @@ class Access:
         blocked = d.get("blocked", [])
         if not isinstance(blocked, list) or any(not isinstance(b, str) for b in blocked):
             raise ValueError
-        people = directory.clean(d.get("directory", {}), directory.EMPTY, lambda r: r in permissions.RANK or r in roles)
-        return {"roles": roles, "rules": rules, "blocked": blocked[:MAX_BLOCKED], "directory": people}
+        known = lambda r: r in permissions.RANK or r in roles
+        people, single = directory.clean(d.get("directory", {}), directory.EMPTY, known), sso.clean(d.get("sso", {}), sso.EMPTY, known)
+        return {"roles": roles, "rules": rules, "blocked": blocked[:MAX_BLOCKED], "directory": people, "sso": single}
 
     def dump(self):
         out = {"roles": [dict(r, id=i) for i, r in self.roles.items()], "rules": {k: v for k, v in self.rules.items() if v != RULES[k]}, "blocked": self.blocked,
-               "directory": {k: v for k, v in self.directory.items() if v != directory.EMPTY[k]}}
+               "directory": {k: v for k, v in self.directory.items() if v != directory.EMPTY[k]}, "sso": {k: v for k, v in self.sso.items() if v != sso.EMPTY[k]}}
         return {k: v for k, v in out.items() if v}
 
     # --- backups
 
     def for_backup(self, private):
-        """What a backup holds: without private, no secrets."""
+        """What a backup holds: without private, no secrets, and a note that there was one."""
         out = self.dump()
-        return out if private else {k: {x: y for x, y in v.items() if x != SECRETS[k][0]} if k in SECRETS else v for k, v in out.items()}
+        for part, (secret, _, _) in SECRETS.items():
+            if not private and secret in out.get(part, {}):
+                out[part] = dict({k: v for k, v in out[part].items() if k != secret}, left_out=True)
+        return out
 
     def fitting(self, saved):
         """(content, what is turned off): the content of a backup as it can be used here. A secret that it lacks is taken from the present settings if it is for the same server and account."""
@@ -134,11 +138,11 @@ class Access:
             if not isinstance(content.get(part), dict):
                 continue
             c, mine = dict(empty, **content[part]), getattr(self, part)
-            if not c[secret] and all(c[k] == mine[k] for k in same):
-                c[secret] = mine[secret]
-            if c["on"] and c["user"] and not c[secret]:
-                c["on"] = False
-                missing.append(part)
+            if c.pop("left_out", False):
+                c[secret] = mine[secret] if all(c[k] == mine[k] for k in same) else ""
+                if c["on"] and not c[secret]:
+                    c["on"] = False
+                    missing.append(part)
             content[part] = c
         return content, missing
 
@@ -199,8 +203,8 @@ class Access:
             self._change(roles={i: r for i, r in self.roles.items() if i != key})
 
     def users_of(self, role):
-        """What else has this role: groups of the directory."""
-        return ["the group " + g["dn"] for g in self.directory["groups"] if g["role"] == role]
+        """What else has this role: groups of the directory and of single sign-on."""
+        return ["the group " + g["dn"] for g in self.directory["groups"] if g["role"] == role] + ["the group " + (g["name"] or g["value"]) for g in self.sso["groups"] if g["role"] == role]
 
     # --- directory
 
@@ -218,6 +222,22 @@ class Access:
         if not c["servers"] or not c["base"]:
             raise UserError("enter a server and the place to search first")
         return directory.Directory(c).try_out(name if isinstance(name, str) else "")
+
+    # --- single sign-on
+
+    def view_sso(self):
+        """The settings without the secret."""
+        return dict({k: v for k, v in self.sso.items() if k != "secret"}, secret_set=bool(self.sso["secret"]), kinds=sso.KINDS, answer=sso.ANSWER)
+
+    def save_sso(self, data):
+        with self.lock:
+            self._change(sso=sso.clean(data, self.sso, self.known))
+
+    def try_sso(self, data):
+        c = sso.clean(dict(data, on=False), self.sso, self.known)
+        if not c["issuer"]:
+            raise UserError("enter the address of the provider first")
+        return sso.try_out(c)
 
     # --- rules and blocked people
 

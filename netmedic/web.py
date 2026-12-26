@@ -10,6 +10,7 @@ Security model. Whoever signs in can probe the network from this host, so:
 """
 import argparse
 import hashlib
+import html
 import http.server
 import json
 import os
@@ -26,7 +27,7 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import accesslog, dns, early, endpoints, guide, kernel, permissions, profiles, reports, results, settings, signin, summaries, workflows
+from . import accesslog, dns, early, endpoints, guide, journal, kernel, permissions, profiles, reports, results, settings, signin, sso, summaries, workflows
 from .access import Access
 from .backup import Backups
 from .baselines import Baselines
@@ -310,6 +311,11 @@ def without_secrets(command, values):
     return {k: display_target(v) if isinstance(v, str) else v for k, v in values.items() if not (command == "snmp" and k == "community") and v not in (None, "", False)}
 
 
+SSO_PAGE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">%s<title>NetMedic</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css"></head>
+<body><main id="login" class="panel"><div class="brand"><img src="/icon.svg" alt="" width="40" height="40"><h1>NetMedic</h1></div><h2>%s</h2><p>%s</p><p><a class="button primary" href="/">Continue</a></p></main></body></html>
+"""
+SSO_DONE = (SSO_PAGE % ('<meta http-equiv="refresh" content="0; url=/">', "You are signed in", "One moment, NetMedic opens.")).encode()
 HERE = tuple("/api/" + x for x in ("solve", "status", "jobs", "commands", "overview", "favorites", "files", "monitor", "changes", "baselines", "warnings", "devices", "services", "system"))       # what is about this installation itself
 
 
@@ -725,8 +731,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", kind)
         headers = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": CSP, "Cache-Control": "no-store", "X-Frame-Options": "DENY"}
-        for k, v in dict(headers, **dict(extra)).items():
+        for k, v in dict(headers, **{k: v for k, v in extra if k != "Set-Cookie"}).items():
             self.send_header(k, v)
+        for k, v in extra:
+            if k == "Set-Cookie":                          # there can be more than one
+                self.send_header(k, v)
         if length is None:
             self.close_connection = True
         else:
@@ -759,6 +768,39 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if isinstance(result, dict):
             return self._json(result)
         return self._json({"ok": True}, extra=(("Set-Cookie", self._cookie(result)),))
+
+    def _sso(self, path, query):
+        """Send the browser to the provider of single sign-on, or take it back. These are pages, not parts of the interface."""
+        app, c, query = self.app, self.app.access.sso, {k: v[0] for k, v in query.items()}
+        safe = "; Secure" if app.secure or self.over_https() else ""
+        gone = ("Set-Cookie", "netmedic_sso=; HttpOnly; SameSite=Lax; Path=/sso; Max-Age=0" + safe)
+
+        def page(code, title, text, extra=(), more=""):
+            body = SSO_PAGE % (more, title, html.escape(text))
+            self._head(code, "text/html; charset=utf-8", len(body.encode()), extra)
+            self.wfile.write(body.encode())
+        if path == sso.START:
+            if not c["on"]:
+                return page(404, "This did not work", "Single sign-on is not turned on.")
+            here = urlsplit(c["address"])
+            try:
+                if self.headers.get("Host", "").lower() != here.netloc.lower() and not query.get("again"):          # the cookie has to be there when the provider sends the browser back to that address
+                    return self._head(302, "text/plain", 0, (("Location", c["address"] + sso.START + "?again=1"),))
+                where, kept = sso.begin(c)
+            except UserError as e:
+                journal.note("sso", "Nobody can sign in with single sign-on: %s" % e)
+                return page(502, "This did not work", "The provider for single sign-on cannot be reached. Try again later, or sign in with a password.")
+            return self._head(302, "text/plain", 0, (("Location", where), ("Set-Cookie", "netmedic_sso=%s; HttpOnly; SameSite=Lax; Path=/sso; Max-Age=%d%s" % (kept, sso.MINUTES * 60, safe))))
+        m = re.search(r"(?:^|;\s*)netmedic_sso=([\w.-]{20,300})", self.headers.get("Cookie", ""))
+        try:
+            result = app.signin.answer(m and m.group(1), query, self.visitor(), signin.browser_of(self.headers.get("User-Agent")))
+        except sso.Refused as e:
+            return page(403, "This did not work", e.public or "Try again. If it does not help, your administrator finds the reason in the access log.", (gone,))
+        if isinstance(result, int):
+            return page(429, "This did not work", "Too many attempts. Try again in %d seconds." % result, (gone,))
+        # a page that leads on, not a redirect: the cookie of the session is not sent along on a way that began at another website
+        self._head(200, "text/html; charset=utf-8", len(SSO_DONE), (gone, ("Set-Cookie", self._cookie(result))))
+        self.wfile.write(SSO_DONE)
 
     def _cookie(self, token):
         return "netmedic_session=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d%s" % (token, 7 * 86400, "; Secure" if self.app.secure or self.over_https() else "")
@@ -818,6 +860,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 time.sleep(max(0.5, 1.5 - (time.monotonic() - began)) if app.access.directory["on"] else 0.5)          # whether there is such a person cannot be told from the time it takes
                 raise Reply(401, {"error": "Wrong name or password" if app.names_needed() else "Wrong password"})
             return self._enter(result)
+        if self.command == "GET" and path in (sso.START, sso.ANSWER):
+            return self._sso(path, query)
         if self.command == "POST" and path == "/api/login/second":
             r = self._request_json()
             result = app.signin.second(r.get("ticket"), r.get("code"), self.visitor(), signin.browser_of(self.headers.get("User-Agent")))
@@ -831,7 +875,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return endpoints.site_report(self, app)        # another NetMedic: its signature is checked there
         who = app.who(self._token())
         if get and path == "/api/session":                 # the only thing told to strangers: is a name needed to sign in?
-            return self._json(app.about(who) if who else {"accounts": app.names_needed()})
+            return self._json(app.about(who) if who else {"accounts": app.names_needed(), "sso": sso.button(app.access.sso) if app.access.sso["on"] else ""})
         if not who:
             raise Reply(401, {"error": "Please sign in"})
         self.actor = who

@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """Access management over HTTP: own roles, limits, sessions, rules, blocked accounts and the access log."""
+import base64
+import http.client
 import json
 import os
 import re
 import sqlite3
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from test_web import PASSWORD, ROOT, Base  # noqa: F401  (also sets the import path)
-from netmedic import access, accesslog, directory, permissions, signin, totp, web
+from netmedic import access, accesslog, directory, permissions, signin, sso, totp, web
 from netmedic.core import UserError
 
 
@@ -412,9 +416,197 @@ class Directories(unittest.TestCase):
         self.assertRaisesRegex(UserError, "used by the group CN=Help", self.app.access.delete_role, role, self.app.access.users_of(role))
 
 
+class SingleSignOn(unittest.TestCase):
+    """The provider is replaced here by a few lines that check what a real one checks; tests/directory.sh asks a real Keycloak."""
+    ISSUER = "https://login.example.test/realms/office"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.dir)
+        self.app, self.asked = Pieces.app(self, self.dir), []
+        self.server = web.Server(("127.0.0.1", 0), type("H", (web.Handler,), {"app": self.app}))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.me = "http://localhost:%d" % self.server.server_port
+        self.config = {"on": True, "kind": "other", "issuer": self.ISSUER, "client": "netmedic", "secret": "client secret", "address": self.me, "groups": [{"value": "/it/network", "role": "administrator"}, {"value": "/it", "name": "IT", "role": "technician", "sites": [0]}]}
+        self.claims, self.userinfo, self.challenge = {}, {}, None
+        sso._known.clear()
+        p = mock.patch.object(sso, "fetch", self.fetch)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def fetch(self, c, url, form=None, headers=None):
+        self.asked.append(url)
+        if url.endswith("/.well-known/openid-configuration"):
+            return 200, {"issuer": self.ISSUER, "authorization_endpoint": self.ISSUER + "/auth", "token_endpoint": self.ISSUER + "/token", "userinfo_endpoint": self.ISSUER + "/me", "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"]}
+        if url.endswith("/me"):
+            return (200, self.userinfo) if headers == {"Authorization": "Bearer access"} else (401, {})
+        if form["client_id"] != "netmedic" or form["client_secret"] != "client secret":
+            return 401, {"error": "invalid_client"}
+        if form["code"] != "the code" or sso.challenge(form["code_verifier"]) != self.challenge or form["redirect_uri"] != self.me + "/sso/answer":
+            return 400, {"error": "invalid_grant"}
+        body = base64.urlsafe_b64encode(json.dumps(self.claims).encode()).decode().rstrip("=")
+        return 200, {"id_token": "e30.%s.x" % body, "access_token": "access"}
+
+    def get(self, path, cookies="", host=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=10)
+        c.request("GET", path, headers={"Cookie": cookies, "Host": host or urlsplit(self.me).netloc})
+        r = c.getresponse()
+        text = r.read().decode()
+        c.close()
+        return r, text
+
+    def leave(self):
+        """Press the button: (what the provider gets, the cookie)."""
+        r, _ = self.get("/sso/start")
+        self.assertEqual(r.status, 302)
+        query = {k: v[0] for k, v in parse_qs(urlsplit(r.getheader("Location")).query).items()}
+        cookie = r.getheader("Set-Cookie")
+        self.assertTrue("HttpOnly" in cookie and "SameSite=Lax" in cookie)
+        self.challenge = query["code_challenge"]
+        now = time.time()
+        self.claims = {"iss": self.ISSUER, "aud": "netmedic", "azp": "netmedic", "sub": "123", "exp": now + 60, "iat": now, "nonce": query["nonce"], "preferred_username": "Sam", "name": "Sam Miller", "groups": ["/other", "/it"]}
+        return query, cookie.split(";")[0]
+
+    def come_back(self, query, cookie, **more):
+        r, text = self.get("/sso/answer?" + urlencode(dict({"code": "the code", "state": query["state"]}, **more)), cookie)
+        got = [v for k, v in r.getheaders() if k == "Set-Cookie" and v.startswith("netmedic_session=")]
+        self.assertEqual(r.status == 200, bool(got))
+        if got:
+            self.assertTrue("SameSite=Strict" in got[0] and "HttpOnly" in got[0])
+            self.assertIn('http-equiv="refresh" content="0; url=/"', text)
+        return r.status, got[0].split("=")[1].split(";")[0] if got else "", text
+
+    def enter(self, **claims):
+        query, cookie = self.leave()
+        self.claims.update(claims)
+        return self.come_back(query, cookie)
+
+    def last(self):
+        e = self.app.log.search(action="refused")["events"][0]
+        return e["name"], e["text"], e["detail"]
+
+    def test_off_until_it_is_turned_on(self):
+        self.assertEqual([self.get(p)[0].status for p in ("/sso/start", "/sso/answer?code=x&state=y")], [404, 403])
+        self.assertEqual(json.loads(self.get("/api/session")[1]), {"accounts": False, "sso": ""})
+        self.assertEqual(self.asked, [])
+        self.app.access.save_sso(self.config)
+        self.assertEqual(json.loads(self.get("/api/session")[1]), {"accounts": False, "sso": "your company account"})
+
+    def test_in_and_out(self):
+        self.app.access.save_sso(self.config)
+        status, token, _ = self.enter()
+        who = self.app.who(token)
+        self.assertEqual((status, who["name"], who["label"], who["role"], who["sites"], who["how"]), (200, "sam@login.example.test", "Sam Miller", "technician", [0], "sso"))
+        self.assertEqual(json.loads(self.get("/api/session", "netmedic_session=" + token)[1])["name"], "sam@login.example.test")
+        self.assertEqual(self.app.who(self.enter(groups=["/it", "/it/network"], preferred_username="Tess@example.test")[1])["role"], "administrator")
+        self.app.access.save_sso({"groups": self.config["groups"][1:]})                     # a change of the settings applies at once
+        self.assertEqual(len([s for s in self.app.signin.list() if s["how"] == "sso"]), 2)
+        self.app.access.save_sso({"groups": [dict(self.config["groups"][1], role="standard")]})
+        self.assertEqual(self.app.who(token)["role"], "standard")
+        self.app.access.block("sam@login.example.test", True)
+        self.assertIsNone(self.app.who(token))
+        self.assertEqual(self.enter()[0], 403)
+        self.assertEqual(self.last()[1], "The name is blocked")
+        self.app.access.block("sam@login.example.test", False)
+        token = self.enter()[1]
+        with mock.patch.object(signin.time, "time", return_value=time.time() + 8 * 3600 + 5):
+            self.assertIsNone(self.app.who(token))                                         # it ends after some hours, used or not
+        token = self.enter()[1]
+        self.app.access.save_sso({"on": False})
+        self.assertIsNone(self.app.who(token))
+
+    def test_only_an_answer_to_a_question_of_this_browser_counts(self):
+        self.app.access.save_sso(self.config)
+        self.app.access.save_rules({"tries": 20})
+        query, cookie = self.leave()
+        for q, c, more in ((query, "", {}), (query, self.leave()[1], {}), ({"state": "x"}, cookie, {}), (query, "netmedic_sso=" + ".".join("a" * 30 for _ in "123"), {}), (query, cookie, {"code": ""}), (query, cookie, {"error": "access_denied", "error_description": "<b>No</b>"})):
+            status, _, text = self.come_back(q, c, **more)
+            self.assertEqual(status, 403)
+            self.assertNotIn("<b>", text)
+        self.assertEqual(self.last()[1], "The provider refused: access_denied b No /b")
+        self.assertFalse([a for a in self.asked if a.endswith("/token")])
+        query, cookie = self.leave()
+        self.leave()                                                                       # another attempt: PKCE and nonce no longer fit
+        self.assertEqual(self.come_back(query, cookie)[0], 403)
+
+    def test_only_a_statement_for_netmedic_that_is_valid_now(self):
+        self.app.access.save_sso(self.config)
+        self.app.access.save_rules({"tries": 20})
+        now = time.time()
+        for bad, why in (({"iss": "https://evil.example.test"}, "another provider"), ({"aud": "other"}, "another program"), ({"aud": ["netmedic", "other"], "azp": "other"}, "another program"), ({"azp": "other"}, "another program"), ({"exp": now - 500}, "at this time"), ({"exp": None}, "at this time"),
+                         ({"exp": True}, "at this time"), ({"iat": now + 500}, "at this time"), ({"nbf": now + 500}, "at this time"), ({"nonce": "x"}, "another attempt"), ({"nonce": None}, "another attempt"), ({"sub": ""}, "names nobody")):
+            self.assertEqual(self.enter(**bad)[0], 403, bad)
+            self.assertIn(why, self.last()[1])
+        self.assertEqual(self.enter(aud=["netmedic", "other"], exp=now - 60)[0], 200)      # clocks differ a little
+        for token in (None, "", "a.b", "a.b.c", "e30.W10.x", 5):
+            self.assertRaises(sso.Refused, sso.claims_of, token)
+
+    def test_groups(self):
+        self.app.access.save_sso(self.config)
+        self.app.access.save_rules({"tries": 20})
+        status, _, text = self.enter(groups=["/IT", "/itx", "x"])
+        self.assertEqual((status, "NetMedic has no role for you" in text), (403, True))
+        self.assertEqual(self.last(), ("sam@login.example.test", "Not in a group that has a role", "groups: /IT, /itx, x"))          # so that an administrator can see what arrives
+        for nothing in ([], None, 5, {"/it": 1}):
+            self.assertEqual(self.enter(groups=nothing)[0], 403)
+        self.userinfo = {"sub": "somebody else", "groups": ["/it"]}
+        self.assertEqual(self.enter(groups=None)[0], 403)
+        self.userinfo["sub"] = "123"
+        self.assertEqual(self.enter(groups=None)[0], 200)
+        self.userinfo = {}
+        self.assertEqual(self.enter(groups="/it")[0], 200)
+        self.assertEqual(self.enter(groups=None, _claim_names={"groups": "src1"})[0], 403)
+        self.assertIn("too many groups", self.last()[1])
+        self.app.access.save_sso({"claim": "realm_access.roles", "groups": [{"value": "net", "role": "standard"}]})
+        self.assertEqual(self.enter(realm_access={"roles": ["net"]})[0], 200)
+
+    def test_settings(self):
+        save, view = self.app.access.save_sso, self.app.access.view_sso
+        for bad in ({"issuer": ""}, {"issuer": "http://login.example.test"}, {"issuer": "https://login.microsoftonline.com/common/v2.0"}, {"issuer": "https://login.example.test/?x=1"}, {"client": ""}, {"address": ""}, {"address": "http://netmedic.example.test"}, {"address": "https://netmedic.example.test/x"},
+                    {"groups": []}, {"groups": [{"value": "", "role": "standard"}]}, {"groups": [{"value": "a", "role": "root"}]}, {"groups": [{"value": "a", "role": "standard"}] * 2}, {"groups": [{"value": "a", "role": "standard", "sites": []}]}, {"hours": 0}, {"kind": "x"}, {"verify": False}, {"ca": "x"}):
+            self.assertRaises(UserError, save, dict(self.config, **bad))
+        save(dict(self.config, issuer=self.ISSUER + "/.well-known/openid-configuration"))
+        self.assertEqual((view()["issuer"], view()["secret_set"]), (self.ISSUER, True))
+        self.assertNotIn("client secret", json.dumps(view()))
+        save({"hours": 4})
+        self.assertEqual(self.app.access.sso["secret"], "client secret")
+        self.assertEqual(access.Access(self.dir).sso, self.app.access.sso)
+        self.assertEqual([s["ok"] for s in self.app.access.try_sso({})], [True, True, True])
+        self.assertEqual([s["ok"] for s in self.app.access.try_sso({"secret": "wrong"})], [True, False, True])
+        kept = self.app.access.for_backup(False)
+        self.assertNotIn("client secret", json.dumps(kept))
+        self.assertEqual(self.app.access.fitting(kept)[0]["sso"]["secret"], "client secret")
+        save({"issuer": "https://other.example.test"})
+        self.assertEqual(self.app.access.sso["secret"], "")                                # a stored secret is not sent to another provider
+        content, missing = self.app.access.fitting(kept)
+        self.assertEqual((content["sso"]["on"], missing), (False, ["sso"]))
+        self.assertFalse(self.app.access.try_sso({})[0]["ok"])                             # it calls itself something else
+
+    def test_the_button_leads_to_the_address_that_the_provider_knows(self):
+        self.app.access.save_sso(self.config)
+        r, _ = self.get("/sso/start", host="10.0.0.5:8787")
+        self.assertEqual((r.status, r.getheader("Location"), r.getheader("Set-Cookie")), (302, self.me + "/sso/start?again=1", None))
+        r, _ = self.get("/sso/start?again=1", host="10.0.0.5:8787")
+        self.assertTrue(r.getheader("Location").startswith(self.ISSUER + "/auth?"))        # a proxy that changes the name does not make it go round in circles
+
+    def test_when_the_provider_is_silent(self):
+        self.app.access.save_sso(self.config)
+        with mock.patch.object(sso, "fetch", side_effect=UserError("login.example.test: it did not answer in time")), mock.patch("sys.stderr"):
+            r, text = self.get("/sso/start")
+            self.assertEqual((r.status, "sign in with a password" in text), (502, True))
+        query, cookie = self.leave()
+        self.app.access.save_sso({"secret": "wrong"})
+        with mock.patch("sys.stderr"):
+            self.assertEqual(self.come_back(query, cookie)[0], 403)
+        self.assertIn("does not accept the code or the client secret", self.last()[1])
+        self.assertTrue(self.app.login(PASSWORD, "192.0.2.1"))
+
+
 class Pieces(unittest.TestCase):
     def test_the_numbers_of_the_app(self):
-        rfc = __import__("base64").b32encode(b"12345678901234567890").decode()             # RFC 6238, appendix B
+        rfc = base64.b32encode(b"12345678901234567890").decode()             # RFC 6238, appendix B
         for when, number in ((59, "287082"), (1111111109, "081804"), (1111111111, "050471"), (1234567890, "005924"), (2000000000, "279037"), (20000000000, "353130")):
             self.assertEqual(totp.code(rfc, when // 30), number)
             for near in (-30, 0, 30):

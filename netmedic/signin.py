@@ -11,7 +11,7 @@ import secrets
 import threading
 import time
 
-from . import directory, journal, localtime, totp
+from . import directory, journal, localtime, sso, totp
 from .core import UserError
 from .permissions import ADMINISTRATOR, MAIN, person
 
@@ -139,6 +139,31 @@ class SignIn:
             log.add("account", "Used a recovery code", name, "own", address, "%d left" % left, now)
         return self.begin(t["got"], address, browser, now)
 
+    # --- single sign-on
+
+    def answer(self, kept, query, address, browser=""):
+        """The browser comes back from the provider: a session token, the seconds to wait, or sso.Refused with what the person may read."""
+        now, c, log = time.time(), self.app.access.sso, self.app.log
+        keys = [((address, "single sign-on"), self.app.access.rules["tries"]), ((address, None), self.app.access.rules["tries"] * 4)]          # not for a name: nobody can hold up the others
+        if not c["on"]:
+            raise sso.Refused("Single sign-on is not turned on", public="Single sign-on is not turned on.")
+        wait = self._wait(keys, now)
+        if wait:
+            return wait
+        try:
+            got = sso.finish(c, kept, query, now)
+            if self.app.access.is_blocked(got["name"]):
+                raise sso.Refused("The name is blocked", got["name"], public="Your sign-in worked, but NetMedic has no role for you. Ask your administrator.")
+        except sso.Refused as e:
+            log.add("refused", str(e), e.name, "sso", address, e.detail, now)
+            raise
+        except UserError as e:
+            journal.note("sso", "Nobody can sign in with single sign-on: %s" % e)
+            log.add("refused", "Single sign-on cannot be used: %s" % e, "", "sso", address, now=now)
+            raise sso.Refused(str(e))
+        self._forgive(keys)
+        return self.begin(got, address, browser, now)
+
     # --- setting up the second step
 
     def second_needed(self, account):
@@ -219,6 +244,8 @@ class SignIn:
 
     def _alive(self, s, now):
         rules = self.app.access.rules
+        if s["how"] == "sso" and now - s["began"] >= self.app.access.sso["hours"] * 3600:
+            return False                                   # the provider is not asked again before, so this is how long somebody who has left could stay
         return now - s["seen"] < rules["idle_hours"] * 3600 and not (rules["max_hours"] and now - s["began"] >= rules["max_hours"] * 3600)
 
     def _person(self, s, now):
@@ -232,6 +259,10 @@ class SignIn:
             if not c["on"] or self.app.access.is_blocked(s["name"]) or now - s["checked"] > (c["recheck"] + c["grace"]) * 60 + 120:
                 return None
             return person(s["name"], s["role"], self.app.access.roles, s["sites"], how="directory", label=s["label"])
+        if s["how"] == "sso":                              # which role the groups give is looked up each time, so that a change applies at once
+            c = self.app.access.sso
+            g = sso.match(c, s["groups"]) if c["on"] and (c["issuer"], c["claim"]) == (s["issuer"], s["claim"]) and not self.app.access.is_blocked(s["name"]) else None
+            return g and person(s["name"], g["role"], self.app.access.roles, g.get("sites"), how="sso", label=s["label"])
         return None
 
     # --- is everybody from the directory still allowed in?
