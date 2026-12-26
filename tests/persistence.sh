@@ -56,7 +56,8 @@ ask "version before: store something, and let an outage happen" '
 call("/api/services", {"name": "Ledger", "type": "tcp", "address": "127.0.0.1", "port": 1})
 call("/api/accounts", {"name": "Sam", "role": "standard", "password": "local-test-sam-1"})
 call("/api/settings", {"latency_warn_ms": 150, "monitor": True, "monitor_interval": 30, "monitor_fail_after": 1, "internet_targets": ["127.0.0.1"], "monitor_parts": ["internet", "services"]})
-call("/api/alerts/windows", {"name": "Nightly", "repeat": "daily", "start": "03:00", "minutes": 30})
+later = time.strftime("%H:%M", time.localtime(time.time() + 43200))        # never now: an outage during maintenance does not count
+call("/api/alerts/windows", {"name": "Nightly", "repeat": "daily", "start": later, "minutes": 30})
 call("/api/baselines", {"name": "First", "anyway": True})
 call("/api/jobs", {"command": "check", "values": {"target": "127.0.0.1:1"}})
 wait(lambda: all(j["status"] != "running" for j in call("/api/jobs")))

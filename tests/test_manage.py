@@ -603,8 +603,9 @@ class Early(Base):
             m.early._certificates(settings.current(), self.NOW + 60)
         c = m.store.one("SELECT * FROM certificate")
         self.assertEqual((c["error"], c["expires"] > self.NOW), ("not found", True))        # the date stays known
-        for name in ("links", "history", "baseline"):
-            m.early._run(name, settings.current())
+        with mock.patch.object(early.time, "time", return_value=self.NOW + 90):             # not the real clock, which passes NOW one day
+            for name in ("links", "history", "baseline"):
+                m.early._run(name, settings.current())
         self.assertEqual([e for e in journal.entries() if e["source"] == "early warnings"], [])
         profiles.delete(self.dir, next(iter(profiles.load(self.dir))))
         m.early._certificates(settings.current(), self.NOW + 120)
@@ -1475,8 +1476,8 @@ class System(Base):
         self.app.backups.error = "the disk is full"
         self.assertEqual((self.rows()["backup"]["status"], self.rows()["backup"]["value"]), ("problem", "Never"))
         self.app.backups.error = None
-        self.app.backups.make()
-        self.assertEqual((self.rows(time.time())["backup"]["value"], self.rows(time.time() + 5 * 86400)["backup"]["status"]), ("just now", "attention"))
+        made = os.stat(os.path.join(self.app.backups.folder, self.app.backups.make())).st_mtime
+        self.assertEqual((self.rows(made + 1)["backup"]["value"], self.rows(made + 5 * 86400)["backup"]["status"]), ("just now", "attention"))
         m.problem = "The history file is damaged"
         self.assertEqual((system.view(self.app, START)["status"], self.rows()["monitoring"]["text"]), ("problem", "The history file is damaged"))
 
