@@ -16,7 +16,7 @@ GOOD, WARN = 75, 90                                    # percent of memory, disk
 @widget("help", "Common troubleshooting options", "For everybody", "Buttons that begin a guided test.", need="solve", size=(12, 3), icon="wrench",
         options=[{"key": "show", "label": "Show", "kind": "choice", "choices": [["common", "The most common ones"], ["all", "All guided tests"]], "default": "common"}])
 def shortcuts(r, f, o):
-    common = ("internet", "slow", "website", "printer", "share", "health")
+    common = ("internet", "slow", "website", "email", "printer", "share", "health")
     return {"shape": "actions", "actions": [{"title": w["title"], "text": w["short"], "icon": w["icon"], "link": "#/solve/" + w["id"]} for w in workflows.WORKFLOWS if o["show"] == "all" or w["id"] in common], "link": None}
 
 

@@ -1,0 +1,46 @@
+/* The status page for everybody, and its settings. */
+.statuspage { max-width: 860px; margin: 0 auto; padding: 24px 16px 48px; background: var(--page); }
+.statuspage > header { display: flex; gap: 14px; align-items: center; margin-bottom: 20px; }
+.statuspage > header img { max-width: 160px; object-fit: contain; }
+.statuspage > header h1 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.statuspage > main, .statusinside { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.statusinside { max-width: 860px; }
+.statushead { display: flex; gap: 16px; align-items: center; border-left: 5px solid var(--off); }
+.statushead h2, .statushead p { margin: 0; }
+.statushead.shows-healthy { border-left-color: var(--healthy); } .statushead.shows-healthy > svg { color: var(--healthy); }
+.statushead.shows-attention { border-left-color: var(--attention); } .statushead.shows-attention > svg { color: var(--attention); }
+.statushead.shows-problem { border-left-color: var(--problem); } .statushead.shows-problem > svg { color: var(--problem); }
+.statushead.shows-maintenance { border-left-color: var(--maintenance); } .statushead.shows-maintenance > svg { color: var(--maintenance); }
+.newscard { background: var(--surface); border: 1px solid var(--line); border-left: 5px solid var(--info); border-radius: var(--radius); padding: 16px 20px; display: grid; gap: 8px; overflow-wrap: anywhere; }
+.newscard > *, .newscard h3 { margin: 0; }
+.newscard.shows-problem { border-left-color: var(--problem); } .newscard.shows-problem .newskind { color: var(--problem); }
+.newscard.shows-maintenance { border-left-color: var(--maintenance); } .newscard.shows-maintenance .newskind { color: var(--maintenance); }
+.newscard.shows-info .newskind { color: var(--info); }
+.newscard.shows-over { border-left-color: var(--off); } .newscard.shows-over .newskind { color: var(--dim); }
+.newskind, .expected { display: flex; gap: 8px; align-items: center; font-weight: 600; margin: 0; }
+.expected { font-weight: 400; }
+.updates { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--line); display: grid; gap: 8px; }
+.updates p { margin: 0; }
+.offers, .events { list-style: none; margin: 0; padding: 0; display: grid; }
+.offers > li, .events > li { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.offers > li:last-child, .events > li:last-child { border-bottom: 0; padding-bottom: 0; }
+.offerline { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.offername { flex: 1 1 200px; min-width: 0; display: grid; overflow-wrap: anywhere; }
+.events > li { display: flex; gap: 12px; } .events > li > div { min-width: 0; } .events > li.wide > article { flex: 1; }
+.events p { margin: 2px 0 0; }
+.uptime { margin-top: 10px; }
+.updays { display: flex; gap: 2px; height: 28px; }
+.updays i { flex: 1 1 0; min-width: 1px; border-radius: 2px; background: var(--healthy); }
+.updays .none { background: var(--line); }
+.updays .fair { background: linear-gradient(to top, var(--attention) 55%, var(--line) 55%); }
+.updays .bad { background: linear-gradient(to top, var(--problem) 30%, var(--line) 30%); }
+.upends { display: flex; justify-content: space-between; gap: 10px; margin: 4px 0 0; }
+.partpick { max-height: 260px; overflow-y: auto; border: 1px solid var(--edge); border-radius: 8px; padding: 8px 12px; display: grid; gap: 2px; }
+.partpick label { display: flex; gap: 10px; align-items: center; min-height: 32px; font-weight: 400; }
+.setrow { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.setrow .grow { flex: 1 1 220px; min-width: 0; display: grid; }
+.knownbox { display: grid; gap: 10px; border-left: 5px solid var(--attention); }
+.knownbox.is-fine { border-left-color: var(--healthy); }
+.knownbox > *, .knownbox h2 { margin: 0; }
+.askfirst .knownbox { margin-bottom: 14px; }
+.knownrow { display: flex; gap: 12px; align-items: flex-start; } .knownrow > div { min-width: 0; } .knownrow p { margin: 2px 0 0; }

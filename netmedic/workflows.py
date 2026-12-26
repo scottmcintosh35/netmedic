@@ -17,21 +17,23 @@ from .privacy import display_target
 
 # input: None, or what the page has to ask for. types: the saved services that fit.
 WORKFLOWS = [
-    {"id": "internet", "title": "My Internet Is Not Working", "icon": "globe-off", "short": "Finds out where the connection to the internet stops.", "input": None, "types": []},
-    {"id": "slow", "title": "My Internet Is Slow", "icon": "gauge", "short": "Measures delay, lost data, name lookup and stability.", "input": None, "types": []},
-    {"id": "website", "title": "I Cannot Access a Website", "icon": "browser", "short": "Tests one website from its name to its page.", "types": ["website"],
+    {"id": "internet", "title": "My internet is not working", "icon": "globe-off", "short": "Finds out where the connection to the internet stops.", "input": None, "types": []},
+    {"id": "slow", "title": "My internet is slow", "icon": "gauge", "short": "Measures delay, lost data, name lookup and stability.", "input": None, "types": []},
+    {"id": "website", "title": "I cannot access a website", "icon": "browser", "short": "Tests one website from its name to its page.", "types": ["website"],
      "input": {"label": "Address of the website", "placeholder": "www.example.com", "help": "Copy it from the address bar of your browser. Passwords and tokens in it are not stored."}},
-    {"id": "printer", "title": "I Cannot Connect to a Printer", "icon": "printer", "short": "Checks whether the printer can be reached and accepts print jobs.", "types": ["printer"],
+    {"id": "email", "title": "My email is not working", "icon": "mail", "short": "Checks whether the mail server or the webmail page answers.", "types": ["website", "tcp", "host"],
+     "input": {"label": "Address of the webmail page or the mail server", "placeholder": "mail.example.com", "help": "For webmail, copy it from the address bar of your browser. Your administrator can save it, so that nobody has to type it."}},
+    {"id": "printer", "title": "My printer is not working", "icon": "printer", "short": "Checks whether the printer can be reached and accepts print jobs.", "types": ["printer"],
      "input": {"label": "Name or address of the printer", "placeholder": "printer.example.com", "help": "It is often on the printer's display, under Network."}},
-    {"id": "share", "title": "I Cannot Access a Shared Folder", "icon": "folder", "short": "Checks whether the file server answers.", "types": ["share"],
+    {"id": "share", "title": "I cannot access a shared folder", "icon": "folder", "short": "Checks whether the file server answers.", "types": ["share"],
      "input": {"label": "Name of the file server", "placeholder": "fileserver", "help": "In \\\\fileserver\\documents, it is the part after the first two backslashes."}},
-    {"id": "drops", "title": "My Connection Keeps Dropping", "icon": "pulse", "short": "Watches the connection and records every interruption.", "types": [], "input": None, "minutes": [1, 5, 15, 30]},
-    {"id": "calls", "title": "My Phone Calls Are Breaking Up", "icon": "phone", "short": "Estimates the quality of internet phone calls.", "types": ["phone"], "input": None},
-    {"id": "vpn", "title": "I Cannot Connect to My VPN", "icon": "vpn", "short": "Checks whether the VPN server answers.", "types": ["vpn"],
+    {"id": "drops", "title": "My connection keeps dropping", "icon": "pulse", "short": "Watches the connection and records every interruption.", "types": [], "input": None, "minutes": [1, 5, 15, 30]},
+    {"id": "calls", "title": "My phone calls are breaking up", "icon": "phone", "short": "Estimates the quality of internet phone calls.", "types": ["phone"], "input": None},
+    {"id": "vpn", "title": "My VPN is not connecting", "icon": "vpn", "short": "Checks whether the VPN server answers.", "types": ["vpn"],
      "input": {"label": "Address of the VPN server", "placeholder": "vpn.example.com", "help": "Your administrator can save it, so that nobody has to type it."}},
-    {"id": "app", "title": "I Cannot Access an Application", "icon": "app", "short": "Tests a program that your company uses.", "types": ["tcp", "website", "host", "share", "printer", "phone"],
+    {"id": "app", "title": "I cannot access an application", "icon": "app", "short": "Tests a program that your company uses.", "types": ["tcp", "website", "host", "share", "printer", "phone"],
      "input": {"label": "Address of the application", "placeholder": "app.example.com:8443", "help": "A web address, or name:port."}},
-    {"id": "health", "title": "Run a Complete Health Check", "icon": "heart", "short": "Tests everything, from the cable to the websites.", "input": None, "types": []},
+    {"id": "health", "title": "Run a complete health check", "icon": "heart", "short": "Tests everything, from the cable to the websites.", "input": None, "types": []},
 ]
 BY_ID = {w["id"]: w for w in WORKFLOWS}
 SERVER_ONLY = "It shows the connection of the NetMedic server. Your own computer may be connected differently, for example over Wi-Fi."
@@ -39,6 +41,7 @@ LIMITS = {
     "internet": [SERVER_ONLY],
     "slow": [SERVER_ONLY, "It does not measure the download speed; it measures what makes a connection feel slow."],
     "website": [SERVER_ONLY, "A browser may still show an error because of its cookies, extensions or a sign-in. This test does not run the programs of a page."],
+    "email": [SERVER_ONLY, "It shows whether the mail server can be reached. It does not sign in: it cannot see a wrong password, a full mailbox or a message that was refused."],
     "printer": ["It cannot see paper jams, an empty tray, toner, or a paused printer queue. Look at the display of the printer.",
                 "It cannot see your own computer: check there that the right printer is chosen and that no old print job is stuck."],
     "share": ["It cannot tell whether you have permission to open a folder. If the server answers but the folder does not open, ask IT to check your permissions.",
@@ -319,6 +322,7 @@ def calls(f, args):
 # --- one destination ----------------------------------------------------------------------------------
 
 PRINT_PORTS = (9100, 631, 515)
+MAIL_PORTS = (443, 993, 587, 25, 465, 143)               # webmail first; then reading, sending, and mail from other servers
 
 
 def destination(f, args, default_port=None, scheme=None, ports=(), rename=None, good=None):
@@ -356,6 +360,10 @@ def destination(f, args, default_port=None, scheme=None, ports=(), rename=None, 
 
 def website(f, args):
     return destination(f, args, scheme="https", good=("The website works", "Its name, the connection, the certificate and the page itself all work from this server."))
+
+
+def email(f, args):
+    return destination(f, args, ports=MAIL_PORTS, good=("The mail server can be reached", "The mail server is there and accepts connections from this server."))
 
 
 def printer(f, args):
@@ -435,12 +443,12 @@ def app(f, args):
     return destination(f, args)
 
 
-RUN = {"health": health, "internet": internet, "slow": slow, "website": website, "printer": printer, "share": share, "drops": drops, "calls": calls, "vpn": vpn, "app": app}
+RUN = {"health": health, "internet": internet, "slow": slow, "website": website, "email": email, "printer": printer, "share": share, "drops": drops, "calls": calls, "vpn": vpn, "app": app}
 
 
 def cmd_solve(args):
     if not args.problem:
-        ui.head("What problem are you experiencing?")
+        ui.head("How can we help you today?")
         ui.table(["PROBLEM", "", "WHAT IT DOES"], [[w["id"], w["title"], w["short"]] for w in WORKFLOWS])
         ui.line("  Run one with: netmedic solve PROBLEM", "dim")
         return [{k: w[k] for k in ("id", "title", "short")} for w in WORKFLOWS], 0

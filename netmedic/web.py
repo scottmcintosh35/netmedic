@@ -41,9 +41,9 @@ from .profile import Recorder
 from .privacy import HIDDEN, display_target, safe_text, safe_values
 from .wizard import Wizard
 
-SCRIPTS = ["app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "importer", "tickets", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "map", "mapdraw", "mapside", "maplayout"]
-STYLES = ["style", "frame", "boards", "wall", "map", "device"]
-ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/wall": ("wall.html", "text/html; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
+SCRIPTS = ["app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "importer", "tickets", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "known", "techhome", "statusview", "statuspage", "status", "map", "mapdraw", "mapside", "maplayout"]
+STYLES = ["style", "frame", "boards", "wall", "map", "device", "status"]
+ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/wall": ("wall.html", "text/html; charset=utf-8"), "/status": ("status.html", "text/html; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
 ASSETS.update({"/%s.js" % n: (n + ".js", "text/javascript; charset=utf-8") for n in SCRIPTS})
 ASSETS.update({"/%s.css" % n: (n + ".css", "text/css; charset=utf-8") for n in STYLES})
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
@@ -938,6 +938,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path.startswith("/api/wall/"):
             return wallboards.screen(self, app, path)      # a screen: it has a cookie of its own, which opens nothing else
         who = app.who(self._token())
+        if get and path == "/api/public/status":
+            return lookroutes.status(self, app, who)       # the status page, if an administrator has opened it
         if get and path == "/api/session":                 # the only thing told to strangers: is a name needed to sign in?
             return self._json(app.about(who) if who else {"accounts": app.names_needed(), "sso": sso.button(app.access.sso) if app.access.sso["on"] else "", **lookroutes.about(app, None)})
         if not who:

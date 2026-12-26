@@ -134,7 +134,7 @@ _e("TLS_OLD", "The website allows outdated security", "It works, but it is less 
 
 # --- any destination
 _e("TARGET_ROUTE", "A way to the destination exists")
-_e("TARGET_NO_ROUTE", "There is no way to this destination", "The server has no connection to the network in which the destination is.", ["Run the test \"My Internet Is Not Working\"."], True, "likely")
+_e("TARGET_NO_ROUTE", "There is no way to this destination", "The server has no connection to the network in which the destination is.", ["Run the test \"My internet is not working\"."], True, "likely")
 _e("TARGET_OK", "The destination answers")
 _e("TARGET_LOSS", "Some data to the destination is lost", "The connection works, but is unreliable.", [RUN_AGAIN], True, "likely")
 _e("TARGET_NO_PING", "The destination does not answer test messages", "Many devices are set up this way, so this alone proves nothing.", confidence="unknown")

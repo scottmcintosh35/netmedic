@@ -167,6 +167,9 @@ input[type="color"] { width: 52px; padding: 4px; flex: none; }
 .problemcard { display: flex; gap: 14px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; color: var(--text); text-decoration: none; min-height: 92px; }
 .problemcard > span:last-child { display: grid; gap: 2px; min-width: 0; }
 .problemcard .dim { font-size: .9375rem; line-height: 1.4; }
+.problems.compact { grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 8px; }
+.compact .problemcard { padding: 8px 12px; gap: 10px; } .compact .problemcard .dim { display: none; } .compact .bubble { width: 36px; height: 36px; } .compact .bubble svg { width: 20px; height: 20px; }
+.techline summary { font-size: .875rem; }
 .problemcard:hover { border-color: var(--accent); }
 .bubble { display: grid; place-items: center; width: 52px; height: 52px; flex: none; border-radius: 12px; background: var(--accent-soft); color: var(--accent); }
 .iconhead { display: flex; gap: 16px; align-items: center; }

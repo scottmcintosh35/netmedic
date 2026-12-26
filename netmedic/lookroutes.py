@@ -4,7 +4,7 @@ import json
 import re
 import time
 
-from . import boards, branding, finder, linkroutes, profile, topology, wallboards, widgets
+from . import boards, branding, finder, known, linkroutes, profile, settings, statuspage, topology, wallboards, widgets
 from .core import UserError
 from .dashstore import only
 from .permissions import allowed
@@ -184,7 +184,53 @@ def _device(c, rest):
     return profile.build(c.app, c.who, key, c.now)
 
 
-ROUTES = {"map": _map, "device": _device, "brand": _brand, "search": _search, "boards": _boards, "widgets": _widgets, "walls": _walls}
+def _known(c, rest):
+    """What is known already about a problem, before somebody runs a test for it."""
+    if c.method != "GET" or rest:
+        return MISSING
+    c.need("read")
+    return known.answer(c.app, c.who, c.names, c.now, c.get("problem") or None, c.get("service") or None)
+
+
+def _page(c, rest):
+    """The status page for its administrators. What everybody reads is at /api/public/status."""
+    c.need("status page")
+    app, db, m = c.app, c.app.look.db, re.match(r"^/(offers|news)(?:/(\d{1,11})(/update)?)?$", rest)
+    what, key, more = (m.group(1), m.group(2) and int(m.group(2)), m.group(3)) if m else (None, None, None)
+    if c.method == "POST" and not rest:
+        statuspage.save(db, c.body())
+    elif c.method == "POST" and rest == "/offers/order":
+        statuspage.arrange(db, c.body())
+    elif c.method == "POST" and what == "offers" and not more:
+        statuspage.offer(app, c.body(), key)
+    elif c.method == "DELETE" and what == "offers" and key and not more:
+        statuspage.take_away(db, key)
+    elif c.method == "POST" and more and what == "news":
+        statuspage.add_update(db, key, c.body(), c.now)
+    elif c.method == "POST" and what == "news":
+        c.store()
+        statuspage.announce(app, c.who, c.body(), c.now, key)
+    elif c.method == "DELETE" and what == "news" and key and not more:
+        statuspage.withdraw(db, key)
+    elif c.method != "GET" or rest:
+        return MISSING
+    if c.method != "GET":
+        statuspage.changed(app)
+    return statuspage.editor(app)
+
+
+def status(handler, app, who):
+    """The status page as everybody reads it. who: None for somebody who has not signed in."""
+    from .web import Reply
+    if who and who.get("must"):
+        who = None                                         # signed in only halfway
+    if not statuspage.open_to(app, who):
+        raise Reply(403 if who else 401, {"error": "The status page is not open yet." if who else "This page is only for people who have signed in.", "private": True})
+    d = statuspage.visitor(app, bool(who) and allowed(who, "read") and who.get("here", True) and who.get("sites") is None)
+    return handler._json(dict(d, brand=branding.public(app.look.db), signed=bool(who), settings={k: settings.current()[k] for k in ("timezone", "time_format", "theme")}))
+
+
+ROUTES = {"known": _known, "page": _page, "map": _map, "device": _device, "brand": _brand, "search": _search, "boards": _boards, "widgets": _widgets, "walls": _walls}
 
 
 def public(handler, app, path):
@@ -209,7 +255,7 @@ def about(app, who):
         return {"brand": None}
     out = {"brand": branding.public(app.look.db)}
     if who:
-        out["board"] = boards.first(app.look.db, who)
+        out["board"], out["status"] = boards.first(app.look.db, who), statuspage.open_to(app, who)
     if who and allowed(who, "branding") and app.look.problem:
         out["look_problem"] = app.look.problem
     return out

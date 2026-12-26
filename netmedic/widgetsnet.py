@@ -172,10 +172,13 @@ def certificates(r, f, o):
 
 @widget("known", "Known interruptions", "For everybody", "What IT knows about already, in plain words.", here=False, size=(6, 3), icon="information")
 def known(r, f, o):
-    rows = [dict(x, link=x["link"] if r.may("incidents") else x["link"]) for x in rows_of(r.cases()[:10], r)]
-    for m in r.monitor.alerts.windows_now(r.now) if r.who.get("here", True) else []:
-        rows.append({"status": "maintenance", "title": m["name"], "text": "Planned maintenance", "from": m["start"], "to": m["end"], "link": None})
-    return {"shape": "list", "rows": rows, "total": len(rows), "good": True, "empty": "No interruption is known at the moment.", "link": "#/incidents"}
+    from . import known as matters                         # it needs the status page, and that needs these widgets' neighbors
+    rows = []
+    for x in matters.matters(r.app, r.who, r.names, r.now):
+        texts = [x["place"], x["text"] if x["from"] != "monitoring" else ""]
+        rows.append(dict({"status": {"maintenance": "maintenance", "information": "untested"}.get(x["kind"], "problem"), "title": x["title"], "text": " · ".join(t for t in texts if t)[:200], "link": x["link"]},
+                         **({"from": x["since"], "to": x["until"]} if x["kind"] == "maintenance" else {"start": x["since"], "end": None})))
+    return {"shape": "list", "rows": rows, "total": len(rows), "good": True, "empty": "No interruption is known at the moment.", "link": "#/known"}
 
 
 # --- performance -------------------------------------------------------------------------------------------------------

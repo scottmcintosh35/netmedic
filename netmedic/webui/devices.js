@@ -1,5 +1,5 @@
 // The device inventory: what is there, what it is, when it was last seen, and what was done to it.
-import {$, ago, api, button, check, choose, deviceTabs, errorLine, h, input, linkButton, linked, marks, plural, poll, queryText, redraw, say, state, statusIcon, table, when} from "/api.js";
+import {$, ago, api, button, check, choose, deviceTabs, errorLine, h, input, linkButton, linked, marks, plural, poll, queryText, redraw, say, state, statusIcon, table, upper, when} from "/api.js";
 import {devicePage} from "/device.js";
 import {reconcile} from "/glpi.js";
 import {icon} from "/icons.js";
@@ -31,7 +31,7 @@ export function form(d, categories, places, save, cancel) {
 export const place = (box, f) => { box.replaceChildren(f); f.scrollIntoView({block: "start"}); f.first.focus({preventScroll: true}); };
 
 async function list(main, query) {
-  const f = {q: "", category: "", status: "", place: "", show: query.get("show") || ""}, error = errorLine(), counts = h("div", {class: "tiles four"}), rows = h("div"), editor = h("div"), found = h("p", {class: "dim", role: "status"}), scan = h("section", {class: "panel"});
+  const area = ["location", "department"].find(k => query.get(k)), f = {q: query.get("q") || "", category: query.get("category") || "", status: query.get("status") || "", place: area ? `${upper(area)}: ${query.get(area)}` : "", show: query.get("show") || ""}, error = errorLine(), counts = h("div", {class: "tiles four"}), rows = h("div"), editor = h("div"), found = h("p", {class: "dim", role: "status"}), scan = h("section", {class: "panel"});
   let d = null, known = "", built = false;
   const filters = h("div", {class: "filters", role: "search"}), importer = h("input", {type: "file", accept: ".csv,text/csv", class: "offscreen", id: "d-file", tabIndex: -1, "aria-label": "CSV file"}), places = () => ({locations: [...new Set(d.devices.map(x => x.location).filter(Boolean))].sort(), departments: [...new Set(d.devices.map(x => x.department).filter(Boolean))].sort()});
   const compare = () => linked("glpi") ? button("Reconcile with GLPI", "compare", async ev => { const b = ev.currentTarget; b.disabled = true; error.textContent = ""; try { await reconcile(); } catch (e) { error.textContent = e.message; b.disabled = false; } }) : null;
@@ -46,7 +46,7 @@ async function list(main, query) {
   }
   function build() {
     built = true;
-    const search = h("input", {type: "search", id: "d-q", placeholder: "Name, address, model, person or note", autocomplete: "off", oninput: () => { f.q = search.value; draw(); }}), pick = (key, label, options) => { const [e, box] = choose("d-f-" + key, label, [["", "All"], ...options], f[key]); e.addEventListener("change", () => { f[key] = e.value; draw(); }); return box; };
+    const search = h("input", {type: "search", id: "d-q", value: f.q, placeholder: "Name, address, model, person or note", autocomplete: "off", oninput: () => { f.q = search.value; draw(); }}), pick = (key, label, options) => { const [e, box] = choose("d-f-" + key, label, [["", "All"], ...options], f[key]); e.addEventListener("change", () => { f[key] = e.value; draw(); }); return box; };
     filters.append(h("div", {class: "field grow"}, h("label", {htmlFor: "d-q"}, "Search"), search), pick("category", "Kind", d.categories), pick("status", "State", [["online", "Online"], ["offline", "Offline"], ["resting", "Off, as expected"], ["unknown", "Not known"], ["important", "Important only"]]), h("div", {class: "field", id: "d-place"}));
   }
   function draw() {

@@ -20,7 +20,7 @@ def read(name):
 
 
 JS = {n: read(n + ".js") for n in web.SCRIPTS}
-SHEETS = ("style.css", "frame.css", "boards.css", "map.css", "device.css", "wall.css")
+SHEETS = ("style.css", "frame.css", "boards.css", "map.css", "device.css", "status.css", "wall.css")
 
 
 class Page(unittest.TestCase):
@@ -49,7 +49,7 @@ class Page(unittest.TestCase):
     def test_nothing_from_outside(self):
         """The page works without the internet, and its security policy forbids inline code."""
         page = read("index.html")
-        for name, text in dict(JS, page=page, css=" ".join(read(n) for n in SHEETS), wall=read("wall.html")).items():
+        for name, text in dict(JS, page=page, css=" ".join(read(n) for n in SHEETS), wall=read("wall.html"), status_page=read("status.html")).items():
             for url in re.findall(r"https?://\w[\w.-]+", text):
                 if name == "help" and url == "https://github.com":                         # the page About names where the program comes from; it is a link and loads nothing
                     continue

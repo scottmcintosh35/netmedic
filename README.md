@@ -66,8 +66,8 @@ The command line is there too: `docker exec -it netmedic netmedic doctor`.
 ### In the browser
 
 * A **setup assistant** asks for the name, the time zone, what to watch and whom to tell. Every step can be skipped.
-* **Simple mode** has ten guided tests, such as "I Cannot Access a Website". **Advanced mode** adds every tool, live traffic and files.
-  Switch at the top of the page.
+* **Simple mode** asks "How can we help you today?", says what IT knows already, and then runs one of eleven guided tests. **Technician mode** adds devices, incidents and tickets.
+  **Advanced mode** adds every tool, live traffic and files. Switch at the top of the page.
 * Everybody shares the main password until you add **accounts**. A standard user gets the guided tests and nothing else;
   a technician gets the tools; an administrator also changes the settings. **Roles of your own** fill the space between, and an account can be limited to certain locations.
 * **Active Directory, LDAP and single sign-on** (Microsoft Entra ID, Keycloak and others): people use the account that they have, their groups decide the role, and whoever leaves loses access.

@@ -121,7 +121,7 @@ const links = linked && await import(process.argv[2] === "--look" ? "./browser_l
     await p.until('$("#login-error").textContent.length > 5', "an error");
     must(await p.js('return $("#shell").hidden'), "the page opened with a wrong password");
     await p.signIn(null, PASSWORD); await p.until('$(".problemcard") && $(".problemcard").getClientRects().length', "the problem cards");
-    has(await p.text(), "What problem are you experiencing?", "Status of each part");
+    has(await p.text(), "How can we help you today?", "Status of each part");
     await p.click("#account-button"); await p.click("#logout"); await p.until('!$("#login").hidden', "the sign-in page again");
     return p;
   },

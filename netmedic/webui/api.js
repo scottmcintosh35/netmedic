@@ -48,6 +48,10 @@ export const advanced = () => state.mode === "advanced" && can("tools");
 /** Technician mode shows details when they are asked for; it changes what is shown first, never what somebody may do. */
 export const technician = () => state.mode === "technician" && can("tools");
 
+const unfolded = new Set();
+/** A technical detail: always there in Advanced mode, one click away in Technician mode, and left out in Simple mode. */
+export const technicalLine = text => !text ? null : advanced() ? h("p", {class: "dim small"}, upper(text)) : technician() ? h("details", {class: "techline", open: unfolded.has(text), ontoggle: ev => { if (ev.target.open) unfolded.add(text); else unfolded.delete(text); }}, h("summary", null, "Technical details"), h("p", {class: "dim small"}, upper(text))) : null;
+
 // --- words and numbers
 export const size = n => { for (const u of ["B", "KiB", "MiB", "GiB", "TiB"]) { if (n < 1024 || u === "TiB") return (u === "B" ? n : n.toFixed(1)) + " " + u; n /= 1024; } };
 export const bits = n => { for (const u of ["bit/s", "kbit/s", "Mbit/s", "Gbit/s"]) { if (n < 1000 || u === "Gbit/s") return (n < 10 && u !== "bit/s" ? n.toFixed(1) : Math.round(n)) + " " + u; n /= 1000; } };

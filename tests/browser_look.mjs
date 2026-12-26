@@ -1,6 +1,6 @@
 // What is new in 1.8.0 in a real browser: dashboards, wallboards, the network map, the page of a device and the status page.
 // Started by   node tests/browser.mjs --look [WORD]
-export const PAGES = ["boards", "boards/simple", "boards/helpdesk", "boards/network", "boards/sites", "walls", "map", "map?group=location", "map/device:switch", ...["", "/performance", "/connections", "/history", "/notes", "/maintenance"].map(x => "devices/switch" + x), "settings/branding"];
+export const PAGES = ["boards", "boards/simple", "boards/helpdesk", "boards/network", "boards/sites", "walls", "map", "map?group=location", "map/device:switch", ...["", "/performance", "/connections", "/history", "/notes", "/maintenance"].map(x => "devices/switch" + x), "settings/branding", "start", "known", "contact", "solve/email", "status", "status/edit"];
 
 export default ({open, post, must, has, sleep}) => {
   const get = (p, path) => p.js(`return await (await fetch(${JSON.stringify("/api/" + path)})).json()`);
@@ -14,7 +14,42 @@ export default ({open, post, must, has, sleep}) => {
   const map = async (p, query = "") => { await advanced(p); await p.go("map" + query); await p.until('$$("#main .node").length > 8', "the map"); };
   const press = async (p, find) => { const {x, y} = await middle(p, find); for (const t of ["mouseMoved", "mousePressed", "mouseReleased"]) await mouse(p, t, x, y); await sleep(120); };
 
+  const mode = async (p, m) => { await p.js(`localStorage.setItem("mode", "${m}")`); await p.cmd("Page.reload"); await p.until('$("#shell") && !$("#shell").hidden', "the page"); };
+  const CARDS = ["My internet is not working", "My internet is slow", "I cannot access a website", "My email is not working", "My printer is not working", "I cannot access a shared folder", "My phone calls are breaking up", "My VPN is not connecting", "I cannot access an application", "Is there a known outage?", "Run a complete health check", "Contact IT support"];
+
   return {
+    async "status: private at first, set up with a few clicks, then everybody reads it without signing in"() {
+      const p = await advanced(await open()), out = await open({session: false}), names = (await get(p, "devices")).devices.map(d => d.name);
+      const visit = async () => { await out.js('location.href = "/status"'); await sleep(300); await out.until('$("main") && $("main").textContent.length > 40', "the public page"); return out.text("body"); };
+      must(!/Email|Main office/.test(await visit()), "a stranger sees the page before it was opened");
+      await p.go("status/edit"); await p.until('$$("#main button").some(b => b.textContent.startsWith("Add Email"))', "the suggestions"); await p.click("#main button", "Add Email"); await p.until('$("[data-offer]")', "the service"); await p.click("#main button", "Add Internet"); await p.until('$$("[data-offer]").length === 2', "two services");
+      await p.click("#main button", "New announcement"); await p.fill("#sn-title", "Email is slow this morning"); await p.fill("#sn-impact", "slow"); await p.fill("#sn-text", "The server 10.1.2.3 is busy."); await p.click("dialog.dialog .partpick label", "Email"); await p.click("dialog.dialog button.primary"); await p.until('/internal network/.test($("dialog.dialog .error").textContent)', "an address of the network is refused");
+      await p.fill("#sn-text", "Messages take up to 20 minutes <b>today</b>."); await p.click("dialog.dialog button.primary"); await p.until('!$("dialog.dialog") && $("#main").innerText.includes("Messages take up to")', "the announcement");
+      must(!/Email/.test(await visit()), "it is still private"); await p.click(".choice", "without signing in"); await p.click("#main form button.primary", "Save"); await sleep(400);
+      const text = await visit(); has(text, "Some services are slower than usual", "Email is slow this morning", "20 minutes <b>today</b>", "Performance Issues", "Last updated", "available"); for (const n of names) must(!text.includes(n), "the name of a device is on the public page: " + n); must(!/\d+\.\d+\.\d+\.\d+|administrator|incident \d/i.test(text), "something internal is on the public page: " + text);
+      must(out.asked.every(a => a.startsWith("GET /api/public/status") || a.startsWith("GET /api/session")), "the public page asks for more: " + out.asked); await out.shot("look-status-public");
+      await out.cmd("Emulation.setDeviceMetricsOverride", {width: 375, height: 800, deviceScaleFactor: 1, mobile: true}); await sleep(200); must(await out.js("return document.documentElement.scrollWidth <= 375"), "the public page is wider than a phone"); await out.shot("look-status-phone");
+      await p.click("#main button", "Add news"); await p.fill("#su-text", "All messages have arrived."); await p.click("dialog.dialog label", "this is over"); await p.click("dialog.dialog button.primary"); await p.until('!$("dialog.dialog") && $("#main").innerText.includes("There is no announcement now.")', "it is over");
+      has(await visit(), "Email is slow this morning", "All messages have arrived."); must(!(await out.text("body")).includes("slower than usual"), "it still says that email is slow");
+      await p.go("status"); await p.until('$("#main .offers")', "the page inside NetMedic"); must(await p.js('return $$(".menu a, nav a").some(a => a.getAttribute("href") === "#/status")'), "it is not in the menu"); return p;
+    },
+    async "modes: Simple asks first, and says what is known before a test"() {
+      const p = await open({width: 390, height: 844}); await mode(p, "simple"); await p.go("start"); await p.until('$$(".problemcard").filter(e => e.getClientRects().length).length === 12', "twelve cards");
+      must(String(await p.js('return $$(".problemcard").map(e => e.querySelector("b, h3, strong").textContent)')) === String(CARDS), "the cards: " + await p.js('return $$(".problemcard").map(e => e.innerText)')); has(await p.text(), "How can we help you today?", "the NetMedic server", "Your computer may have a different connection"); await p.shot("look-simple");
+      const made = (await post(p, "/api/page/news", {kind: "incident", impact: "major", title: "The printers rest", text: "We are waiting for a part.", offers: [], expected: Math.round(Date.now() / 1000) + 3600})).data; must(made.news, "no announcement: " + JSON.stringify(made)); await post(p, "/api/page", {audience: "people"});
+      await p.click(".problemcard", "My printer"); await p.until('$(".knownbox") && $(".knownbox").innerText.includes("The printers rest")', "what is known already"); has(await p.text(), "We are waiting for a part.", "IT expects it to work again", "You can run the test anyway", "the NetMedic server"); await p.shot("look-solve-known");
+      await p.go("known"); await p.until('$("#main").innerText.includes("The printers rest")', "the known outages"); has(await p.text(), "Is there a known outage?", "At other locations"); await p.go("contact"); await p.until('$("#main").innerText.includes("What helps IT most")', "how to reach IT");
+      for (const a of made.news) await p.js(`await fetch("/api/page/news/${a.id}", {method: "DELETE", headers: {"X-Netmedic": "1"}})`); return p;
+    },
+    async "modes: Technician finds devices and sees what is open, and no mode gives more rights"() {
+      const p = await open(); await mode(p, "technician"); await p.go("start"); await p.until('$$("#main .card").length > 4 && !$$("#main .card").some(e => e.innerText.includes("Loading"))', "the cards with their values"); has(await p.text(), "Open incidents", "Find a device", "Guided tests"); must(!(await p.js('return !!$("#tools, .toolmenu")') && await p.js('return $("#tools, .toolmenu").getClientRects().length')), "the tools of Advanced mode are shown"); await p.shot("look-technician");
+      await p.fill("#find-device", "SN-SW-0001"); await p.click(".findform button"); await p.until('location.hash === "#/devices?q=SN-SW-0001" && $$("#main tbody tr").length === 1', "the device with this serial number"); has(await p.text(), "Server room switch");
+      await p.js('document.querySelector("#main tbody tr a").click()'); await p.until('location.hash.startsWith("#/devices/") && $(".aboutrows")', "its page");
+      const made = await post(p, "/api/accounts", {name: "Mona", role: "standard", password: "local-test-mona-1"}); must(made.status === 200, "the account: " + JSON.stringify(made));
+      const m = await open({session: false}); await m.until('!$("#name-field").hidden', "the field for the name"); await m.signIn("Mona", "local-test-mona-1");
+      for (const x of ["simple", "technician", "advanced"]) { await m.js(`localStorage.setItem("mode", "${x}")`); await m.cmd("Page.reload"); await m.until('$("#shell") && !$("#shell").hidden', "the page"); const got = await m.js('const o = {}; for (const a of ["settings", "page", "access/log", "files", "incidents/1?format=json"]) o[a] = (await fetch("/api/" + a)).status; return o'); must(["settings", "page", "access/log", "files"].every(a => got[a] === 403), `${x} mode opens something for a standard user: ` + JSON.stringify(got)); }
+      await p.js('await fetch("/api/accounts/Mona", {method: "DELETE", headers: {"X-Netmedic": "1"}})'); return p;
+    },
     async "device: twelve tabs, and every value says where it is known from"() {
       const p = await advanced(await open()), id = (await get(p, "devices")).devices.find(d => d.name === "Server room switch").id; await p.go("devices/" + id); await p.until('$(".aboutrows")', "the overview");
       const rows = await p.js('return Object.fromEntries($$(".aboutrows tbody tr").map(r => [r.cells[0].textContent, [r.cells[1].textContent, r.cells[2].textContent]]))');

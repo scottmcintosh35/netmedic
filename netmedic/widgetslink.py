@@ -147,7 +147,7 @@ def traffic(r, f, o):
         return off("No traffic was measured in %s." % MINUTE_TEXT[period])
     return {"shape": "lines", "unit": "bit/s", "label": "Traffic", "series": [{"name": "Received", "points": [[x["t"], x["i"]] for x in rows]}, {"name": "Sent", "points": [[x["t"], x["o"]] for x in rows]}], "start": start, "end": r.now, "gap": gap,
             "note": "%s, in %s.%s" % (picked[0][0]["name"] + ", " + picked[0][1]["name"] if len(picked) == 1 else "Sum of %d ports" % len(picked), MINUTE_TEXT[period], " What passes several of them counts several times." if len({d["id"] for d, _, _ in picked}) > 1 else ""),
-            "asof": min(a["worked"] or 0 for _, a, _ in found) or None, "link": "#/devices/%d?show=ports" % picked[0][0]["id"] if len(found) == 1 else "#/devices"}
+            "asof": min(a["worked"] or 0 for _, a, _ in found) or None, "link": "#/devices/%d/ports" % picked[0][0]["id"] if len(found) == 1 else "#/devices"}
 
 
 @widget("bandwidth", "Bandwidth utilization", "Performance", "The ports that are used the most, as a share of their speed.", need="devices", size=(6, 4), filters=DEVICES + ("range",), icon="gauge")
@@ -166,7 +166,7 @@ def bandwidth(r, f, o):
             if not speed or u["i"] is None and u["o"] is None:
                 continue
             mean, top = 100.0 * max(u["i"] or 0, u["o"] or 0) / speed, 100.0 * max(u["ti"] or 0, u["t_o"] or 0) / speed
-            rows.append({"name": "%s, %s" % (names[device], n["name"]) if len(names) > 1 else n["name"], "value": round(mean, 1), "top": round(min(100, top), 1), "status": "attention" if mean >= limit else None, "text": "peak %.0f%%%s" % (min(100, top), ", " + (n["note"] or st.get("alias")) if n["note"] or st.get("alias") else ""), "link": "#/devices/%d?show=ports&port=%d" % (device, n["id"])})
+            rows.append({"name": "%s, %s" % (names[device], n["name"]) if len(names) > 1 else n["name"], "value": round(mean, 1), "top": round(min(100, top), 1), "status": "attention" if mean >= limit else None, "text": "peak %.0f%%%s" % (min(100, top), ", " + (n["note"] or st.get("alias")) if n["note"] or st.get("alias") else ""), "link": "#/devices/%d/ports?port=%d" % (device, n["id"])})
     rows.sort(key=lambda x: (-x["value"], -x["top"]))
     return {"shape": "bars", "unit": "%", "max": 100, "limit": limit, "rows": rows[:12], "note": "On average in %s, the busier direction counts." % MINUTE_TEXT[period], "empty": "No traffic was measured in %s." % MINUTE_TEXT[period], "asof": min(a["worked"] or 0 for _, a, _ in found) or None, "link": "#/devices"}
 
@@ -187,7 +187,7 @@ def switches(r, f, o):
                 facts.append([label, {"v": top["value"], "unit": top["unit"], "status": top["status"] if top["status"] in ("problem", "attention") else None}])
         bad = [h for h in health if h["status"] in ("problem", "attention")]
         status = "problem" if not a["worked"] or a["error"] else worst([h["status"] for h in health], "healthy")
-        tiles.append({"title": d["name"], "icon": d["category"], "status": status, "words": "Cannot be read" if a["error"] or not a["worked"] else "%s: %s" % (bad[0]["name"], bad[0]["text"] or "needs a look") if bad else "No fault reported", "text": d["location"], "facts": facts, "asof": a["worked"], "old": bool(a["error"]), "link": "#/devices/%d?show=ports" % d["id"]})
+        tiles.append({"title": d["name"], "icon": d["category"], "status": status, "words": "Cannot be read" if a["error"] or not a["worked"] else "%s: %s" % (bad[0]["name"], bad[0]["text"] or "needs a look") if bad else "No fault reported", "text": d["location"], "facts": facts, "asof": a["worked"], "old": bool(a["error"]), "link": "#/devices/%d/ports" % d["id"]})
     tiles.sort(key=lambda t: (RANK[t["status"]], t["title"].lower()))
     return {"shape": "tiles", "tiles": tiles[:60], "link": "#/devices"}
 
@@ -203,7 +203,7 @@ def ports(r, f, o):
         up = sum(x.get("oper") == 1 for _, x in mine)
         if mine:
             poe = st.get("poe") or {}
-            rows.append({"name": d["name"], "value": round(100.0 * up / len(mine), 1), "text": "%d of %d in use, %d free%s" % (up, len(mine), len(mine) - up, ", power %.0f of %.0f W" % (poe["used"], poe["total"]) if poe.get("used") is not None and poe.get("total") else ""), "link": "#/devices/%d?show=ports" % d["id"]})
+            rows.append({"name": d["name"], "value": round(100.0 * up / len(mine), 1), "text": "%d of %d in use, %d free%s" % (up, len(mine), len(mine) - up, ", power %.0f of %.0f W" % (poe["used"], poe["total"]) if poe.get("used") is not None and poe.get("total") else ""), "link": "#/devices/%d/ports" % d["id"]})
     return {"shape": "bars", "unit": "%", "max": 100, "rows": sorted(rows, key=lambda x: -x["value"])[:40], "empty": "The devices have not told about any ports.", "asof": min(a["worked"] or 0 for _, a, _ in found) or None, "link": "#/devices"}
 
 
@@ -220,7 +220,7 @@ def interfaces(r, f, o):
                 continue
             d = day.get(n["id"], {})
             bad = (d.get("errors") or 0) > 0 or (d.get("discards") or 0) > limits["discards"] or (st.get("used") or 0) >= limits["high"]
-            rows.append(((not bad, -(d.get("errors") or 0), -(st.get("used") or 0)), [{"text": names[device], "link": "#/devices/%d" % device}, {"text": n["name"], "link": "#/devices/%d?show=ports&port=%d" % (device, n["id"]), "status": "attention" if bad else "healthy"}, {"text": n["note"] or st.get("alias") or ""},
+            rows.append(((not bad, -(d.get("errors") or 0), -(st.get("used") or 0)), [{"text": names[device], "link": "#/devices/%d" % device}, {"text": n["name"], "link": "#/devices/%d/ports?port=%d" % (device, n["id"]), "status": "attention" if bad else "healthy"}, {"text": n["note"] or st.get("alias") or ""},
                          {"rate": st.get("speed")}, {"rate": st.get("input")}, {"rate": st.get("output")}, {"v": st.get("used"), "unit": "%"}, {"v": round(d["errors"]) if d.get("errors") is not None else None}, {"v": round(d["discards"]) if d.get("discards") is not None else None}]))
     rows.sort(key=lambda x: x[0])
     return {"shape": "table", "head": ["Device", "Port", "Used for", "Speed", "Receives", "Sends", "Used", "Errors, 24 h", "Discarded, 24 h"], "rows": [x[1] for x in rows[:30]], "total": len(rows), "empty": "No port has a link.", "asof": min(a["worked"] or 0 for _, a, _ in found) or None, "link": "#/devices"}
@@ -237,7 +237,7 @@ def ups(r, f, o):
         facts = [[label, {"v": health[k]["value"], "unit": health[k]["unit"]}] for k, label in (("charge", "Charge"), ("runtime", "Lasts for"), ("load", "Load")) if health.get(k) and health[k]["value"] is not None]
         parts = [h for h in (health.get("output"), health.get("battery"), health.get("load")) if h]
         lead = min(parts, key=lambda h: RANK.get(h["status"], 2)) if parts else None
-        tiles.append({"title": d["name"], "icon": "ups", "status": "problem" if a["error"] else lead["status"] if lead else "untested", "words": "Cannot be read" if a["error"] else lead["text"] or "No fault reported" if lead else "", "text": d["location"], "facts": facts, "share": health["charge"]["value"] if health.get("charge") else None, "asof": a["worked"], "old": bool(a["error"]), "link": "#/devices/%d?show=ports" % d["id"]})
+        tiles.append({"title": d["name"], "icon": "ups", "status": "problem" if a["error"] else lead["status"] if lead else "untested", "words": "Cannot be read" if a["error"] else lead["text"] or "No fault reported" if lead else "", "text": d["location"], "facts": facts, "share": health["charge"]["value"] if health.get("charge") else None, "asof": a["worked"], "old": bool(a["error"]), "link": "#/devices/%d/ports" % d["id"]})
     if not tiles:
         return no_snmp(r) if found is None else off("No UPS is read with SNMP.", "#/devices", "Devices")
     return {"shape": "tiles", "tiles": sorted(tiles, key=lambda t: (RANK[t["status"]], t["title"].lower()))[:30], "link": "#/devices"}
@@ -249,7 +249,7 @@ def temperatures(r, f, o):
     for d, a, st in found or ():
         for h in st.get("health", []):
             if h["group"] == "temperature" and h["value"] is not None:
-                rows.append({"status": "untested" if a["error"] else h["status"], "title": d["name"], "text": h["name"], "value": {"v": h["value"], "unit": h["unit"]}, "note": h["text"], "link": "#/devices/%d?show=ports" % d["id"]})
+                rows.append({"status": "untested" if a["error"] else h["status"], "title": d["name"], "text": h["name"], "value": {"v": h["value"], "unit": h["unit"]}, "note": h["text"], "link": "#/devices/%d/ports" % d["id"]})
     if not rows:
         return no_snmp(r) if found is None else off("No device tells its temperature.", "#/devices", "Devices")
     rows.sort(key=lambda x: (RANK[x["status"]], -x["value"]["v"]))
@@ -264,7 +264,7 @@ def recent_traps(r, f, o):
     period = f.get("range", "7d")
     d = x.search(device=f.get("device"), severity="problem" if f.get("severity") == "problem" else "", days=PERIODS[period][1] / 86400.0)
     rows = [t for t in d["traps"] if f.get("severity") != "attention" or t["severity"] != "healthy"]
-    return {"shape": "list", "rows": [{"status": t["severity"], "title": t["title"], "text": t["name"] or (t["source"] if r.technical else "A device that is not in the list"), "note": "%d times" % t["count"] if t["count"] > 1 else "", "time": t["last"], "link": "#/traps/%d" % t["id"]} for t in rows[:20]], "total": d["total"] if len(rows) == len(d["traps"]) else len(rows), "empty": "No message in %s." % MINUTE_TEXT[period], "note": "In %s." % MINUTE_TEXT[period], "link": "#/traps"}
+    return {"shape": "list", "rows": [{"status": t["severity"], "title": t["title"], "text": t["name"] or (t["source"] if r.technical else "A device that is not in the list"), "note": "%d times" % t["count"] if t["count"] > 1 else "", "time": t["last"], "link": "#/traps?id=%d" % t["id"]} for t in rows[:20]], "total": d["total"] if len(rows) == len(d["traps"]) else len(rows), "empty": "No message in %s." % MINUTE_TEXT[period], "note": "In %s." % MINUTE_TEXT[period], "link": "#/traps"}
 
 
 # --- connected systems ---------------------------------------------------------------------------------------------------------
@@ -319,7 +319,7 @@ def storage(r, f, o):
         asked += bool(parts)
         for h in parts:
             if h["status"] in ("problem", "attention"):
-                rows.append({"status": h["status"], "title": "%s: %s" % (d["name"], h["name"]), "text": h["text"], "note": "SNMP", "link": "#/devices/%d?show=ports" % d["id"]})
+                rows.append({"status": h["status"], "title": "%s: %s" % (d["name"], h["name"]), "text": h["text"], "note": "SNMP", "link": "#/devices/%d/ports" % d["id"]})
     x, ids = r.service("zabbix"), r.chosen(f)
     if x:
         asked += 1

@@ -1,5 +1,5 @@
 // Monitoring: how things are now, when something failed, how fast it was, and the weekly and monthly reports.
-import {advanced, api, button, can, duration, errorLine, h, linkButton, loading, monitorTabs, percentText, plural, poll, say, shareText, state, statusIcon, statusText, table, upper, when} from "/api.js";
+import {advanced, api, button, can, duration, errorLine, h, linkButton, loading, monitorTabs, percentText, plural, poll, say, shareText, state, statusIcon, statusText, table, technicalLine, when} from "/api.js";
 import {historyCharts, timeAxis, timeline} from "/charts.js";
 import {explain} from "/help.js";
 import {icon} from "/icons.js";
@@ -80,7 +80,7 @@ export function monitorPage(main, _, query) {
       const box = h("div", {class: "chart"}), st = t.watched_now ? t.status : "stopped";
       const numbers = t.uptime === null ? h("span", {class: "dim"}, t.planned.length ? "Only planned maintenance in this time" : t.watched.length ? "Watched since a moment ago" : "Nothing was recorded in this time") : [h("b", null, percentText(t.uptime)), " available", t.outages ? h("span", {class: "dim"}, ` · ${plural(t.outages, "interruption")}, ${duration(t.down_seconds)} in total`) : h("span", {class: "dim"}, t.down_seconds ? ` · down for ${duration(t.down_seconds)}` : " · no interruption"), shareText(t.share) && h("span", {class: "dim"}, " · " + shareText(t.share))];
       const row = h("article", {class: "watchrow"}, h("div", {class: "watchhead"}, icon(PIC[t.kind] || t.icon || "app", 22), h("div", null, h("div", {class: "row"}, h("h4", null, t.name), WORD[t.kind] && explain(WORD[t.kind]), h("span", {class: "badge " + (st === "stopped" ? "untested" : st)}, statusIcon(st, 16), st === "stopped" ? "No longer watched" : st === "healthy" ? "Working" : st === "problem" ? "Down" : st === "attention" ? "Unsteady" : "No result yet")),
-        h("p", null, numbers), t.detail && t.status !== "healthy" && advanced() ? h("p", {class: "dim small"}, upper(t.detail)) : null)), box);
+        h("p", null, numbers), t.status !== "healthy" ? technicalLine(t.detail) : null)), box);
       box.draw = () => timeline(box, t, d.period);
       return row;
     }), h("div", {class: "watchrow axis"}, h("span"), h("div", {class: "chart"})));
@@ -91,9 +91,9 @@ export function monitorPage(main, _, query) {
   }
 
   function drawEvents() {
-    const list = all ? d.incidents : d.incidents.slice(0, 8), tech = can("technical details") && advanced();
+    const list = all ? d.incidents : d.incidents.slice(0, 8), tech = can("technical details");
     if (!d.incidents.length) { events.replaceChildren(h("p", {class: "row nowrap start"}, d.targets.some(t => t.uptime !== null) ? [statusIcon("healthy", 20), h("span", null, "None in this time.")] : h("span", {class: "dim"}, "Nothing was recorded in this time."))); return; }
-    events.replaceChildren(table(["What", "Began", "Ended", "Lasted", "Note"], list.map(i => [h("span", {class: "row nowrap start"}, statusIcon(i.planned ? "stopped" : i.kind === "down" ? "problem" : "attention", 20), h("span", null, h("b", null, i.headline), !i.end && h("span", null, h("br"), i.meaning), tech && i.detail && h("span", {class: "dim small"}, h("br"), upper(i.detail)))),
+    events.replaceChildren(table(["What", "Began", "Ended", "Lasted", "Note"], list.map(i => [h("span", {class: "row nowrap start"}, statusIcon(i.planned ? "stopped" : i.kind === "down" ? "problem" : "attention", 20), h("span", null, h("b", null, i.headline), !i.end && h("span", null, h("br"), i.meaning), tech && technicalLine(i.detail))),
       when(i.start), i.end ? when(i.end) : h("b", null, "Still going on"), duration((i.end || d.now) - i.start), h("span", {class: "pre"}, [i.planned && "Planned maintenance", i.cause && "Because of: " + i.cause, i.cut && "Nobody watched when it ended", i.told && "A message was sent"].filter(Boolean).join("\n") || "–")]), {label: "Interruptions and slow periods"}),
       ...(d.incidents.length > 8 ? [h("div", {class: "row"}, button(all ? "Show fewer" : `Show all ${d.incidents.length}`, null, () => { all = !all; drawEvents(); }), d.more ? h("span", {class: "dim"}, `${d.more} older ones are not listed. Choose a shorter period.`) : null)] : []));
   }

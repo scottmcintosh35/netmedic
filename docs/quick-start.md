@@ -18,17 +18,20 @@ NetMedic may ask you to choose a password of your own, or to connect an authenti
 
 | Choose | When |
 |---|---|
-| My Internet Is Not Working | Nothing opens. |
-| My Internet Is Slow | Pages open, but take long. |
-| I Cannot Access a Website | One website fails, others work. |
-| I Cannot Connect to a Printer | Print jobs do not come out. |
-| I Cannot Access a Shared Folder | A network drive or shared folder does not open. |
-| My Connection Keeps Dropping | It works, stops, and works again. |
-| My Phone Calls Are Breaking Up | Calls or video meetings stutter. |
-| I Cannot Connect to My VPN | The VPN program cannot connect. |
-| I Cannot Access an Application | One company program fails. |
-| Run a Complete Health Check | You are not sure, or want to know whether all is well. |
-| Create a Report for IT | Somebody asked you for details. |
+| My internet is not working | Nothing opens. |
+| My internet is slow | Pages open, but take long. |
+| I cannot access a website | One website fails, others work. |
+| My email is not working | Messages do not arrive or cannot be sent. |
+| My printer is not working | Print jobs do not come out. |
+| I cannot access a shared folder | A network drive or shared folder does not open. |
+| My connection keeps dropping | It works, stops, and works again. |
+| My phone calls are breaking up | Calls or video meetings stutter. |
+| My VPN is not connecting | The VPN program cannot connect. |
+| I cannot access an application | One company program fails. |
+| Is there a known outage? | You want to know whether IT knows about it already. |
+| Run a complete health check | You are not sure, or want to know whether all is well. |
+| Contact IT support | You want to know how to reach your IT. |
+| Create a report for IT | Somebody asked you for details. |
 
 Some tests ask what to test. Choose it from the list, or enter its address.
 

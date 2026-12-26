@@ -1,5 +1,5 @@
 // Early warnings: what gets worse, what expires, and what is different from the last good state. An estimate always looks different from what was observed.
-import {advanced, ago, api, can, errorLine, h, linkButton, loading, monitorTabs, poll, redraw, state, statusIcon, table, upper, when} from "/api.js";
+import {advanced, ago, api, can, errorLine, h, linkButton, loading, monitorTabs, poll, redraw, state, statusIcon, table, technicalLine, when} from "/api.js";
 import {trend} from "/charts.js";
 import {ticketLink} from "/tickets.js";
 
@@ -10,7 +10,7 @@ export async function warningsPage(main) {
   const failed = e => { if (e.status !== 401) error.textContent = e.message; };
   async function set(w, on) { error.textContent = ""; try { draw(await api("/api/warnings/" + w.id, {body: {dismissed: on}})); } catch (e) { failed(e); } }
   const card = (w, d) => h("li", {class: "panel warning " + (w.ended ? "" : w.severity)}, statusIcon(w.ended ? "healthy" : w.severity, 24), h("div", {class: "stack tight"}, h("div", {class: "row"}, h("h3", null, w.title), h("span", {class: "badge"}, w.basis_text)), h("p", null, w.text),
-    w.forecast && h("p", {class: "forecast"}, h("b", null, "Estimate: "), w.forecast), w.detail && advanced() && h("p", {class: "dim small"}, upper(w.detail)), h("p", {class: "dim small"}, w.ended ? `From ${when(w.first)} to ${when(w.ended)}` : `Since ${when(w.first)}, last confirmed ${ago(w.last, d.now)}`, w.dismissed && !w.ended && ` · Set aside${w.dismissed_by ? " by " + w.dismissed_by : ""}`),
+    w.forecast && h("p", {class: "forecast"}, h("b", null, "Estimate: "), w.forecast), technicalLine(w.detail), h("p", {class: "dim small"}, w.ended ? `From ${when(w.first)} to ${when(w.ended)}` : `Since ${when(w.first)}, last confirmed ${ago(w.last, d.now)}`, w.dismissed && !w.ended && ` · Set aside${w.dismissed_by ? " by " + w.dismissed_by : ""}`),
     h("div", {class: "row"}, w.link && w.link !== "#/warnings" && h("a", {href: w.link}, "Show the measurements"), !w.ended && ticketLink("warning", w.id, "Create a ticket", {"aria-label": `Create a ticket: ${w.title}`}), d.dismissible && !w.ended && h("button", {type: "button", class: "quiet", "aria-label": `${w.dismissed ? "Show again" : "Set aside"}: ${w.title}`, onclick: () => set(w, !w.dismissed)}, w.dismissed ? "Show again" : "Set aside"))));
   function draw(d) {
     const now = JSON.stringify([d.warnings, d.certificates, d.speed, d.on, d.monitoring, Math.floor(d.now / 300)]);

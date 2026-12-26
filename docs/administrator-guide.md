@@ -620,16 +620,17 @@ Without the privilege `NET_RAW`, ping works only where the system lets everybody
 
 | Test | In a terminal | What it does |
 |---|---|---|
-| My Internet Is Not Working | `netmedic solve internet` | Cable, address, router, internet, name lookup and websites, in that order. |
-| My Internet Is Slow | `netmedic solve slow` | Delay, jitter and loss to the router and the internet, packet size, name lookup, and a website. |
-| I Cannot Access a Website | `netmedic solve website URL` | The name, all of its addresses, the port, the certificate and the page. |
-| I Cannot Connect to a Printer | `netmedic solve printer HOST` | The printer and its printing ports. |
-| I Cannot Access a Shared Folder | `netmedic solve share HOST` | The file server and port 445. |
-| My Connection Keeps Dropping | `netmedic solve drops --minutes 5` | Watches the router, the internet and name lookup, and records interruptions. |
-| My Phone Calls Are Breaking Up | `netmedic solve calls` | Delay, jitter and loss with small packets, and an estimate of the call quality. |
-| I Cannot Connect to My VPN | `netmedic solve vpn HOST` | The VPN server, and the systems behind it if you saved them. |
-| I Cannot Access an Application | `netmedic solve app HOST:PORT` | The program, or a saved service with `--service "NAME"`. |
-| Run a Complete Health Check | `netmedic solve health` | Everything, with the health score. |
+| My internet is not working | `netmedic solve internet` | Cable, address, router, internet, name lookup and websites, in that order. |
+| My internet is slow | `netmedic solve slow` | Delay, jitter and loss to the router and the internet, packet size, name lookup, and a website. |
+| I cannot access a website | `netmedic solve website URL` | The name, all of its addresses, the port, the certificate and the page. |
+| My email is not working | `netmedic solve email HOST` | The mail server on its usual ports, or the webmail page. |
+| My printer is not working | `netmedic solve printer HOST` | The printer and its printing ports. |
+| I cannot access a shared folder | `netmedic solve share HOST` | The file server and port 445. |
+| My connection keeps dropping | `netmedic solve drops --minutes 5` | Watches the router, the internet and name lookup, and records interruptions. |
+| My phone calls are breaking up | `netmedic solve calls` | Delay, jitter and loss with small packets, and an estimate of the call quality. |
+| My VPN is not connecting | `netmedic solve vpn HOST` | The VPN server, and the systems behind it if you saved them. |
+| I cannot access an application | `netmedic solve app HOST:PORT` | The program, or a saved service with `--service "NAME"`. |
+| Run a complete health check | `netmedic solve health` | Everything, with the health score. |
 
 Reports for IT are made from a finished run. No test signs in anywhere, changes anything, or scans a network.
 
