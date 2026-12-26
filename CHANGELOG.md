@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.8.0 (not released yet)
+
+### Added
+
+* **GLPI** 9.5 and newer: NetMedic knows which device is which asset, who uses it, its model, serial number, operating system, memory and more. Optional, off until an administrator turns it on, and it only reads. See [GLPI](docs/connections.md#glpi).
+  * **Connect to GLPI** for GLPI 11: you sign in at GLPI, and NetMedic gets an access that it renews by itself (OAuth 2.0 with PKCE). NetMedic never sees a password of GLPI. The redirect URI that GLPI needs is in the settings, to be copied. Older versions work with an API token.
+  * NetMedic refuses a GLPI user who could change assets.
+  * **Reconcile with GLPI** on the page of devices and after a scan: confirmed and possible matches, missing information, conflicts, devices that GLPI does not know, assets that nobody has seen lately. Both sides next to each other, a preview before anything is changed, and a way back for each value.
+  * Devices are joined by themselves only if the hardware address, the serial number or the exact name belongs to one machine alone, never because of an IP address or a similar name.
+  * What somebody entered by hand always counts most. For all else you choose, field by field, whether GLPI, NetBox, Zabbix or the device itself counts more.
+  * The page of a device shows each value with its source and when it was read, and badges for GLPI, NetBox, Zabbix, SNMP and tickets.
+  * Who uses a device is shown only to people with the new permission for it, and can be left out altogether.
+* **NetBox**: kinds of devices, such as workstations, that are not reported as missing there.
+
+### Corrected
+
+* A command that was stopped in its first moment could run on for 12 seconds, or show an error of Python.
+
 ## 1.7.1
 
 Corrections, and quicker pages with many devices and a long history. Nothing has to be converted: files, settings and backups keep the format of 1.7.0, and you can go back to it at any time.

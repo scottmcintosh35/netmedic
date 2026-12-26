@@ -64,11 +64,11 @@ Without the assistant:
 | Health reports, What Changed? | yes, without addresses | yes | yes |
 | Acknowledging incidents, notes, solutions | no | yes | yes |
 | Devices, System Health | no | yes | yes |
-| Problems of Zabbix, inventory of NetBox, ports, traps, tickets | no | yes | yes |
+| Problems of Zabbix, inventory of NetBox, assets of GLPI and who uses them, ports, traps, tickets | no | yes | yes |
 | Acknowledging in Zabbix, creating tickets and notes in Zoho Desk, if allowed in the settings | no | yes | yes |
 | Saving and deleting baselines | no | yes | yes |
 | All tools, captures, files, snapshots, favorites | no | yes | yes |
-| Settings, monitoring, alerts, saved services, accounts, locations, backups, deleting the history, connections, corrections in NetBox | no | no | yes |
+| Settings, monitoring, alerts, saved services, accounts, locations, backups, deleting the history, connections, corrections in NetBox, taking over from GLPI | no | no | yes |
 
 The server checks this for every request. Simple and Advanced mode only change what is shown; they are not a permission.
 
@@ -358,7 +358,7 @@ Technicians keep it.
 A device that does not answer ping but is in the same network counts as there if it answers for its hardware address. A device behind a router that does not
 answer ping is "unknown", because silence proves nothing.
 
-Devices can also come from Zabbix and NetBox, and a switch can show its ports: see [Connections](#connections).
+Devices can also come from Zabbix and NetBox, GLPI can fill in who uses them and what they are, and a switch can show its ports: see [Connections](#connections).
 
 | Setting | Key | Default | |
 |---|---|---|---|
@@ -369,7 +369,7 @@ Devices can also come from Zabbix and NetBox, and a switch can show its ports: s
 
 ## Connections
 
-NetMedic can work together with **Zabbix** (problems, hosts, measurements), **NetBox** (inventory), **Zoho Desk** (tickets), and with switches, UPSs and servers over **SNMP** (ports, health, traps). All of it is optional and off, and each reads only until
+NetMedic can work together with **Zabbix** (problems, hosts, measurements), **NetBox** (inventory), **GLPI** (assets), **Zoho Desk** (tickets), and with switches, UPSs and servers over **SNMP** (ports, health, traps). All of it is optional and off, and each reads only until
 you allow more. How to set it up, what it needs in the other system, and what it can and cannot do is in a guide of its own: **[Connections](connections.md)**.
 
 ## Several locations
@@ -707,7 +707,7 @@ somebody typed.
 **Settings → Backup.** A backup is one file with everything that people entered: settings, saved services, devices with their maintenance history, locations, maintenance windows,
 baselines, accounts, own roles with the ways to sign in, connections, and favorites. The monitoring history with incidents, notifications and stored runs can be added; tickets, the traffic of ports, traps and the list of changes in other systems belong to it. Captures, the access log and the main password are never in it.
 
-**Passwords are left out** unless you ask for them: those of accounts and their second step, the account for the directory, the secret of single sign-on, the mailbox and the webhook, the keys of locations, and the tokens and passwords of connections. A backup with them must be encrypted.
+**Passwords are left out** unless you ask for them: those of accounts and their second step, the account for the directory, the secret of single sign-on, the mailbox and the webhook, the keys of locations, and the tokens and passwords of connections. Who uses a device, as GLPI says, is left out as well. A backup with them must be encrypted.
 
 **Encryption** is done by the Python package [cryptography](https://cryptography.io) (scrypt and Fernet), with a password of at least 12 characters. The Docker image contains it. The
 single file needs it on the server, for example `apt install python3-cryptography`; without it everything else works, and encrypted backups say what is missing. An encrypted
@@ -781,8 +781,8 @@ Everything is in the data folder: `/data` in the container (the `data` volume), 
 | `baselines/` | known good baselines |
 | `alerts.json` | mail server, webhook and maintenance windows, **with their password and secret** |
 | `reporting.json` | the main NetMedic that this one reports to, **with the key** |
-| `zabbix.json`, `netbox.json`, `desk.json`, `snmp.json`, `traps.json` | the connections, **with their tokens and passwords**; each only when it is used |
-| `connect.db` | what was read from other systems, tickets, ports with their traffic, traps, and the list of changes (SQLite); only when a connection is used |
+| `zabbix.json`, `netbox.json`, `glpi.json`, `desk.json`, `snmp.json`, `traps.json` | the connections, **with their tokens and passwords**; each only when it is used |
+| `connect.db` | what was read from other systems, **with the names of users from GLPI**, what was taken over from GLPI, tickets, ports with their traffic, traps, and the list of changes (SQLite); only when a connection is used |
 | `setup.json` | whether the setup assistant is done |
 | `backups/` | backups |
 | `files/` | captures, logs and report files |
@@ -793,13 +793,15 @@ deletes it. If `monitor.db` is ever damaged, NetMedic keeps it under another nam
 
 ## Upgrading
 
-From 1.7.0 or any earlier version, nothing has to be converted by hand. Everything that is stored stays where it is.
+From 1.7.1 or any earlier version, nothing has to be converted by hand. Everything that is stored stays where it is.
 
 1. **Portainer**: open the stack, **Pull and redeploy**, turn on **Re-pull image and redeploy**, then **Update**.
    **Compose**: `docker compose pull && docker compose up -d`.
    **Single file**: replace the file, or run `sudo sh install.sh` from the new version, and restart `netmedic web`.
 2. Reload the page in the browser and sign in with the same password as before.
 3. What you turned on before stays on, and everything new that contacts somebody or sends something is off: speed test, scans, scheduled backups, summaries, quiet hours, other locations, connections.
+
+**Coming from 1.7.1**: nothing changes until you turn on GLPI. `connect.db` gets three new tables, which 1.7.1 ignores.
 
 **Coming from 1.7.0**: nothing has to be done, and all files keep their format. Availability of the last days can differ a little from before, because it is [counted more exactly](#how-availability-is-counted); days older than the detailed history keep their old numbers.
 
@@ -815,6 +817,9 @@ What you may notice, coming from 1.2.0 or earlier:
 * The home page starts in Simple mode. Press **Advanced** at the top, or change the start for everybody in the settings.
 * `netmedic check URL` now tests exactly that page. It ends with exit code 1 when the page is missing or the server reports an error.
 * Runs that an older version showed are not taken over, because it kept them only in memory.
+
+**To go back to 1.7.1**, set `NETMEDIC_VERSION` to `1.7.1`. Everything goes on. GLPI is not used there; values that were taken over into name, kind, location, department and description stay, the others are not shown, and all of it is back when you return.
+1.7.1 cannot restore a backup made by 1.8.0 that contains something of GLPI, or kinds of devices that are not reported as missing in NetBox.
 
 **To go back to 1.7.0**, set `NETMEDIC_VERSION` to `1.7.0`. Everything goes on, with the mistakes named in the [changelog](../CHANGELOG.md).
 
@@ -862,7 +867,7 @@ If you save settings in 1.4.0, those that only later versions know are lost. In 
 | Healthy here, but a user has a problem | NetMedic tests from its server. Check the Wi-Fi, cable, VPN program and browser of that user. |
 | Everything on Docker Desktop looks odd | There NetMedic sees Docker's virtual machine. Use a Linux server. |
 | The page looks broken after an upgrade | Reload it without the cache (Ctrl+Shift+R). |
-| Something about Zabbix, NetBox, Zoho Desk, SNMP or traps | See [When something does not work](connections.md#when-something-does-not-work) in the guide for connections. |
+| Something about Zabbix, NetBox, GLPI, Zoho Desk, SNMP or traps | See [When something does not work](connections.md#when-something-does-not-work) in the guide for connections. |
 | No live progress behind a proxy | The proxy must not buffer. NetMedic asks for that with `X-Accel-Buffering: no`; also allow long responses. |
 
 ## For developers
@@ -891,11 +896,13 @@ Python 3.8 or later and the standard library, nothing else; `cryptography` is op
 | `connections.py`, `linkroutes.py` | what all connections share: settings, secrets, requests, waiting, the list of changes, `connect.db`; their addresses in the web interface |
 | `zabbix.py`, `zabbix_words.py`, `zabbix_template.yaml` | Zabbix, explanations of its problems, the template |
 | `netbox.py`, `desk.py`, `tickettext.py` | NetBox; Zoho Desk, and the words of a ticket |
+| `glpi.py`, `glpi_api.py`, `glpi_oauth.py` | GLPI: settings and rounds, both of its APIs, Connect to GLPI |
+| `matching.py`, `inventory.py` | which asset is which device; comparing, taking over, undoing |
 | `snmp.py`, `mibs.py`, `ports.py`, `traps.py` | the protocol, what devices report and the profiles of manufacturers, ports with their history, the receiver |
 | `unify.py`, `about.py` | which entries belong to which device, and the page that shows them together |
 | `summaries.py`, `baselines.py`, `localtime.py` | health reports, What Changed?, time zones |
 | `privacy.py`, `reports.py`, `history.py` | removing secrets, reports, stored runs |
 | `web.py`, `endpoints.py` | the server, which runs every test as a separate process; the addresses of the newer pages |
-| `webui/` | the page: `dashboard.js`, `simple.js`, `advanced.js`, `results.js`, `reports.js`, `settings.js`, `monitor.js`, `changes.js`, `watching.js`, `incidents.js`, `calendar.js`, `warnings.js`, `notices.js`, `devices.js`, `sites.js`, `system.js`, `setup.js`, `help.js`, `access.js`, `account.js`, `qr.js`, `connections.js`, `zabbix.js`, `netbox.js`, `tickets.js`, `ports.js`, `traps.js`, `about.js`, `importer.js` and shared parts |
+| `webui/` | the page: `dashboard.js`, `simple.js`, `advanced.js`, `results.js`, `reports.js`, `settings.js`, `monitor.js`, `changes.js`, `watching.js`, `incidents.js`, `calendar.js`, `warnings.js`, `notices.js`, `devices.js`, `sites.js`, `system.js`, `setup.js`, `help.js`, `access.js`, `account.js`, `qr.js`, `connections.js`, `zabbix.js`, `netbox.js`, `glpi.js`, `tickets.js`, `ports.js`, `traps.js`, `about.js`, `importer.js` and shared parts |
 
 To add an explanation, add its code to `explanations.py`; a test fails for a code without one.

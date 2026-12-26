@@ -1,10 +1,11 @@
-# Connections: Zabbix, NetBox, Zoho Desk and SNMP
+# Connections: Zabbix, NetBox, GLPI, Zoho Desk and SNMP
 
 For the administrator who connects NetMedic with other systems. The rest is in the [administrator guide](administrator-guide.md).
 
 * [What they have in common](#what-they-have-in-common)
 * [Zabbix](#zabbix)
 * [NetBox](#netbox)
+* [GLPI](#glpi)
 * [One page for each device](#one-page-for-each-device)
 * [Zoho Desk](#zoho-desk)
 * [SNMP: ports and health](#snmp-ports-and-health)
@@ -20,12 +21,13 @@ For the administrator who connects NetMedic with other systems. The rest is in t
 
 **Settings → Connections** has one page for each of them. All are optional and off, and each works without the others.
 
-NetBox stays the place for the inventory, Zabbix the place for monitoring. NetMedic adds the tests, and shows what belongs together.
+NetBox stays the place for the network, GLPI the place for the assets and who uses them, Zabbix the place for monitoring. NetMedic adds the tests, and shows what belongs together.
 
 | | Reads | Writes, only if you allow it |
 |---|---|---|
 | Zabbix | problems, hosts, host groups | acknowledges a problem when somebody presses the button; sends the measurements of NetMedic |
 | NetBox | devices, virtual machines, addresses, sites, regions, tenants, roles, interfaces | corrects one entry when somebody has confirmed it |
+| GLPI | computers, network equipment, printers, phones, other devices, monitors | nothing; NetMedic has no way to change GLPI |
 | Zoho Desk | its own tickets, departments, technicians | tickets and private notes |
 | SNMP | ports and health of devices | nothing; NetMedic has no way to change a device |
 
@@ -39,13 +41,15 @@ NetBox stays the place for the inventory, Zabbix the place for monitoring. NetMe
 
 | Permission | Built-in role | For |
 |---|---|---|
-| Set up connections: Zabbix, NetBox, Zoho Desk, SNMP | Administrator | settings, tokens, reading a device with SNMP, traps |
+| Set up connections: Zabbix, NetBox, GLPI, Zoho Desk, SNMP | Administrator | settings, tokens, reading a device with SNMP, traps |
 | Approve changes in NetBox and import from it | Administrator | deciding about differences |
+| Take over information about devices from GLPI | Administrator | confirming matches, taking values over, undoing it |
+| See who uses a device, as GLPI says | Technician | the assigned user, and the description of an asset |
 | Acknowledge problems in Zabbix | Technician | the button on a problem |
 | Create tickets in Zoho Desk and write notes to them | Technician | tickets |
 | Manage the list of devices | Technician | names and importance of ports, joining a device with its entry |
 
-Technicians see problems, inventory, ports and tickets. Standard users see none of it. [Own roles](administrator-guide.md#own-roles) can be made of these permissions.
+Technicians see problems, inventory, assets, ports and tickets. Standard users see none of it. [Own roles](administrator-guide.md#own-roles) can be made of these permissions.
 
 ## Zabbix
 
@@ -125,7 +129,95 @@ to delete; NetMedic never deletes. Without this token, nothing can be written.
 * A conflict is never solved by NetMedic. Find out which device really has the address.
 * From NetBox 4.4, the name of the person is in the change log of NetBox too.
 
+**Workstations that NetBox does not know.** Many companies keep them only in GLPI. Choose their kinds under **Do not report as missing in NetBox**, and they are no longer listed as "Not in NetBox". Where GLPI knows such a device, the list says so.
+
 ![A difference, with both sides](netbox.jpg)
+
+## GLPI
+
+Works with GLPI 9.5 and newer. NetMedic reads the assets, finds out which device is which asset, and fills in what is missing in its own list: who uses a device, model, serial number, asset tag, operating system, processor, memory, storage, location, department, state.
+It only reads: there is no code in NetMedic that could change anything in GLPI.
+
+**In GLPI, make a user for NetMedic**
+
+Make a *profile* that has only the right to **read** computers, network equipment, printers, phones and devices (and monitors, if you want those), and a user with this profile who may see the entities that you need, with the entities below them.
+
+What NetMedic may do in GLPI is decided by the profile of this user. The scope `api` of an OAuth client is no limit: it opens the whole API, with all that the user may do. So NetMedic looks at the profile, and **refuses a user who could change assets**
+(**Accept only a GLPI user who cannot change assets**, on from the start). If GLPI does not say what the profile may do, *Test Connection* tells you, and you have to look at it yourself.
+
+**GLPI 11 and newer: Connect to GLPI**
+
+1. In GLPI, turn on the API at **Setup → General → API**.
+2. In NetMedic, open **Settings → Connections → GLPI**, enter the address of GLPI, and check **Address of NetMedic**: it is the one in your browser. Below it is the **Redirect URI**, which ends with `/api/connections/glpi/callback`. Press **Copy**.
+3. In GLPI, make a client at **Setup → OAuth Clients**: grant **Authorization Code**, scope **api**, and as redirect URI the copied text, exactly as it is. GLPI shows the client ID and the client secret; the secret only once.
+4. Enter both in NetMedic and press **Connect to GLPI**. GLPI opens. Sign in **as the user for NetMedic**, not as yourself, and allow the access. If GLPI already knows you in this browser, sign out there first, or use a private window for both.
+5. GLPI sends you back, and NetMedic begins to read.
+
+![Connect to GLPI, with the redirect URI to copy](glpi-connect.jpg)
+
+NetMedic never sees or stores a password of GLPI. It keeps the client secret and a *refresh token*, with which it gets a new access for about an hour at a time. GLPI replaces the refresh token each time, and it ends after a month without use: if NetMedic was off that long, or somebody has
+deleted the client, press **Connect to GLPI** again; what was read stays.
+
+The way back needs **HTTPS** at NetMedic as well (see [HTTPS](administrator-guide.md#https)), or anybody on the way could read the code; the page warns about it. `http://localhost` is fine. For a GLPI with a certificate of your own authority, paste the certificate of the authority.
+It is used for reading, for getting the access, and nowhere else. Your browser needs to know the authority too.
+
+**Older versions: an API token**
+
+Turn on the older API at **Setup → General → API**, with *login with external token*, and allow the address of the NetMedic server in the entry of the API client. The API token of the user is in the settings of that user, under *Remote access keys*. Enter it, and the application token if GLPI wants one.
+GLPI 11 has this API too. It has one advantage: it tells the **IP addresses** of an asset. We found none in the new one. NetMedic seldom needs them, because an address alone proves nothing.
+
+**What is read** can be limited to kinds of assets, entities and locations, each by its name and with everything below it. **Synchronize every** is six hours at first, and after each scan of the network; **Synchronize now** and **Reconcile with GLPI** do it at once.
+
+### Which device is which asset
+
+| | Joined by itself, if nothing speaks against it |
+|---|---|
+| Hardware address | the same, and really that of the machine: not that of a virtual card, not one that a phone or a VPN made up, and not one that several assets have |
+| Serial number | the same, at one asset and one device only |
+| Host name | exactly the same, at one asset and one device only, and not a name such as `printer1` or `localhost` that many have |
+
+If two signs contradict each other, or only a similar name or the IP address fits, it is a **possible match**: NetMedic shows what speaks for it and what against it, and somebody decides. A decision stays. An IP address never joins anything, and no device is ever made or deleted by GLPI.
+A name in GLPI such as `PC-ACCT-10 (Dana Reed)` counts as the computer `PC-ACCT-10` and its user.
+
+### Reconcile with GLPI
+
+The button is on the page **Devices** and in the results of a scan. It reads GLPI again and shows these lists:
+
+| | |
+|---|---|
+| Confirmed matches | The device and its asset belong together. |
+| Possible matches | Somebody has to say so first. **Compare** shows both sides, **Choose the asset yourself** finds any other. |
+| Information is missing | GLPI knows something that is missing here. |
+| Conflicts | GLPI says something else. |
+| Not in GLPI | The network has it, GLPI does not. |
+| Not seen lately | An asset without a device, or whose device was not there for a while. |
+| Filled in from GLPI | What was taken over. |
+
+![Both sides next to each other](glpi.jpg)
+
+For one device, some that you mark, or all confirmed ones: fill in only what is missing, also replace what comes from a source that counts less, or take over everything that differs, in all fields or in those that you choose. **Preview** shows each value before and after; nothing is changed until you
+press the button below it. **Leave it as it is** ends a difference until one of the values changes.
+
+**Changes** has every value that was taken over: when, by whom, before, after. Each one can be undone, or all of one time together. If somebody has changed the value meanwhile, it stays, and NetMedic says so. What was undone is not filled in again by itself, until GLPI says something new.
+
+### By itself, and what counts more
+
+After each synchronization NetMedic fills in what is missing at devices that **clearly belong to an asset**, and nothing else. This can be extended or turned off (**After each synchronization**).
+
+* **What somebody entered by hand** in NetMedic always counts most. It is replaced only when somebody takes the other value over.
+* For all else, **Which source counts more** decides, field by field: NetBox for switches, routers, access points and UPSs and GLPI for all others at first, or always one of GLPI, NetBox, Zabbix, or what the device itself reports. If a source counts less, its value is shown next to the other one, as a conflict.
+* Devices that a scan has found stay "new" until somebody names them, unless you turn on **Put found devices into the list of devices**.
+
+The page of a device shows it under **GLPI Asset Information**, with the source of each value and when it was read, and badges: *GLPI Verified*, *NetBox Verified*, *Zabbix Monitored*, *SNMP Enabled*, *Zoho Desk Ticket*. The search in **Devices** finds a user, a model or a serial number too.
+
+![What GLPI knows about a device, and where each value comes from](asset.jpg)
+
+### Who may see it
+
+The assigned user is shown only to people with the permission **See who uses a device**, and is left out of the answers of the server for everybody else, also in names such as `PC-ACCT-10 (Dana Reed)`. The description of an asset is treated the same in all comparisons, and is not kept unless you choose it. If you do, it becomes the description of the device, which everybody sees who sees the devices.
+NetMedic puts the assigned user into no ticket, message or health report, and into a backup only if that is encrypted and has the passwords.
+
+If you do not want names of persons at all, untick **Assigned user** under **What is taken over**. From the next synchronization on, NetMedic keeps none of them, and those that it had taken over are gone too, also from the list of changes.
 
 ## One page for each device
 
@@ -273,6 +365,8 @@ routing neighbour, and others from Cisco and APC. Unknown ones are shown with th
 | NetMedic → Zabbix | TCP 443, or that of its address | reading, acknowledging, sending over the API |
 | NetMedic → Zabbix server or proxy | TCP 10051 | only for sending to the trapper port |
 | NetMedic → NetBox | TCP 443, or that of its address | |
+| NetMedic → GLPI | TCP 443, or that of its address | |
+| your browser → GLPI, and back to NetMedic | as usual | only for *Connect to GLPI*; GLPI itself never has to reach NetMedic |
 | NetMedic → Zoho | TCP 443 to `accounts.` and `desk.` of your region | for example `accounts.zoho.com` and `desk.zoho.com` |
 
 The container uses the network of the server, so nothing has to be published. No connection needs a change of `compose.yaml`, with one exception: **a UDP port below 1024 for traps**. Either use a port such as 1162 in NetMedic
@@ -293,7 +387,8 @@ If the firewall of the server is on, open the port there as well, for example `u
 | Zabbix | real servers 6.0, 7.0 and 7.4, and a simulated one |
 | NetBox | real servers 4.0 and 4.7, and a simulated one |
 | SNMP | the real agent and trap sender of Net-SNMP 5.9 on Linux, with every way of signing in and both encryptions in the table above, though not every combination of them; and simulated switches, a UPS and a NAS |
-| Expired tokens, refused access, limits on requests, broken, empty and endless answers | the simulated servers of all three systems, and simulated SNMP devices |
+| Expired tokens, refused access, limits on requests, broken, empty and endless answers | the simulated servers of all four systems, and simulated SNMP devices |
+| GLPI | **only a simulated server** with both APIs and the sign-in, made after the documentation and the public source of GLPI 10 and 11. No real GLPI was used. |
 | Zoho Desk | **only a simulated server**, made after the documentation of Zoho. No real account was used. |
 | Devices of Cisco, Meraki, Ubiquiti, APC, Eaton, Dell and Synology | **only simulated**, after the published descriptions. No real device was available. |
 
@@ -308,6 +403,12 @@ If a device shows something wrong or nothing at all, choose *Only standard objec
 | Zabbix shows no problems | The user of the token may see no host group, or the severity in the settings is too high. |
 | Zabbix does not take the measurements | The host has another technical name, lacks the template, or **Allowed hosts** in the items excludes NetMedic. It can take a minute until Zabbix knows a new item. |
 | NetBox: "not clear" | More than one entry fits. Open it and choose. |
+| GLPI: "could change computers" | The profile of the user has more than the right to read. If you signed in as yourself, sign out of GLPI, and connect again as the user for NetMedic. |
+| GLPI shows an error about the redirect URI | It has to be the same in GLPI and in NetMedic, letter by letter, with the port and without a `/` at the end. |
+| GLPI: "this answer does not belong to an attempt of this browser" | You came back to another address of NetMedic than the one you began at, or it took longer than 10 minutes. Open NetMedic at **Address of NetMedic** and begin again. |
+| GLPI: "no longer accepts the access" | A month without use, or the client was deleted. Press **Connect to GLPI** again. |
+| GLPI: "the new API of GLPI is turned off" or "no API of version 2" | Turn the API on at **Setup → General → API**, or GLPI is older than 11: use the API token. |
+| GLPI: assets are missing | The user may not see their entity, or not the entities below it; or the settings limit what is read. |
 | Zoho Desk: the one-time code is refused | It is older than the time that you chose, or was used once. Make a new one, and save right after. |
 | Zoho Desk asks for a new code | The access was ended in Zoho, or somebody removed the client. |
 | SNMP: no answer | The device does not allow the address of NetMedic, SNMP is off, a firewall blocks UDP 161, or with versions 1 and 2c the community is wrong: devices do not answer then. |
