@@ -9,6 +9,7 @@ import time
 
 from . import localtime, reports, results
 from .core import VERSION, UserError
+from .parts import plain
 from .privacy import safe_note
 
 AGAIN, OFTEN, OFTEN_DAYS = 600, 3, 30                  # the same incident goes on; how many in how many days count as recurring
@@ -79,6 +80,7 @@ def change(store, cid, who, request, now=None):
             raise UserError("bad request")
         if not c["acked"]:
             store.write(("UPDATE cases SET acked = ?, acked_by = ? WHERE id = ?", (now, who, cid)))
+        store.write(("UPDATE notice SET acked = ?, acked_by = ? WHERE link = ? AND kind = 'outage' AND acked IS NULL", (now, who, "#/incidents/%d" % cid)))
     elif "note" in request:
         store.write(("INSERT INTO case_note (cid, time, author, text) VALUES (?, ?, ?, ?)", (cid, now, who, _text(request["note"], "the note"))))
     else:
@@ -124,7 +126,6 @@ def elsewhere(store, c, now):
 
 def show(store, c, names, technical, now):
     """One incident for the page. names: {location: name}."""
-    from .monitoring import plain
     head, meaning = plain("down", c["part"], c["name"])
     parts = _parts(store, c)
     out = {"id": c["id"], "site": c["site"], "site_name": names.get(c["site"]), "title": head, "meaning": meaning, "name": c["name"], "part": c["part"], "start": c["start"], "end": c["end"], "planned": bool(c["planned"]), "cut": bool(c["cut"]),

@@ -43,6 +43,7 @@ ALTER TABLE incident ADD COLUMN cid INTEGER;
 ALTER TABLE incident ADD COLUMN noticed REAL;
 ALTER TABLE incident ADD COLUMN cleared REAL;
 CREATE INDEX incident_case ON incident (cid);
+CREATE INDEX incident_news ON incident (id) WHERE cleared IS NULL;
 CREATE TABLE cases (id INTEGER PRIMARY KEY, site INTEGER NOT NULL DEFAULT 0, rid INTEGER, root TEXT NOT NULL, name TEXT NOT NULL, part TEXT NOT NULL, start REAL NOT NULL, end REAL, planned INTEGER NOT NULL DEFAULT 0,
   cut INTEGER NOT NULL DEFAULT 0, parts TEXT, acked REAL, acked_by TEXT, resolution TEXT, resolved REAL, resolved_by TEXT);
 CREATE INDEX cases_start ON cases (start);

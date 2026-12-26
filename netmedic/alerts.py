@@ -23,9 +23,11 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from urllib.parse import urlsplit
 
-from . import journal, localtime, settings
+from . import journal, localtime, notices, settings
 from .core import VERSION, UserError
+from .parts import ORDER, plain
 from .privacy import safe_text
+from .reports import when
 from .settings import host_name, web_url, write_json
 
 FORMATS = [("json", "JSON, for a program of your own"), ("text", "Slack, Mattermost or Google Chat"), ("discord", "Discord"), ("teams", "Microsoft Teams (workflow)"), ("plain", "Plain text, for example ntfy")]
@@ -160,18 +162,27 @@ def occurrences(w, now):
 
 # --- what a message says ----------------------------------------------------------------------------------
 
+def source(link="", host=None):
+    name = settings.current()["site_name"]
+    return "Tested from the NetMedic server %s%s." % (host or socket.gethostname(), " (%s)" % name if name else "") + ("\nHistory: %s" % link if link else "")
+
+
+def again(i):
+    """(headline, text) about a problem that is over."""
+    name = {"gateway": "The router", "internet": "The internet connection", "dns": "Name lookup"}.get(i["part"], i["name"])
+    return "%s works again" % name if i["kind"] == "down" else "%s is back to normal" % name, \
+        "It %s from %s to %s (%s)." % ("was down" if i["kind"] == "down" else "was slow or lost data", when(i["start"]), when(i["end"]), localtime.lasting(max(0, i["end"] - i["start"])))
+
+
 def compose(items, host, link="", details=False):
     """(title, body, facts for the JSON form) of one message about one or more problems. items: see Alerts.tick."""
-    from .monitoring import plain
-    from .reports import when
     lines, heads = [], []
     for i in items:
         head, meaning = plain(i["kind"], i["part"], i["name"])
         lasted = localtime.lasting(max(0, (i["end"] or i["now"]) - i["start"]))
         if i["event"] == "recovered":
-            name = {"gateway": "The router", "internet": "The internet connection", "dns": "Name lookup"}.get(i["part"], i["name"])
-            head = "%s works again" % name if i["kind"] == "down" else "%s is back to normal" % name
-            lines += [head + ".", "It %s from %s to %s (%s)." % ("was down" if i["kind"] == "down" else "was slow or lost data", when(i["start"]), when(i["end"]), lasted)]
+            head, text = again(i)
+            lines += [head + ".", text]
         else:
             lines += [("Still a problem: " if i["event"] == "reminder" else "") + head + ".", meaning, "Since %s%s." % (when(i["start"]), " (%s)" % lasted if i["event"] == "reminder" else "")]
         if i.get("also"):
@@ -183,9 +194,7 @@ def compose(items, host, link="", details=False):
         lines.append("")
         heads.append(head)
     title = "NetMedic: " + (heads[0] if len(heads) == 1 else "%s, and %d more" % (heads[0], len(heads) - 1))
-    lines.append("Tested from the NetMedic server %s." % host)
-    if link:
-        lines.append("History: %s" % link)
+    lines.append(source(link, host))
     facts = [{"event": i["event"], "kind": i["kind"], "target": i["name"], "part": i["part"], "start": i["start"], "end": i["end"], "also_affected": i.get("also", [])} for i in items]
     return title, "\n".join(lines), facts
 
@@ -392,6 +401,8 @@ class Alerts:
         """Why no message is sent about this open problem yet, or None. Also notes the part that caused it."""
         if self.maintenance(t.key, now):
             return "maintenance"
+        if self.rests(i, s, now):
+            return "quiet"
         cause, early = monitor.blame(t, i, s)
         if cause:
             return "cause"
@@ -401,32 +412,37 @@ class Alerts:
             return "waiting"
         return "often" if self.recent(t, now) >= s["alert_max"] else None
 
+    def rests(self, i, s, now):
+        """Do the quiet hours keep back messages about this problem right now?"""
+        return bool(notices.quiet_until(s, now)) and not (s["quiet_urgent"] and i["kind"] == "down")
+
     def recent(self, t, now):
         return self.store.one("SELECT count(*) AS n FROM incident WHERE target = ? AND alerted > ?", t.id, now - 3600)["n"]
 
     def tick(self, monitor, s, now):
         """Collect what is worth a message; send it as one when nothing new was added for a moment, at the latest after a minute."""
+        items, open_now = [], [(t, i) for t in monitor.targets.values() for i in (t.down, t.slow) if i]
+        self.inbox(monitor, open_now, s, now)
         if not self.channels():
             self.waiting.clear()
             return
-        items, open_now = [], [(t, i) for t in monitor.targets.values() for i in (t.down, t.slow) if i]
         for t, i in open_now:
             wanted = s["alert_down"] if i["kind"] == "down" else s["alert_slow"]
             if wanted and not i["alerted"] and not self.hold(monitor, t, i, s, now):
                 items.append((t, i, "problem"))
-            elif i["alerted"] and s["alert_remind"] and now - (i["reminded"] or i["alerted"]) >= s["alert_remind"] * 3600 and not self.maintenance(t.key, now) and not monitor.cause(t, s)[0]:
+            elif i["alerted"] and s["alert_remind"] and now - (i["reminded"] or i["alerted"]) >= s["alert_remind"] * 3600 and not self.maintenance(t.key, now) and not self.rests(i, s, now) and not monitor.cause(t, s)[0]:
                 items.append((t, i, "reminder"))
         ended = self.store.all("SELECT i.*, t.key, t.name, t.kind AS part FROM incident i JOIN target t ON t.id = i.target WHERE i.alerted IS NOT NULL AND i.end IS NOT NULL AND i.recovered IS NULL")
         for i in ended:
             if i["cut"] or not s["alert_recovery"]:        # nobody saw it recover, or nobody wants to know
                 self.store.write(("UPDATE incident SET recovered = ? WHERE id = ?", (now, i["id"])))
-            else:
+            elif not self.rests(i, s, now):                # a message about it is sent when the quiet hours are over
                 items.append((None, i, "recovered"))
         keys = {(i["id"], event) for _, i, event in items}
         self.waiting = {k: self.waiting.get(k, now) for k in keys}
         if not items or now - max(self.waiting.values()) < GROUP and now - min(self.waiting.values()) < 60:
             return
-        known, out, steps = {t.key: t for t in monitor.targets.values()}, [], []
+        out, steps = [], []
         for t, i, event in items:
             also = [x.name for x, j in open_now if event != "recovered" and j["cause"] and j["cause"] == t.key and j["kind"] == "down"]
             out.append({"event": event, "kind": i["kind"], "part": t.kind if t else i["part"], "name": t.name if t else i["name"], "start": i["start"], "end": i["end"], "now": now, "also": also, "detail": i["detail"],
@@ -434,16 +450,40 @@ class Alerts:
             field = {"problem": "alerted", "reminder": "reminded", "recovered": "recovered"}[event]
             i[field] = now
             steps.append(("UPDATE incident SET %s = ? WHERE id = ?" % field, (now, i["id"])))
-        out.sort(key=lambda x: (x["event"] == "recovered", ["gateway", "internet", "dns", "service"].index(x["part"]), x["name"].lower()))
+        out.sort(key=lambda x: (x["event"] == "recovered", ORDER[x["part"]], x["name"].lower()))
         title, body, facts = compose(out, socket.gethostname(), self.link, self.details)
         self.queue(out[0]["event"], title, body, now, facts, steps)
         self.waiting.clear()
 
-    def queue(self, kind, title, body, now, facts=(), steps=(), channels=None):
-        """Put a message into the outbox, in the same transaction that marks what it is about."""
+    def queue(self, kind, title, body, now, facts=(), steps=(), channels=None, quiet=None):
+        """Put a message into the outbox, in the same transaction that marks what it is about. quiet: settings; then it waits for the end of the quiet hours."""
         text = json.dumps({"body": body, "facts": list(facts)})
-        self.store.write(*(list(steps) + [("INSERT INTO message (created, channel, kind, title, body, next) VALUES (?, ?, ?, ?, ?, ?)", (now, c, kind, title, text, now)) for c in (channels or self.channels())]))
+        begin = quiet and notices.quiet_until(quiet, now) or now
+        self.store.write(*(list(steps) + [("INSERT INTO message (created, channel, kind, title, body, next) VALUES (?, ?, ?, ?, ?, ?)", (begin, c, kind, title, text, begin)) for c in (channels or self.channels())]))
         self.wake.set()
+
+    def signature(self):
+        """The end of every message: which NetMedic sent it."""
+        return "\n\n" + source(self.link)
+
+    def inbox(self, monitor, open_now, s, now):
+        """Enter problems and their end into the notification center: one entry for one cause, and none during maintenance."""
+        where = lambda i: {"site": int(i["key"][5:]) if i["part"] == "site" else 0, "device": int(i["key"][7:]) if i["part"] == "device" else None}
+        causes = {i["id"]: monitor.blame(t, i, s) for t, i in open_now}
+        for t, i in open_now:
+            if i["noticed"] or self.maintenance(t.key, now) or any(causes[i["id"]]):        # something else is the cause, or it is too early to tell
+                continue
+            head, meaning = plain(i["kind"], t.kind, t.name)
+            also = [x.name for x, j in open_now if j["cause"] == t.key and j["kind"] == "down"] if i["kind"] == "down" else []
+            i["noticed"] = now
+            notices.add(self.store, now, "outage" if i["kind"] == "down" else "slow", "problem" if i["kind"] == "down" else "attention", head, "%s Since %s.%s" % (meaning, when(i["start"]), " Also affected: %s." % ", ".join(also) if also else ""),
+                        i["detail"], link="#/incidents/%d" % i["cid"] if i["cid"] else "#/monitor", tag="%s:%s" % (i["kind"], t.key), steps=[("UPDATE incident SET noticed = ? WHERE id = ?", (now, i["id"]))], **where({"key": t.key, "part": t.kind}))
+        for i in self.store.all("SELECT i.*, t.key, t.name, t.kind AS part FROM incident i JOIN target t ON t.id = i.target WHERE i.cleared IS NULL AND i.end IS NOT NULL"):
+            done = ("UPDATE incident SET cleared = ? WHERE id = ?", (now, i["id"]))
+            if i["cut"] or i["planned"] or not i["noticed"] and (i["cause"] or i["kind"] != "down" or now - i["end"] > 3600):
+                self.store.write(done)                     # nobody saw it end, or nothing was said about it
+                continue
+            notices.add(self.store, now, "recovered", "healthy", *again(i), link="#/incidents/%d" % i["cid"] if i["cid"] else "#/monitor", tag="end:%s:%s" % (i["kind"], i["key"]), steps=[done], **where(i))
 
     # --- delivering ---------------------------------------------------------------------------------------------
 

@@ -14,35 +14,17 @@ import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
-from . import dns, incidents, journal, kernel, probe, profiles, settings, workflows
+from . import dns, incidents, journal, kernel, notices, probe, profiles, settings, workflows
 from .alerts import Alerts
 from .cmd_link import is_there
 from .core import UserError
+from .parts import BASIC, ORDER, plain
 from .store import Store, StoreError
 
 # key: (label, length, seconds per point of a graph; 0 = every single test)
 PERIODS = {"1h": ("1 hour", 3600, 0), "24h": ("24 hours", 86400, 300), "7d": ("7 days", 7 * 86400, 1800), "30d": ("30 days", 30 * 86400, 7200), "90d": ("90 days", 90 * 86400, 21600)}
-BASIC = [("gateway", "Router", "gateway"), ("internet", "Internet", "internet"), ("dns", "Name lookup (DNS)", "dns")]
-ORDER = {"gateway": 0, "internet": 1, "dns": 2, "service": 3}
 PINGS = 10
 RESUME = 1800                                          # an outage goes on after a restart if NetMedic was away for less than this
-# What it means in plain words: (headline, meaning)
-DOWN = {"gateway": ("The router does not answer", "Nothing outside the local network can be reached from this server."),
-        "internet": ("The internet cannot be reached", "Websites and services outside your own network do not work from this server."),
-        "dns": ("Names are not found", "Most websites and programs do not open, although the connection itself may work."),
-        "service": ("%s does not answer", "It cannot be used from this network at the moment.")}
-SLOW = {"gateway": ("The connection to the router is poor", "Everything on this network may feel slow or stop for moments."),
-        "internet": ("The internet connection is poor", "Pages load slowly, and calls may break up."),
-        "dns": ("Name lookup is slow", "Websites need a moment longer before they begin to open."),
-        "service": ("%s is slow", "It works, but it takes longer than usual.")}
-
-
-def plain(kind, part, name):
-    """(headline, meaning) of a problem for people who do not know the technical words."""
-    head, meaning = (DOWN if kind == "down" else SLOW)[part]
-    return head % name if "%s" in head else head, meaning
-
-
 # --- the tests ------------------------------------------------------------------------------------------
 # ok None: this cannot tell whether the target works. skip: it must not be tested now.
 
@@ -145,7 +127,7 @@ class Monitor:
         self.data, self.lock, self.queue = data, threading.RLock(), queue.Queue()
         self.targets, self.running, self.problem, self.store, self.held = {}, False, None, None, None
         self.basic, self.pool, self.synced, self.cleaned, self.stopping, self.thread = None, None, 0.0, 0.0, False, None
-        self.beat, self.tested = None, None                # when the loop last went round, and when a test last ended
+        self.beat, self.tested, self.told = None, None, 0.0       # when the loop last went round, and when a test last ended
         self.alerts = Alerts(data)
         self.open_store()
 
@@ -289,10 +271,10 @@ class Monitor:
                 if not t.busy and t.due <= mono:
                     t.busy, t.due = True, mono + s["monitor_interval"]
                     (self.pool if t.service else self.basic).submit(self._test, t)
-            for t in list(self.targets.values()):
-                if t.down:
-                    self.blame(t, t.down, s)
             self.alerts.tick(self, s, now)
+            if mono - self.told > 60 or not self.told:
+                self.told = mono
+                notices.digest(self, self.alerts, s, now)
             if mono - self.cleaned > 3600 or not self.cleaned:
                 self.cleaned = mono
                 self.store.clean_up(now, s["monitor_days"], s["monitor_max_mb"], s["report_months"])

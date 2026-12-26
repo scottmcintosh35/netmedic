@@ -7,7 +7,7 @@ import re
 import time
 from urllib.parse import unquote
 
-from . import incidents
+from . import incidents, notices
 from .core import UserError
 from .permissions import allowed
 
@@ -37,7 +37,7 @@ class Call:
     def get(self, key, default=""):
         return self.query.get(key, [default])[0]
 
-    def number(self, key, default=None, low=0, high=10 ** 9):
+    def number(self, key, default=None, low=0, high=10 ** 10):
         text = self.get(key)
         if text == "":
             return default
@@ -72,7 +72,25 @@ def _incidents(c, rest):
     return incidents.load(store, cid, names, c.technical, time.time())
 
 
-ROUTES = {"incidents": _incidents}
+def _notices(c, rest):
+    store, user, names, m = c.store(), c.who["name"], c.monitor.names(), re.match(r"^/(\d{1,12})/ack$", rest)
+    if c.method == "GET" and rest == "/count":
+        return notices.count(store, user, c.technical)
+    if c.method == "GET" and not rest:
+        found = notices.search(store, user, c.technical, names, c.get("kind"), c.get("severity"), c.number("site"), c.number("device"), c.number("from"), c.number("to"), c.get("unread") == "1", c.number("page", 0, 0, 100000))
+        return dict(found, now=c.now, sites=[{"id": k, "name": v} for k, v in names.items()], **notices.count(store, user, c.technical))
+    if c.method == "POST" and rest == "/read":
+        notices.mark(store, user, c.body())
+        return notices.count(store, user, c.technical)
+    if c.method == "POST" and m:
+        c.need("incidents")
+        c.body()
+        notices.acknowledge(store, user, int(m.group(1)), c.now)
+        return notices.count(store, user, c.technical)
+    return MISSING
+
+
+ROUTES = {"incidents": _incidents, "notices": _notices}
 
 
 def route(handler, app, who, path, query):

@@ -17,7 +17,8 @@ CHECKS = [("internet", "Internet access"), ("ipv6", "IPv6"), ("dns", "Name looku
 PARTS = [("gateway", "Router"), ("internet", "Internet"), ("dns", "Name lookup"), ("services", "Saved services")]
 
 GROUPS = [("general", "General"), ("diagnostics", "Diagnostics"), ("limits", "Thresholds"), ("privacy", "Privacy"),
-          ("monitoring", "Monitoring"), ("storage", "How long the history is kept"), ("alerts", "When to send a message")]
+          ("monitoring", "Monitoring"), ("storage", "How long the history is kept"), ("alerts", "When to send a message"),
+          ("quiet", "Quiet hours"), ("digest", "Summaries")]
 # (group, key, kind, default, label, help, choices or (lowest, highest))
 SCHEMA = [
     ("general", "site_name", "line", "", "Name of this installation", "For example Main office. It is shown on the pages and in messages.", None),
@@ -72,6 +73,14 @@ SCHEMA = [
     ("alerts", "alert_after", "number", 0, "Wait before the first message (minutes)", "Problems that end sooner are recorded, but no message is sent.", (0, 1440)),
     ("alerts", "alert_max", "number", 4, "Messages about the same part per hour at most", "Keeps an unstable connection from filling your inbox.", (1, 60)),
     ("alerts", "alert_remind", "number", 0, "Remind while a problem lasts, every (hours)", "0 sends no reminders.", (0, 168)),
+    ("quiet", "quiet", "flag", False, "Keep quiet at certain times", "Messages then wait until the time is over. The notification center shows everything at once.", None),
+    ("quiet", "quiet_from", "time", "22:00", "From", "", None),
+    ("quiet", "quiet_to", "time", "07:00", "Until", "", None),
+    ("quiet", "quiet_weekend", "flag", False, "Also all day on Saturday and Sunday", "", None),
+    ("quiet", "quiet_urgent", "flag", False, "Send messages about outages even then", "Everything else waits.", None),
+    ("digest", "digest_daily", "flag", False, "Daily summary", "In the notification center, and as a message if email or a webhook is turned on.", None),
+    ("digest", "digest_weekly", "flag", False, "Weekly summary, on Mondays", "", None),
+    ("digest", "digest_time", "time", "08:00", "Time of the summaries", "", None),
     ("alerts", "alert_weekly", "flag", False, "Send the weekly report by email", "", None),
     ("alerts", "alert_monthly", "flag", False, "Send the monthly report by email", "", None),
 ]

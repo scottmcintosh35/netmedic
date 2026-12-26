@@ -9,10 +9,11 @@ import re
 import socket
 import time
 
-from . import localtime, reports, results, settings
+from . import localtime, notices, reports, results, settings
 from .core import VERSION, UserError, ui
 from .localtime import lasting as _span
-from .monitoring import ORDER, PERIODS, availability, plain
+from .monitoring import PERIODS, availability
+from .parts import ORDER, plain
 from .store import Store
 
 KINDS = {"week": "Weekly network health report", "month": "Monthly network health report"}
@@ -163,6 +164,7 @@ def make_due(store, alerts, now):
         if not d:
             continue
         store.write(("INSERT INTO report VALUES (?, ?, ?, ?, ?, ?)", (key, kind, start, end, now, json.dumps(d))))
+        notices.add(store, now, "report", "healthy", "The %s report is ready" % ("weekly" if kind == "week" else "monthly"), render(d)["sections"][1]["text"], link="#/health/" + key, tag="report:" + key)
         if s["alert_weekly" if kind == "week" else "alert_monthly"] and alerts.email["on"] and now - end < 3 * 86400:
             r = render(d)
             body = json.dumps({"body": reports.as_text(r), "facts": [], "report": [r["id"] + ".html", reports.as_html(r)]})

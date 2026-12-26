@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from netmedic import incidents, journal, monitoring, profiles, reports, settings, store  # noqa: E402
+from netmedic import incidents, journal, localtime, monitoring, notices, profiles, reports, settings, store, summaries  # noqa: E402
 from netmedic.core import UserError  # noqa: E402
 from test_monitor import BAD, GOOD, START, Base  # noqa: E402
 
@@ -185,6 +185,185 @@ class Incidents(Base):
         self.assertEqual([(p["name"], p["end"] - p["start"]) for p in d["affected"]], [("Internet", 180)])
         m.store.clean_up(START + 800 * 86400, 90, 200, 24)
         self.assertEqual(m.store.all("SELECT * FROM cases"), [])
+
+
+class Notices(Base):
+    def tick(self, m, now):
+        m.alerts.tick(m, settings.current(), now)
+
+    def titles(self, m, **filters):
+        return [(n["kind"], n["title"], n["count"]) for n in reversed(notices.search(m.store, "ann", True, {0: None}, **filters)["notices"])]
+
+    def test_without_any_channel_everything_is_in_the_list(self):
+        m = self.monitor()
+        now = self.feed(m, "gateway", "+---")
+        self.feed(m, "internet", "+---")
+        self.tick(m, now)
+        self.assertEqual(self.titles(m), [("outage", "The router does not answer", 1)])    # one entry for one cause
+        n = notices.search(m.store, "ann", True, {0: None})["notices"][0]
+        self.assertIn("Also affected: Internet.", n["body"])
+        self.assertEqual((n["link"], n["severity"], n["detail"]), ("#/incidents/%d" % m.targets["gateway"].down["cid"], "problem", "no answer from 192.0.2.1"))
+        self.tick(m, now + 60)
+        now = self.feed(m, "gateway", "++", now)
+        self.feed(m, "internet", "++", now)
+        self.tick(m, now + 200)
+        self.assertEqual(self.titles(m)[1:], [("recovered", "The router works again", 1)])
+        self.tick(m, now + 300)
+        self.assertEqual(len(self.titles(m)), 2)
+
+    def test_the_same_again_is_counted(self):
+        m = self.monitor()
+        now = START
+        for n in range(3):
+            now = self.feed(m, "internet", "+---", now)
+            self.tick(m, now)
+            if n == 1:
+                notices.mark(m.store, "ann", {"all": 99})
+                self.assertEqual(notices.count(m.store, "ann", True), {"unread": 0, "problems": 0})
+            now = self.feed(m, "internet", "++", now)
+            self.tick(m, now)
+        self.assertEqual(self.titles(m), [("outage", "The internet cannot be reached", 3), ("recovered", "The internet connection works again", 3)])
+        self.assertEqual(notices.count(m.store, "ann", True), {"unread": 2, "problems": 1})
+        now = self.feed(m, "internet", "+---", now + 7200)
+        self.tick(m, now)
+        self.assertEqual(len(self.titles(m)), 3)                                           # hours later it is a new entry
+
+    def test_nothing_during_maintenance_and_nothing_twice_after_a_restart(self):
+        m = self.monitor()
+        with mock.patch.object(m.alerts, "maintenance", return_value={"name": "x"}):
+            now = self.feed(m, "gateway", "+---++")
+            self.tick(m, now)
+        m.targets["gateway"].back = 0.0                                                    # that was long ago
+        now = self.feed(m, "internet", "+---", now)
+        self.tick(m, now)
+        self.close(m)
+        m = self.monitor(now + 60)
+        self.feed(m, "internet", "-", now + 60)
+        self.tick(m, now + 60)
+        self.assertEqual(self.titles(m), [("outage", "The internet cannot be reached", 1)])
+
+    def test_an_outage_that_is_over_before_its_cause_is_clear(self):
+        m = self.monitor()
+        now = self.feed(m, "internet", "+---")
+        m.targets["gateway"].begun = START                                                 # the router was not tested since
+        self.tick(m, now)
+        self.assertEqual(self.titles(m), [])
+        now = self.feed(m, "internet", "++", now)
+        self.tick(m, now)
+        self.assertEqual(self.titles(m), [("recovered", "The internet connection works again", 1)])
+
+    def test_read_acknowledged_and_filtered(self):
+        m = self.monitor()
+        for n in range(5):
+            notices.add(m.store, START + n * 3600, ("device", "backup", "system", "warning", "slow")[n], ("problem", "attention", "healthy")[n % 3], "Entry %d" % n, "text", "10.0.0.%d" % n, site=n % 2, device=7 if not n else None, technical=n < 3)
+        find = lambda technical=True, **f: [n["title"][-1] for n in notices.search(m.store, "ann", technical, {0: "Here", 1: "Berlin"}, **f)["notices"]]
+        self.assertEqual((find(), find(False), find(kind="backup"), find(severity="problem"), find(site=1), find(device=7), find(start=START + 7200, end=START + 3 * 3600)), (list("43210"), ["4", "3"], ["1"], ["3", "0"], ["3", "1"], ["0"], ["2"]))
+        plain = json.dumps(notices.search(m.store, "bob", False, {0: None}))
+        self.assertNotIn("10.0.0.", plain)
+        self.assertEqual((notices.count(m.store, "ann", True), notices.count(m.store, "ann", False)), ({"unread": 5, "problems": 2}, {"unread": 2, "problems": 1}))
+        notices.mark(m.store, "ann", {"ids": [1, 2]})
+        self.assertEqual((find(unread=True), notices.count(m.store, "bob", True)["unread"]), (["4", "3", "2"], 5))                  # everybody has marks of their own
+        notices.mark(m.store, "ann", {"ids": [1], "read": False})
+        notices.acknowledge(m.store, "ann", 4, START)
+        n = notices.search(m.store, "bob", True, {0: None})["notices"][1]
+        self.assertEqual((n["acked_by"], n["read"], find(unread=True)), ("ann", False, ["4", "2", "0"]))
+        for bad in ({}, {"ids": []}, {"ids": ["1"]}, {"ids": [True]}, {"all": "x"}, {"ids": [1], "all": 5}, {"ids": [1], "read": "no"}, {"x": 1}):
+            self.assertRaises(UserError, notices.mark, m.store, "ann", bad)
+        self.assertRaises(UserError, find, kind="x")
+
+    def test_an_outage_is_acknowledged_in_both_places(self):
+        m = self.monitor()
+        self.tick(m, self.feed(m, "internet", "+---"))
+        notices.acknowledge(m.store, "Ann", 1, START + 300)
+        self.assertEqual(m.store.one("SELECT acked_by FROM cases")["acked_by"], "Ann")
+        self.tick(m, self.feed(m, "gateway", "+---", START + 9000))
+        incidents.change(m.store, 2, "Bob", {"acknowledge": True}, START + 9300)
+        self.assertEqual(m.store.one("SELECT acked_by FROM notice WHERE id = 2")["acked_by"], "Bob")
+
+
+class Quiet(Base):
+    def at(self, text):
+        d, t = text.split(" ")
+        return localtime.moment(*([int(x) for x in d.split("-")] + [int(x) for x in t.split(":")]))
+
+    def test_when_it_is_quiet(self):
+        self.set(quiet=True, timezone="Europe/Berlin")
+        until = lambda text: (lambda q: q and localtime.parts(q).strftime("%Y-%m-%d %H:%M"))(notices.quiet_until(settings.current(), self.at(text)))
+        self.assertEqual((until("2026-12-22 21:59"), until("2026-12-22 22:00"), until("2026-12-23 06:59"), until("2026-12-23 07:00")), (None, "2026-12-23 07:00", "2026-12-23 07:00", None))
+        self.set(quiet_weekend=True)                                                       # Friday the 25th to Monday the 28th
+        self.assertEqual((until("2026-12-25 21:00"), until("2026-12-25 23:00"), until("2026-12-27 12:00")), (None, "2026-12-28 07:00", "2026-12-28 07:00"))
+        self.set(quiet_from="12:00", quiet_to="13:30", quiet_weekend=False)
+        self.assertEqual((until("2026-12-22 12:30"), until("2026-12-22 13:30")), ("2026-12-22 13:30", None))
+        self.set(quiet=False)
+        self.assertIsNone(until("2026-12-22 12:30"))
+        self.assertRaises(UserError, self.set, quiet_from="25:00")
+
+    def ready(self, **changes):
+        self.set(**dict({"quiet": True, "timezone": "Europe/Berlin", "monitor_parts": ["internet"]}, **changes))
+        m = self.monitor(self.at("2026-12-22 21:00"))
+        m.alerts.webhook = dict(m.alerts.webhook, on=True, url="http://127.0.0.1:9/")
+        self.sent = lambda: [(x["kind"], x["title"][10:]) for x in m.store.all("SELECT kind, title FROM message ORDER BY id")]
+        self.round = lambda now: [m.alerts.tick(m, settings.current(), now + n) for n in (0, 20)]
+        return m
+
+    def test_messages_wait_but_the_list_does_not(self):
+        m, night = self.ready(), self.at("2026-12-22 23:00")
+        now = self.feed(m, "internet", "+---", night)
+        self.round(now)
+        self.assertEqual((self.sent(), notices.count(m.store, "ann", True)["unread"]), ([], 1))
+        self.round(self.at("2026-12-23 07:00"))                                            # still down in the morning
+        self.assertEqual(self.sent(), [("problem", "The internet cannot be reached")])
+
+    def test_what_is_over_by_the_morning_sends_nothing(self):
+        m, night = self.ready(), self.at("2026-12-22 23:00")
+        self.round(self.feed(m, "internet", "+---++", night))
+        self.round(self.at("2026-12-23 07:01"))
+        self.assertEqual(self.sent(), [])
+
+    def test_a_recovery_in_the_night_is_told_in_the_morning(self):
+        m = self.ready()
+        self.round(self.feed(m, "internet", "+---", self.at("2026-12-22 21:30")))
+        self.round(self.feed(m, "internet", "++", self.at("2026-12-22 23:00")))
+        self.assertEqual([k for k, _ in self.sent()], ["problem"])
+        self.round(self.at("2026-12-23 07:00"))
+        self.assertEqual([k for k, _ in self.sent()], ["problem", "recovered"])
+
+    def test_outages_may_pass_if_somebody_wants_that(self):
+        m, night = self.ready(quiet_urgent=True), self.at("2026-12-22 23:00")
+        self.round(self.feed(m, "internet", "+---", night))
+        self.assertEqual(self.sent(), [("problem", "The internet cannot be reached")])
+
+
+class Digest(Base):
+    config = {"timezone": "Europe/Berlin", "monitor_parts": ["internet"], "digest_daily": True, "digest_weekly": True, "digest_time": "08:00"}
+    at = Quiet.at
+
+    def test_once_a_day_and_once_a_week(self):
+        monday = self.at("2026-12-21 07:00")
+        m = self.monitor(monday - 86400)
+        m.alerts.webhook = dict(m.alerts.webhook, on=True, url="http://127.0.0.1:9/")
+        make = lambda now: notices.digest(m, m.alerts, settings.current(), now)
+        got = lambda: [(n["title"], n["severity"]) for n in m.store.all("SELECT * FROM notice WHERE kind = 'report' ORDER BY id")]
+        make(monday)
+        self.assertEqual(got(), [])                                                        # nobody has watched yet
+        self.feed(m, "internet", "+" * 20 + "---++", monday - 3600)
+        make(monday + 1800)
+        make(monday + 3600 + 5)
+        self.assertEqual(got(), [("Daily summary: 1 incident in 24 hours", "attention"), ("Weekly summary: 1 incident in 7 days", "attention")])
+        make(monday + 7200)
+        self.assertEqual((len(got()), len(m.store.all("SELECT * FROM message"))), (2, 2))
+        body = m.store.one("SELECT body FROM notice WHERE kind = 'report'")["body"]
+        for part in ("The internet cannot be reached: from 2026-12-21 06:20:00", "- Internet: 87.5%, down for 3 min"):
+            self.assertIn(part, body)
+        self.feed(m, "internet", "++++", monday + 86400)
+        make(monday + 86400 + 3700)
+        self.assertEqual(got()[2:], [("Daily summary: no interruption in 24 hours", "healthy")])
+
+    def test_off_means_off(self):
+        self.set(digest_daily=False, digest_weekly=False)
+        m = self.monitor()
+        notices.digest(m, m.alerts, settings.current(), self.feed(m, "internet", "+" * 20))
+        self.assertEqual(m.store.all("SELECT * FROM notice"), [])
 
 
 class Journal(Base):
