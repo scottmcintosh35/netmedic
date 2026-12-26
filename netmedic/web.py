@@ -10,7 +10,6 @@ Security model. Whoever signs in can probe the network from this host, so:
 """
 import argparse
 import hashlib
-import hmac
 import http.server
 import json
 import os
@@ -27,13 +26,14 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import dns, early, endpoints, guide, kernel, permissions, profiles, reports, results, settings, summaries, workflows
+from . import accesslog, dns, early, endpoints, guide, kernel, permissions, profiles, reports, results, settings, signin, summaries, workflows
+from .access import Access
 from .backup import Backups
 from .baselines import Baselines
 from .core import VERSION, UserError, ui
 from .history import History
 from .monitoring import PERIODS, Monitor
-from .permissions import ADMINISTRATOR, MAIN, STANDARD, allowed
+from .permissions import MAIN, allowed
 from .privacy import HIDDEN, display_target, safe_text, safe_values
 from .wizard import Wizard
 
@@ -310,27 +310,30 @@ def without_secrets(command, values):
     return {k: display_target(v) if isinstance(v, str) else v for k, v in values.items() if not (command == "snmp" and k == "community") and v not in (None, "", False)}
 
 
+HERE = tuple("/api/" + x for x in ("solve", "status", "jobs", "commands", "overview", "favorites", "files", "monitor", "changes", "baselines", "warnings", "devices", "services", "system"))       # what is about this installation itself
+
+
 class App:
     """State shared by all requests."""
 
     def __init__(self, password, data, secure=False):
-        self.password = hashlib.sha256(password.encode()).digest()
         self.data, self.folder, self.secure, self.fingerprint = data, os.path.join(data, "files"), secure, ""         # fingerprint: SHA-256 of the own certificate
         self.wizard = Wizard(data)                     # looks at the folder before anything else is made there
         os.environ["XDG_STATE_HOME"] = data            # snapshots of the child processes go here too
         os.makedirs(self.folder, mode=0o700, exist_ok=True)
         os.environ["NETMEDIC_DATA"] = data             # and they read the settings and saved services here
-        self.sessions, self.failures, self.jobs = {}, {}, {}
+        self.jobs = {}
         self.lock = threading.Lock()
         self.commands = describe_commands()
         self.favorites = self._load_favorites()
-        self.accounts, self.history = permissions.Accounts(data), History(data)
+        self.access, self.log = Access(data), accesslog.AccessLog(data)
+        self.accounts, self.history, self.signin = permissions.Accounts(data), History(data), signin.SignIn(self, password)
         self.monitor, self.baselines = Monitor(data), Baselines(data)
         self.comparing, self.compared = threading.Lock(), (None, 0.0, None)
         self._load_runs()
         self.clean_up()
         self.backups = Backups(self)
-        self.monitor.chores.append(self.backups.tick)
+        self.monitor.chores += [self.backups.tick, lambda s, now: self.log.clean(self.access.rules["log_days"], now)]
 
     def _load_runs(self):
         for d in self.history.load():
@@ -430,60 +433,19 @@ class App:
             self.favorites = new
             return new
 
-    def login(self, password, address, name=""):
-        """A session token, None for a wrong password, or the seconds to wait after too many tries. No name: the main password."""
-        now = time.time()
-        with self.lock:
-            recent = [t for t in self.failures.get(address, []) if now - t < 900]
-            if len(recent) >= 5 and now - recent[-1] < min(900, 30 * 2 ** (len(recent) - 5)):
-                return int(min(900, 30 * 2 ** (len(recent) - 5)) - (now - recent[-1])) + 1
-            self.failures[address] = recent + [now]    # counted before the slow check, so that parallel guesses count too
-        name = name.strip()
-        if name.lower() in ("", MAIN):
-            user = MAIN if hmac.compare_digest(hashlib.sha256(password.encode("utf-8", "replace")).digest(), self.password) else None
-        else:
-            account = self.accounts.check(name, password)
-            user = account and account["name"]
-        with self.lock:
-            if len(self.failures) > 5000:
-                self.failures = {address: self.failures.get(address, [])}
-            if not user:
-                return None
-            self.failures.pop(address, None)
-            self.sessions = {k: x for k, x in self.sessions.items() if x["until"] > now}
-            token = secrets.token_urlsafe(32)
-            self.sessions[hashlib.sha256(token.encode()).hexdigest()] = {"until": now + 12 * 3600, "name": user, "main": user == MAIN}
-            return token
+    def login(self, password, address, name="", browser=""):
+        """A session token, None if it is refused, or the seconds to wait after too many tries. No name: the main password."""
+        return self.signin.login(password, address, name, browser)
 
     def who(self, token, touch=True):
-        """{"name", "role"} of a session, or None. The role is looked up each time, so a change applies at once."""
-        key = hashlib.sha256(token.encode("utf-8", "replace")).hexdigest()
-        with self.lock:
-            session = self.sessions.get(key)
-            if not session or session["until"] < time.time():
-                return None
-            role = ADMINISTRATOR if session["main"] else self.accounts.role(session["name"])
-            if not role:
-                del self.sessions[key]
-                return None
-            if touch:
-                session["until"] = time.time() + 12 * 3600
-            return {"name": session["name"], "role": role}
-
-    def end_sessions(self, name):
-        with self.lock:
-            self.sessions = {k: x for k, x in self.sessions.items() if x["main"] or x["name"].lower() != name.lower()}
-
-    def logout(self, token):
-        with self.lock:
-            self.sessions.pop(hashlib.sha256(token.encode()).hexdigest(), None)
+        return self.signin.who(token, touch)
 
     def _launch(self, who, again=None, **job):
         with self.lock:
             running = [j for j in self.jobs.values() if j.ended is None]
             if len(running) >= MAX_JOBS:
                 raise UserError("%d commands are already running; stop one first" % MAX_JOBS)
-            if who["role"] == STANDARD and sum(j.owner == who["name"] for j in running) >= MAX_PER_USER:
+            if not allowed(who, "tools") and sum(j.owner == who["name"] for j in running) >= MAX_PER_USER:
                 raise UserError("%d of your tests are already running; stop one first" % MAX_PER_USER)
             new = Job.new(owner=who["name"], network=self.network(), on_end=self.finished, **job)
             new.original = again
@@ -535,7 +497,7 @@ class App:
         if target and not service:
             argv += ["--", problem, target]
             del argv[1]
-        env = {"NETMEDIC_RESTRICTED": "" if allowed(who["role"], "tools") else "1"}
+        env = {"NETMEDIC_RESTRICTED": "" if allowed(who, "tools") else "1"}
         values = {k: v for k, v in (("service", service), ("target", display_target(target) if target and not service else None), ("minutes", minutes if w.get("minutes") else None)) if v}
         return self._launch(who, ("solve", dict(request)), command="solve", argv=argv, env=env, saved=None, folder=self.folder, values=values, title=w["title"] + (": " + label if label else ""),
                             problem=problem, note=safe_text(note.strip()), limit=limit)
@@ -550,7 +512,7 @@ class App:
             kind, what = "tool", [job.command, job.values]
         if kind == "solve":
             return self.solve(who, what[0])
-        if not allowed(who["role"], "tools"):
+        if not allowed(who, "tools"):
             raise Reply(403, {"error": "Your account may not do this."})
         return self.start(who, *what)
 
@@ -599,8 +561,8 @@ class App:
         done = sorted((j for j in self.jobs.values() if j.ended and j.result), key=lambda j: -j.ended)
         same = lambda j: j.network and (j.network.get("gateway"), j.network.get("dns")) == (net["gateway"], net["dns"])
         fresh = [j for j in done if now - j.ended < s["fresh_minutes"] * 60 and same(j)]
-        mine = lambda j: j.id if allowed(who["role"], "all runs") or j.owner == who["name"] else None
-        names, technical = self.names(), allowed(who["role"], "technical details")
+        mine = lambda j: j.id if allowed(who, "all runs") or j.owner == who["name"] else None
+        names, technical = self.names(), allowed(who, "technical details")
         watched = self.monitor.cards(now)
 
         def card(name, label, find):
@@ -680,21 +642,21 @@ class App:
                 self.compared = ((key,), time.time(), self.baselines.changes(key))
                 self.compared = (self.compared[0], time.time(), self.compared[2])
             d = self.compared[2]
-        if not allowed(who["role"], "technical details"):
+        if not allowed(who, "technical details"):
             d = dict(d, changes=[{k: v for k, v in c.items() if k != "detail"} for c in d["changes"]], baseline={k: v for k, v in d["baseline"].items() if k != "author"})
         return d
 
     def about(self, who):
         """What the page needs to know once after signing in."""
         s = settings.current()
-        return {"name": who["name"], "role": who["role"], "role_text": next(r[1] for r in permissions.ROLES if r[0] == who["role"]), "can": [k for k in permissions.NEEDS if allowed(who["role"], k)], "version": VERSION,
-                "host": socket.gethostname(), "site_name": s["site_name"], "setup": self.wizard.state if allowed(who["role"], "setup") else None, "locations": len(self.monitor.names()) - 1, "settings": {k: s[k] for k in ("mode", "theme", "timezone", "time_format", "duration", "offline", "website_access", "redact_reports", "score")},
-                "workflows": workflows.WORKFLOWS, "services": sorted((profiles.public(x) for x in self.services().values()), key=lambda x: (x["category"].lower(), x["name"].lower())), "statuses": results.STATUS}
+        return {"name": who["name"], "role": who["role"], "how": who.get("how", ""), "must": who.get("must", ""), "role_text": who.get("role_text") or dict(r[:2] for r in permissions.ROLES)[who["role"]], "can": [k for k in permissions.NEEDS if allowed(who, k)], "here": who.get("here", True), "version": VERSION,
+                "host": socket.gethostname(), "site_name": s["site_name"], "setup": self.wizard.state if allowed(who, "setup") else None, "locations": len(self.monitor.names()) - 1, "sites": who.get("sites"), "settings": {k: s[k] for k in ("mode", "theme", "timezone", "time_format", "duration", "offline", "website_access", "redact_reports", "score")},
+                "workflows": workflows.WORKFLOWS, "services": sorted((profiles.public(x) for x in (self.services().values() if who.get("here", True) else ())), key=lambda x: (x["category"].lower(), x["name"].lower())), "statuses": results.STATUS}
 
     def report(self, who, job, query):
         """(content type, body, file name or None, extra headers) of a report in the wanted form."""
         get = lambda k, d="": query.get(k, [d])[0]
-        technical = allowed(who["role"], "technical details")
+        technical = allowed(who, "technical details")
         kind, form = get("type", "user"), get("format", "json")
         if not job.ended:
             raise UserError("the test is still running")
@@ -746,7 +708,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
+    def _log_change(self):
+        """Every change that succeeds is in the access log before the visitor hears of it."""
+        who, self.actor = self.actor, None
+        change = who and self.command in ("POST", "DELETE") and accesslog.change_of(self.command, urlsplit(self.path).path, self.sent)
+        if change:
+            self.note(who, *change)
+
     def _head(self, code, kind, length=None, extra=()):
+        if code < 400:
+            self._log_change()
         self.send_response(code)
         self.send_header("Content-Type", kind)
         headers = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": CSP, "Cache-Control": "no-store", "X-Frame-Options": "DENY"}
@@ -766,6 +737,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
+    def visitor(self):
+        return signin.client(self.client_address[0], self.headers.get("X-Forwarded-For"), self.app.access.rules["proxies"])
+
+    def over_https(self):
+        """Does a trusted proxy say that the visitor came with HTTPS?"""
+        return self.headers.get("X-Forwarded-Proto", "").strip().lower() == "https" and self.visitor() != self.client_address[0]
+
+    def note(self, who, action, text, detail=""):
+        """Write into the access log what somebody has done."""
+        self.app.log.add(action, text, who["name"], who.get("how", ""), self.visitor(), detail)
+
     def _token(self):
         m = re.search(r"(?:^|;\s*)netmedic_session=([\w-]{20,100})", self.headers.get("Cookie", ""))
         return m.group(1) if m else ""
@@ -783,12 +765,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(self._body(limit)).decode())
             if not isinstance(data, dict):
                 raise ValueError
+            self.sent = data
             return data
         except ValueError:
             raise Reply(400, {"error": "bad request"})
 
     def _dispatch(self):
-        url = urlsplit(self.path)
+        url, self.actor, self.sent = urlsplit(self.path), None, {}
         try:
             if self.command in ("POST", "DELETE") and self.headers.get("X-Netmedic") != "1":
                 raise Reply(403, {"error": "missing request header"})
@@ -815,13 +798,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._json({"ok": True})
         if self.command == "POST" and path == "/api/login":
             r = self._request_json()
-            result = app.login(str(r.get("password", "")), self.client_address[0], str(r.get("name") or ""))
+            result = app.login(str(r.get("password", "")), self.visitor(), str(r.get("name") or ""), signin.browser_of(self.headers.get("User-Agent")))
             if result is None:
                 time.sleep(0.5)
                 raise Reply(401, {"error": "Wrong name or password" if app.accounts.all else "Wrong password"})
             if isinstance(result, int):
                 raise Reply(429, {"error": "Too many attempts. Try again in %d seconds." % result})
-            cookie = "netmedic_session=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d%s" % (result, 7 * 86400, "; Secure" if app.secure else "")
+            cookie = "netmedic_session=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d%s" % (result, 7 * 86400, "; Secure" if app.secure or self.over_https() else "")
             return self._json({"ok": True}, extra=(("Set-Cookie", cookie),))
         if self.command == "POST" and path == "/api/sites/report":
             return endpoints.site_report(self, app)        # another NetMedic: its signature is checked there
@@ -830,20 +813,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._json(app.about(who) if who else {"accounts": bool(app.accounts.all)})
         if not who:
             raise Reply(401, {"error": "Please sign in"})
+        self.actor = who
+        if who.get("must") and path not in ("/api/logout", "/api/me/password"):
+            raise Reply(403, {"error": "Choose a new password first.", "must": who["must"]})
+        if not who["here"] and path.startswith(HERE):
+            raise Reply(403, {"error": "Your account is limited to other locations."})
 
         def need(what):
-            if not allowed(who["role"], what):
+            if not allowed(who, what):
                 raise Reply(403, {"error": "Your account may not do this."})
         post = self.command == "POST"
         if post and path == "/api/logout":
             self._request_json()
-            app.logout(self._token())
+            app.signin.logout(self._token())
+            app.log.add("signout", "Signed out", who["name"], who["how"], self.visitor())
             return self._json({"ok": True}, extra=(("Set-Cookie", "netmedic_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"),))
         if get and path == "/api/status":
             return self._json(app.status(who))
         if get and path == "/api/help":
-            return self._json(guide.describe_help(allowed(who["role"], "tools")))
-        technical, everything = allowed(who["role"], "technical details"), allowed(who["role"], "all runs")
+            return self._json(guide.describe_help(allowed(who, "tools")))
+        technical, everything = allowed(who, "technical details"), allowed(who, "all runs")
         if post and path == "/api/solve":
             return self._json(app.solve(who, self._request_json()).summary(technical), 201)
         if get and path == "/api/jobs":
@@ -1026,11 +1015,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json(saved)
         if path == "/api/accounts":
             if get:
-                return self._json({"accounts": app.accounts.list(), "damaged": app.accounts.damaged, "roles": [{"id": i, "label": l, "help": h} for i, l, h in permissions.ROLES]})
+                return self._json({"accounts": app.accounts.list(), "damaged": app.accounts.damaged, "roles": app.access.describe_roles()})
             if post:
                 r = self._request_json()
-                app.accounts.save(r.get("name"), r.get("role"), r.get("password"))
-                app.end_sessions(r["name"])                # a new role or password: sign in again
+                more = {k: r[k] for k in ("sites", "until", "blocked", "change") if k in r}
+                app.accounts.save(r.get("name"), r.get("role"), r.get("password"), more if more else None, app.access.known, app.access.rules["password_min"])
+                app.signin.end_all(r["name"])              # a new role or password: sign in again
                 return self._json({"accounts": app.accounts.list()})
         if self.command == "DELETE" and m:
             name = unquote(m.group(2))
@@ -1039,7 +1029,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 app.monitor.refresh()
             else:
                 app.accounts.delete(name)
-                app.end_sessions(name)
+                app.signin.end_all(name)
             return self._json({"ok": True})
         if self.command == "DELETE" and path == "/api/history":
             done = [j for j in list(app.jobs.values()) if j.ended]
@@ -1083,7 +1073,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _stream(self, job, query, who):
         """Server-sent events: everything so far, then live output until the command ends."""
-        technical, names = allowed(who["role"], "technical details"), self.app.names()
+        technical, names = allowed(who, "technical details"), self.app.names()
         start = self.headers.get("Last-Event-ID") or query.get("from", ["0"])[0]
         n = int(start) if start.isdigit() else 0
         events = self.app.output_of(job) if job.ended else job.events

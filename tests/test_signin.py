@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Access management over HTTP: own roles, limits, sessions, rules, blocked accounts and the access log."""
+import json
+import os
+import re
+import sqlite3
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+from test_web import PASSWORD, ROOT, Base  # noqa: F401  (also sets the import path)
+from netmedic import access, accesslog, permissions, signin, web
+from netmedic.core import UserError
+
+
+class People(Base):
+    """One server; each test makes the accounts that it needs."""
+
+    def ok(self, method, path, body=None, cookie=None, code=200):
+        status, data, _ = self.call(method, path, body, cookie or self.cookie)
+        self.assertEqual(status, code, (method, path, data))
+        return json.loads(data)
+
+    def refused(self, method, path, body=None, cookie=None, code=400):
+        status, data, _ = self.call(method, path, body, cookie or self.cookie)
+        self.assertEqual(status, code, (method, path, data))
+        return json.loads(data)["error"]
+
+    def add(self, name, role="standard", **more):
+        self.ok("POST", "/api/accounts", dict({"name": name, "role": role, "password": "a long secret " + name[::-1]}, **more))
+        self.addCleanup(self.call, "DELETE", "/api/accounts/" + name, None, self.cookie)
+
+    def enter(self, name):
+        return self.sign_in(name, "a long secret " + name[::-1])
+
+    def log(self, **query):
+        return self.ok("GET", "/api/access/log?" + "&".join("%s=%s" % x for x in query.items()))["events"]
+
+    def test_an_own_role_can_do_what_was_chosen_and_no_more(self):
+        d = self.ok("POST", "/api/access/roles", {"name": "Help desk", "text": "First level", "can": ["incidents", "devices"]})
+        self.add("Hanna", d["id"])
+        hanna = self.enter("Hanna")
+        me = self.ok("GET", "/api/session", cookie=hanna)
+        self.assertEqual((me["role_text"], sorted(me["can"])), ("Help desk", ["devices", "incidents", "read", "solve", "technical details"]))
+        self.ok("GET", "/api/devices", cookie=hanna)
+        for method, path in (("GET", "/api/settings"), ("GET", "/api/files"), ("GET", "/api/accounts"), ("GET", "/api/access"), ("GET", "/api/access/log"), ("GET", "/api/access/sessions"), ("GET", "/api/backup")):
+            self.refused(method, path, cookie=hanna, code=403)
+        self.assertIn("used by Hanna", self.refused("DELETE", "/api/access/roles/" + d["id"]))
+        self.ok("POST", "/api/access/roles", {"id": d["id"], "name": "Help desk", "can": ["incidents"]})
+        self.refused("GET", "/api/devices", cookie=hanna, code=403)                        # a change of the role applies at once
+        for bad in (["accounts"], ["backup"], ["setup"], ["fly"], "tools"):
+            self.refused("POST", "/api/access/roles", {"name": "X", "can": bad})
+        self.ok("DELETE", "/api/accounts/Hanna")
+        self.ok("DELETE", "/api/access/roles/" + d["id"])
+        self.refused("POST", "/api/accounts", {"name": "Hanna", "role": d["id"], "password": "a long secret"})
+
+    def test_a_blocked_or_ended_account_is_out_at_once(self):
+        self.add("Bela")
+        bela = self.enter("Bela")
+        self.ok("GET", "/api/session", cookie=bela)
+        for more in ({"blocked": True}, {"until": "2020-12-31"}):
+            self.ok("POST", "/api/accounts", dict({"name": "Bela", "role": "standard"}, **more))
+            self.refused("GET", "/api/status", cookie=bela, code=401)
+            status, data, _ = self.call("POST", "/api/login", {"name": "Bela", "password": "a long secret aleB"})
+            wrong = self.call("POST", "/api/login", {"name": "Nobody", "password": "x"})
+            self.assertEqual((status, data), (401, wrong[1]))                              # the same answer as for an unknown name
+            self.sign_in()
+        self.ok("POST", "/api/accounts", {"name": "Bela", "role": "standard", "until": "2999-12-31"})
+        self.assertEqual(self.ok("GET", "/api/session", cookie=self.enter("Bela"))["name"], "Bela")
+        reasons = [e["text"] for e in self.log(action="refused", name="Bela")]
+        self.assertTrue({"The account is blocked", "The account has ended"} <= set(reasons), reasons)
+        for bad in ({"until": "tomorrow"}, {"until": "2027-02-30"}, {"sites": []}, {"sites": ["x"]}, {"blocked": 1}):
+            self.refused("POST", "/api/accounts", dict({"name": "Bela", "role": "standard"}, **bad))
+
+    def test_a_new_password_is_chosen_first(self):
+        self.add("Cleo", "technician", change=True)
+        cleo = self.enter("Cleo")
+        self.assertEqual(self.ok("GET", "/api/session", cookie=cleo)["must"], "password")
+        for method, path in (("GET", "/api/status"), ("GET", "/api/files"), ("GET", "/api/incidents"), ("POST", "/api/solve")):
+            self.refused(method, path, {} if method == "POST" else None, cookie=cleo, code=403)
+        old, other = "a long secret oelC", self.enter("Cleo")
+        for bad in ({"old": "wrong", "new": "another long one"}, {"old": old, "new": "short"}, {"old": old, "new": old}, {"old": old}, {"new": "another long one"}):
+            self.refused("POST", "/api/me/password", bad, cleo)
+        self.ok("POST", "/api/me/password", {"old": old, "new": "another long one"}, cleo)
+        self.assertEqual(self.ok("GET", "/api/session", cookie=cleo)["must"], "")
+        self.ok("GET", "/api/files", cookie=cleo)
+        self.refused("GET", "/api/files", cookie=other, code=401)                          # other sessions with the old password have ended
+        self.sign_in("Cleo", "another long one")
+        self.refused("POST", "/api/me/password", {"old": PASSWORD, "new": "another long one"})          # the main password is set where the server is started
+
+    def test_sessions_are_listed_and_ended(self):
+        self.add("Dora"), self.add("Emil")
+        dora, again, emil = self.enter("Dora"), self.enter("Dora"), self.enter("Emil")
+        mine = self.ok("GET", "/api/me/sessions", cookie=dora)["sessions"]
+        self.assertEqual(([s["name"] for s in mine], sum(s["own"] for s in mine)), (["Dora", "Dora"], 1))
+        everything = self.ok("GET", "/api/access/sessions")["sessions"]
+        self.assertTrue({"Dora", "Emil", "administrator"} <= {s["name"] for s in everything})
+        self.assertNotIn(dora.split("=")[1], json.dumps(everything))                       # nothing that could be used to take over a session
+        emils = next(s["id"] for s in everything if s["name"] == "Emil")
+        self.refused("DELETE", "/api/me/sessions/" + emils, cookie=dora)                   # nobody ends the session of somebody else
+        self.refused("DELETE", "/api/access/sessions/" + emils, cookie=dora, code=403)
+        self.ok("DELETE", "/api/me/sessions/" + next(s["id"] for s in mine if not s["own"]), cookie=dora)
+        self.refused("GET", "/api/status", cookie=again, code=401)
+        self.ok("DELETE", "/api/access/sessions/" + emils)
+        self.refused("GET", "/api/status", cookie=emil, code=401)
+        self.ok("GET", "/api/status", cookie=dora)
+
+    def test_the_log_knows_every_change_and_no_secret(self):
+        self.add("Finn")
+        finn = self.enter("Finn")
+        self.ok("POST", "/api/settings", {"latency_warn_ms": 222})
+        self.ok("POST", "/api/alerts", {"webhook": {"on": False, "url": "https://hooks.example.com/very-secret-path", "secret": "very-secret-key"}})
+        self.call("POST", "/api/login", {"name": "my-Secret-password-1", "password": "x"})
+        self.sign_in()
+        self.ok("POST", "/api/logout", {}, finn)
+        events = self.log()
+        text = json.dumps(events)
+        self.assertNotIn("ecret", re.sub(r"webhook\.secret", "", text))
+        got = [(e["action"], e["name"], e["text"], e["detail"]) for e in events]
+        for wanted in (("settings", "administrator", "Settings changed", "latency_warn_ms"), ("settings", "administrator", "Email or webhook changed", "webhook.on, webhook.secret, webhook.url"), ("signout", "Finn", "Signed out", ""),
+                       ("account", "administrator", "Account saved", "Finn, role standard, new password"), ("refused", "", "Unknown name", "")):
+            self.assertIn(wanted, got)
+        self.assertEqual(next(e for e in events if e["action"] == "signin")["address"], "127.0.0.1")
+        self.assertEqual({e["name"] for e in self.log(q="Finn", action="signin")}, {"Finn"})
+        self.refused("POST", "/api/settings", {"latency_warn_ms": -1})
+        self.assertEqual(len(self.log(action="settings", q="latency")), len([g for g in got if g[3] == "latency_warn_ms"]))          # what failed changed nothing
+        status, data, head = self.call("GET", "/api/access/log?format=csv", cookie=self.cookie)
+        self.assertEqual((status, data[:3]), (200, b"\xef\xbb\xbf"))
+        self.assertIn("Email or webhook changed", data.decode())
+        self.assertIn("export", [e["action"] for e in self.log()])
+        for method in ("DELETE", "POST"):
+            self.assertEqual(self.call(method, "/api/access/log", {}, self.cookie)[0], 404)          # nobody empties it
+
+    def test_rules(self):
+        self.addCleanup(self.ok, "POST", "/api/access/rules", dict(access.RULES))
+        d = self.ok("POST", "/api/access/rules", {"password_min": 14, "tries": 3})
+        self.assertEqual((d["rules"]["password_min"], d["rules"]["idle_hours"]), (14, 12))
+        self.assertIn("at least 14", self.refused("POST", "/api/accounts", {"name": "Gus", "role": "standard", "password": "only-13-chars"}))
+        self.add("Gus")
+        self.assertEqual([self.call("POST", "/api/login", {"name": "Gus", "password": "x"})[0] for _ in range(4)], [401, 401, 401, 429])
+        self.sign_in()                                                                     # others are not held up by it, not even from the same address
+        self.assertIn("Too many wrong tries", [e["text"] for e in self.log(action="refused", name="Gus")])
+
+    def test_only_a_trusted_proxy_says_who_the_visitor_is(self):
+        def seen():
+            status, _, head = self.call("POST", "/api/login", {"password": PASSWORD}, headers={"X-Netmedic": "1", "X-Forwarded-For": "203.0.113.7", "X-Forwarded-Proto": "https"})
+            self.assertEqual(status, 200)
+            return self.log(action="signin")[0]["address"], "; Secure" in head.getheader("Set-Cookie")
+        self.assertEqual(seen(), ("127.0.0.1", False))
+        self.addCleanup(self.ok, "POST", "/api/access/rules", dict(access.RULES))
+        self.ok("POST", "/api/access/rules", {"proxies": ["127.0.0.0/8"]})
+        self.assertEqual(seen(), ("203.0.113.7", True))
+        self.refused("POST", "/api/access/rules", {"proxies": ["0.0.0.0/0"]})
+
+
+class Limited(Base):
+    """Somebody who may see only some of the locations."""
+
+    def test_other_locations_do_not_exist_for_them(self):
+        now, db = time.time(), sqlite3.connect(os.path.join(self.dir, "monitor.db"), timeout=10)
+        self.addCleanup(db.close)
+
+        def write(*steps):
+            with db:
+                for sql, values in steps:
+                    db.execute(sql, values)
+        for n, name in ((1, "Berlin"), (2, "Paris")):
+            write(("INSERT INTO site (id, name, key, created) VALUES (?, ?, 'aa', ?)", (n, name, now)))
+        for cid, site, root, part in ((1, 0, "internet", "internet"), (2, 1, "internet", "internet"), (3, 2, "internet", "internet"), (4, 0, "site:1", "site"), (5, 0, "site:2", "site")):
+            write(("INSERT INTO cases (id, site, root, name, part, start, end) VALUES (?, ?, ?, ?, ?, ?, ?)", (cid, site, root, {1: "Berlin", 2: "Paris"}.get(site or int(root[-1] if part == "site" else 0), "Internet"), part, now - 600, now - 300)),
+                          ("INSERT INTO notice (id, time, last, kind, severity, title, body, site) VALUES (?, ?, ?, 'outage', 'problem', ?, '', ?)", (cid, now, now, "Notice %d" % cid, site if part != "site" else int(root[-1]))))
+        for name, sites in (("Berta", [1]), ("Both", [0, 1])):
+            self.assertEqual(self.call("POST", "/api/accounts", {"name": name, "role": "administrator", "password": "a very long secret", "sites": sites}, self.cookie)[0], 200)
+        berta, both = self.sign_in("Berta", "a very long secret"), self.sign_in("Both", "a very long secret")
+        get = lambda path, cookie: json.loads(self.call("GET", path, cookie=cookie)[1])
+        ids = lambda path, key, cookie: sorted(x["id"] for x in get(path, cookie)[key])
+        self.assertEqual([ids("/api/incidents", "incidents", c) for c in (self.cookie, berta, both)], [[1, 2, 3, 4, 5], [2, 4], [1, 2, 4]])
+        self.assertEqual([ids("/api/notices", "notices", c) for c in (self.cookie, berta, both)], [[1, 2, 3, 4, 5], [2, 4], [1, 2, 4]])
+        self.assertEqual([get("/api/notices/count", c)["unread"] for c in (self.cookie, berta, both)], [5, 2, 3])
+        self.assertEqual([ids("/api/sites", "sites", c) for c in (self.cookie, berta, both)], [[0, 1, 2], [1], [0, 1]])
+        for path in ("/api/incidents", "/api/incidents/2", "/api/notices", "/api/sites", "/api/session"):
+            text = self.call("GET", path, cookie=berta)
+            self.assertEqual((text[0], b"Paris" in text[1]), (200, False), path)            # not even as "also down in Paris"
+        for method, path, body in (("GET", "/api/incidents/3", None), ("POST", "/api/incidents/3", {"acknowledge": True}), ("POST", "/api/notices/3/ack", {}), ("GET", "/api/calendar?site=2", None), ("GET", "/api/calendar", None)):
+            self.assertEqual(self.call(method, path, body, berta)[0], 400, path)
+        self.assertEqual(self.call("GET", "/api/calendar?site=1", cookie=berta)[0], 200)
+        for path in ("status", "jobs", "commands", "files", "monitor?period=1h", "monitor/reports", "changes", "baselines", "warnings", "devices", "system", "overview", "favorites", "services"):
+            self.assertEqual(self.call("GET", "/api/" + path, cookie=berta)[0], 403, path)
+        self.assertEqual(self.call("POST", "/api/solve", {"id": "internet"}, berta)[0], 403)
+        for cookie in (berta, both):                                                       # an administrator of some locations cannot lift the limit
+            for path in ("accounts", "access", "backup", "settings", "alerts"):
+                self.assertEqual(self.call("GET", "/api/" + path, cookie=cookie)[0], 403, path)
+        self.call("POST", "/api/notices/read", {"all": 5}, berta)
+        self.assertEqual(db.execute("SELECT count(*) FROM notice_read WHERE user = 'Berta'").fetchone()[0], 2)
+
+
+class Pieces(unittest.TestCase):
+    def app(self, folder):
+        old = {k: os.environ.get(k) for k in ("NETMEDIC_DATA", "XDG_STATE_HOME")}
+        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v) for k, v in old.items()])
+        a = web.App(PASSWORD, folder)
+        self.addCleanup(a.log.close)
+        return a
+
+    def test_a_session_ends(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, now = self.app(d), 1800000000.0
+            with mock.patch.object(signin.time, "time", side_effect=lambda: now):
+                token = a.login(PASSWORD, "192.0.2.1")
+                now += 11.9 * 3600
+                self.assertTrue(a.who(token))
+                now += 11.9 * 3600
+                self.assertTrue(a.who(token, touch=False))                                 # used in between
+                now += 0.2 * 3600
+                self.assertIsNone(a.who(token))
+                a.access.save_rules({"idle_hours": 2, "max_hours": 3})
+                token = a.login(PASSWORD, "192.0.2.1")
+                for _ in range(2):
+                    now += 1.4 * 3600
+                    self.assertTrue(a.who(token))
+                now += 0.3 * 3600
+                self.assertIsNone(a.who(token))                                            # used all the time, but too long
+            a.log.close()
+
+    def test_who_is_held_up_by_wrong_tries(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = self.app(d)
+            a.accounts.save("Ida", "standard", "a long password")
+            tries = lambda n, address, name: [a.login("wrong", address, name) for _ in range(n)]
+            self.assertEqual(tries(5, "192.0.2.1", "Ida"), [None] * 5)
+            self.assertIsInstance(a.login("a long password", "192.0.2.1", "Ida"), int)
+            self.assertIsInstance(a.login("a long password", "192.0.2.2", "ida"), str)       # not from her own computer
+            self.assertIsInstance(a.login(PASSWORD, "192.0.2.1"), str)
+            for n in range(12):
+                tries(1, "198.51.100.%d" % n, "Ida")
+            self.assertIsInstance(a.login("a long password", "192.0.2.3", "Ida"), int)       # many addresses at once try this name
+            for n in range(40):
+                tries(1, "203.0.113.%d" % n, "")
+            self.assertIsInstance(a.login(PASSWORD, "192.0.2.4"), str)                       # the main password cannot be shut out from elsewhere
+            a.log.close()
+
+    def test_damaged_files_never_keep_out_the_main_password(self):
+        for name, text in (("access.json", "{"), ("access.json", "[]"), ("access.json", '{"roles": [{"id": "root"}]}'), ("access.json", '{"rules": {"tries": 0}}'), ("access.db", "no database at all, but long enough to be read as one" * 40)):
+            with tempfile.TemporaryDirectory() as d, mock.patch("sys.stderr"):
+                with open(os.path.join(d, name), "w") as f:
+                    f.write(text)
+                a = self.app(d)
+                self.assertEqual(a.access.damaged, name == "access.json")
+                self.assertEqual(a.who(a.login(PASSWORD, "192.0.2.1"))["role"], "administrator")
+                self.assertEqual(a.log.search()["total"], 1)
+                a.log.close()
+
+    def test_the_log_puts_repeated_refusals_together_and_forgets_old_ones(self):
+        with tempfile.TemporaryDirectory() as d:
+            log, t = accesslog.AccessLog(d), 1800000000.0
+            for n in range(5):
+                log.add("refused", "Unknown name", address="192.0.2.1", now=t + n)
+            log.add("signin", "Signed in", "=cmd()", "own", "192.0.2.1", now=t + 86400 * 20)
+            r = log.search()
+            self.assertEqual([(e["action"], e["count"]) for e in r["events"]], [("signin", 1), ("refused", 5)])
+            self.assertIn("'=cmd()", log.table(lambda x: str(x)))                           # no formula for a spreadsheet
+            self.assertEqual(log.search(text="100%")["total"], 0)
+            log.clean(30, t + 86400 * 31)
+            self.assertEqual(log.search()["total"], 1)
+            self.assertEqual(oct(os.stat(log.path).st_mode & 0o777), "0o600")
+            log.close()
+            log.add("signin", "x")                                                         # must not raise
+            self.assertRaises(UserError, log.search)
+
+    def test_every_change_has_its_own_words(self):
+        for method, path in (("POST", "/api/settings"), ("DELETE", "/api/services/ab"), ("POST", "/api/backup/restore"), ("DELETE", "/api/access/roles/own-1"), ("POST", "/api/access/block"), ("POST", "/api/sites/3")):
+            self.assertNotIn(accesslog.change_of(method, path, {})[1], ("Changed something", "Deleted something"))
+        self.assertEqual(accesslog.change_of("POST", "/api/later/version", {"name": "x"}), ("data", "Changed something", "/api/later/version, x"))
+        self.assertIsNone(accesslog.change_of("POST", "/api/jobs/0123456789abcdef/stop", {}))
+
+    def test_old_accounts_stay_as_they_were(self):
+        with tempfile.TemporaryDirectory() as d:
+            permissions.Accounts(d).save("Jo", "technician", "a long password")
+            with open(os.path.join(d, "accounts.json")) as f:
+                self.assertEqual(sorted(json.load(f)[0]), ["hash", "name", "role", "rounds", "salt"])          # nothing that 1.5.0 would not know
+            self.assertFalse(os.path.exists(os.path.join(d, "access.json")))
+
+
+if __name__ == "__main__":
+    unittest.main()

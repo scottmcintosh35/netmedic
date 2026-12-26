@@ -519,7 +519,7 @@ class Backups:
                 a._save(windows=parts["alerts"]["windows"], link=parts["alerts"]["link"], details=parts["alerts"]["details"], **channels)
         if "accounts" in parts:
             for name in app.accounts.replace(parts["accounts"]):
-                app.end_sessions(name)
+                app.signin.end_all(name)
         if "baselines" in parts:
             folder = app.baselines.folder
             os.makedirs(folder, mode=0o700, exist_ok=True)

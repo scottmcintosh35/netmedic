@@ -3,6 +3,7 @@
 The password that netmedic is started with is the administrator, as before. An administrator can add named accounts;
 as long as there are none, signing in works exactly as in earlier versions.
 """
+import datetime
 import hashlib
 import hmac
 import json
@@ -21,23 +22,104 @@ ROLES = [(STANDARD, "Standard user", "Guided tests, saved services, the monitori
 RANK = {r[0]: n for n, r in enumerate(ROLES)}
 NEEDS = {"solve": STANDARD, "read": STANDARD, "tools": TECHNICIAN, "files": TECHNICIAN, "favorites": TECHNICIAN, "all runs": TECHNICIAN, "technical details": TECHNICIAN, "baselines": TECHNICIAN, "incidents": TECHNICIAN, "devices": TECHNICIAN, "sites": ADMINISTRATOR, "backup": ADMINISTRATOR, "setup": ADMINISTRATOR, "system": TECHNICIAN,
          "settings": ADMINISTRATOR, "services": ADMINISTRATOR, "accounts": ADMINISTRATOR, "history": ADMINISTRATOR, "monitoring": ADMINISTRATOR, "alerts": ADMINISTRATOR}
+LABELS = {"solve": "Run guided tests", "read": "Read monitoring, incidents, calendar and reports, without addresses", "technical details": "See addresses and technical details", "all runs": "See everybody's runs",
+          "tools": "Use all tools (Advanced mode)", "files": "Captures, files and snapshots", "favorites": "Change the shared favorites", "baselines": "Save and delete baselines",
+          "incidents": "Acknowledge and solve incidents, write notes", "devices": "Manage the list of devices", "system": "See System Health", "services": "Manage saved services", "monitoring": "Manage monitoring and maintenance of its data",
+          "alerts": "Manage email, webhook and maintenance windows", "sites": "Manage locations", "settings": "Change the server settings", "history": "Delete stored runs",
+          "backup": "Backups", "setup": "Setup assistant", "accounts": "Accounts, roles, sign-in and the access log"}
+RESERVED = {"accounts", "backup", "setup"}             # never part of an own role: each of them would let somebody make themselves an administrator
+ALWAYS = {"solve", "read"}
+EVERYWHERE = {"sites", "settings", "alerts", "history"} | RESERVED                       # not for somebody who is limited to some locations
+ELSEWHERE = {"read", "incidents", "technical details"}                                  # all that is left without this installation itself
+IMPLIED = {"files": ("tools",), "favorites": ("tools",), "tools": ("technical details",), "devices": ("technical details",), "services": ("technical details",), "monitoring": ("technical details",),
+           "system": ("technical details",), "settings": ("technical details",), "alerts": ("technical details",), "sites": ("technical details",)}
 ROUNDS = 600000
 MAX_ACCOUNTS = 100
 MAIN = "administrator"                                 # the name of whoever uses the main password
 _NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._@ -]{0,38}[A-Za-z0-9])?$")
+_OWN = re.compile(r"^own-[0-9a-f]{8}$")                # the id of a role that an administrator made
 
 
-def allowed(role, what):
-    return RANK.get(role, -1) >= RANK[NEEDS[what]]
+class Names(dict):
+    """{number: name} of the locations that somebody may see. only: their numbers as text for a query, or None for all of them."""
+    only = None
+
+    @classmethod
+    def of(cls, names, who):
+        sites = who.get("sites")
+        out = cls(names if sites is None else {k: v for k, v in names.items() if k in sites})
+        out.only = None if sites is None else ",".join(str(int(s)) for s in sites) or "-1"
+        return out
+
+
+def allowed(who, what):
+    """who: a person, as person() describes one, or the id of a built-in role."""
+    if isinstance(who, dict):
+        can = who.get("can")
+        return what in can if can is not None else allowed(who.get("role"), what)
+    return RANK.get(who, -1) >= RANK[NEEDS[what]]
+
+
+def complete(wanted):
+    """The permissions of an own role: what was chosen, what it needs to make sense, and what everybody has."""
+    out, more = set(ALWAYS), [w for w in wanted if w in NEEDS and w not in RESERVED]
+    while more:
+        w = more.pop()
+        if w not in out:
+            out.add(w)
+            more += IMPLIED.get(w, ())
+    return out
+
+
+def person(name, role, own=None, sites=None, **more):
+    """Who somebody is and what they may do, or None if the role does not exist. own: {id: own role}. sites: the numbers of the locations that they may see; None: all."""
+    if role in RANK:
+        can, text = {w for w in NEEDS if allowed(role, w)}, next(r[1] for r in ROLES if r[0] == role)
+    elif own and role in own:
+        can, text = complete(own[role]["can"]), own[role]["name"]
+    else:
+        return None
+    if sites is not None:
+        can -= EVERYWHERE
+        if 0 not in sites:
+            can &= ELSEWHERE
+    return dict(more, name=name, role=role, role_text=text, can=can, sites=None if sites is None else sorted(set(sites)), here=sites is None or 0 in sites)
 
 
 def _hash(password, salt, rounds):
     return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8", "replace"), bytes.fromhex(salt), rounds).hex()
 
 
+def good_password(password, name, shortest=10):
+    if not isinstance(password, str) or not shortest <= len(password) <= 200:
+        raise UserError("the password must have at least %d characters" % shortest)
+    if len(name) > 3 and name.lower() in password.lower() and len(password) - len(name) < 6:
+        raise UserError("the password is too similar to the name")
+
+
 def usable(a):
     """Is this a password hash that check() can work with?"""
     return bool(isinstance(a.get("hash"), str) and re.match(r"^[0-9a-f]{64}$", a["hash"]) and isinstance(a.get("salt"), str) and re.match(r"^[0-9a-f]{32}$", a["salt"]) and not isinstance(a.get("rounds"), bool) and isinstance(a.get("rounds"), int) and 100000 <= a["rounds"] <= 10000000)
+
+
+def details(a):
+    """What else is stored about an account, checked: the locations that it is limited to, blocked, the last day, and that the password has to be changed."""
+    out, sites, until = {}, a.get("sites"), a.get("until")
+    if sites is not None:
+        if not isinstance(sites, list) or not sites or len(sites) > 200 or any(isinstance(s, bool) or not isinstance(s, int) or s < 0 for s in sites):
+            raise UserError("choose at least one location")
+        out["sites"] = sorted(set(sites))
+    if until:
+        try:
+            out["until"] = datetime.date(*map(int, re.match(r"^(\d{4})-(\d\d)-(\d\d)$", until).groups())).isoformat()
+        except (AttributeError, TypeError, ValueError):
+            raise UserError("the last day must be a date such as 2027-12-31")
+    for k in ("blocked", "change"):
+        if not isinstance(a.get(k, False), bool):
+            raise UserError("bad request")
+        if a.get(k):
+            out[k] = True
+    return out
 
 
 class Accounts:
@@ -49,8 +131,8 @@ class Accounts:
         try:
             with open(self.path, encoding="utf-8") as f:
                 for a in json.load(f):
-                    if _NAME.match(a["name"]) and a["role"] in RANK and re.match(r"^[0-9a-f]{64}$", a["hash"]) and re.match(r"^[0-9a-f]{32}$", a["salt"]) and 100000 <= int(a["rounds"]) <= 10000000:
-                        self.all[a["name"].lower()] = {k: a[k] for k in ("name", "role", "hash", "salt", "rounds")}
+                    if _NAME.match(a["name"]) and (a["role"] in RANK or _OWN.match(a["role"])) and usable(a):
+                        self.all[a["name"].lower()] = dict({k: a[k] for k in ("name", "role", "hash", "salt", "rounds")}, **details(a))
         except FileNotFoundError:
             pass
         except (OSError, ValueError, KeyError, TypeError):
@@ -68,23 +150,24 @@ class Accounts:
         return a if hmac.compare_digest(got, a["hash"] if a else "0" * 64) and a else None
 
     def list(self):
-        return [{"name": a["name"], "role": a["role"]} for a in sorted(self.all.values(), key=lambda a: a["name"].lower())]
+        return [dict({"name": a["name"], "role": a["role"]}, **details(a)) for a in sorted(self.all.values(), key=lambda a: a["name"].lower())]
 
-    def save(self, name, role, password=None):
-        """Add an account, or change its role or password."""
+    def save(self, name, role, password=None, more=None, known=RANK.__contains__, shortest=10):
+        """Add an account, or change it. more: what details() reads; None keeps it as it is. known: does this role exist?"""
         if not isinstance(name, str) or not _NAME.match(name) or name.lower() == MAIN:
             raise UserError("a name has 1 to 40 letters, digits, spaces, dots, dashes or @, and cannot be \"%s\"" % MAIN)
-        if role not in RANK:
+        if not isinstance(role, str) or not known(role):
             raise UserError("choose a role")
+        extra = None if more is None else details(more)
         if password in (None, "") and name.lower() not in self.all:
             raise UserError("a new account needs a password")
-        if password not in (None, "") and (not isinstance(password, str) or not 10 <= len(password) <= 200):
-            raise UserError("the password must have at least 10 characters")
+        if password not in (None, ""):
+            good_password(password, name, shortest)
         with self.lock:
             old = self.all.get(name.lower())
             if not old and len(self.all) >= MAX_ACCOUNTS:
                 raise UserError("there are already %d accounts" % MAX_ACCOUNTS)
-            a = dict(old or {}, name=old["name"] if old else name, role=role)
+            a = dict({k: v for k, v in (old or {}).items() if extra is None or k not in ("sites", "until", "blocked", "change")}, name=old["name"] if old else name, role=role, **(extra or {}))
             if password:
                 a.update(salt=secrets.token_hex(16), rounds=ROUNDS)
                 a["hash"] = _hash(password, a["salt"], ROUNDS)

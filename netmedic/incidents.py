@@ -98,6 +98,18 @@ def delete_note(store, cid, note):
 
 # --- what the pages show -------------------------------------------------------------------------------------------
 
+def within(names, c=""):
+    """The part of a query that leaves only incidents of the locations in names. That a location does not report is recorded here, but belongs to that location."""
+    only = getattr(names, "only", None)
+    return "1" if only is None else "CASE WHEN {0}part = 'site' THEN CAST(substr({0}root, 6) AS INTEGER) ELSE {0}site END IN ({1})".format(c, only)
+
+
+def visible(store, cid, names):
+    """Raises an error for an incident of a location that this person may not see, the same as for one that does not exist."""
+    if not store.one("SELECT 1 AS x FROM cases WHERE id = ? AND " + within(names), cid):
+        raise UserError("that incident does not exist")
+
+
 def state(c):
     return "open" if c["end"] is None else "resolved" if c["resolved"] else "recovered"
 
@@ -117,11 +129,11 @@ def before(store, c):
     return store.one("SELECT count(*) AS n FROM cases WHERE site = ? AND root = ? AND planned = 0 AND start > ? AND start <= ?", c["site"], c["root"], c["start"] - OFTEN_DAYS * 86400, c["start"])["n"]
 
 
-def elsewhere(store, c, now):
+def elsewhere(store, c, now, names=None):
     """Other locations where the same kind of part was down at the same time. Services are only the same if they have the same name."""
     if c["part"] in ("site", "device") or c["planned"]:
         return []
-    return store.all("SELECT site, name, start, end FROM cases WHERE site != ? AND part = ? AND planned = 0 AND start <= ? AND ifnull(end, ?) >= ?" + (" AND name = ? COLLATE NOCASE" if c["part"] == "service" else "") + " ORDER BY start",
+    return store.all("SELECT site, name, start, end FROM cases WHERE site != ? AND part = ? AND planned = 0 AND start <= ? AND ifnull(end, ?) >= ?" + (" AND name = ? COLLATE NOCASE" if c["part"] == "service" else "") + " AND " + within(names) + " ORDER BY start",
                      *([c["site"], c["part"], (c["end"] or now) + 120, now, c["start"] - 120] + ([c["name"]] if c["part"] == "service" else [])))
 
 
@@ -138,7 +150,7 @@ def show(store, c, names, technical, now):
     parts = parts_of(store, c)
     out = {"id": c["id"], "site": c["site"], "site_name": names.get(c["site"]), "title": head, "meaning": meaning, "name": c["name"], "part": c["part"], "start": c["start"], "end": c["end"], "planned": bool(c["planned"]), "cut": bool(c["cut"]),
            "state": state(c), "acked": c["acked"], "resolved": c["resolved"], "repeat": before(store, c), "affected": [{k: p.get(k) for k in (("key", "name", "part", "kind", "start", "end", "detail") if technical else ("name", "part", "kind", "start", "end"))} for p in parts],
-           "elsewhere": [dict(x, site_name=names.get(x["site"])) for x in elsewhere(store, c, now)], "reported": where_silent(store, c, names, now), "notes": store.one("SELECT count(*) AS n FROM case_note WHERE cid = ?", c["id"])["n"]}
+           "elsewhere": [dict(x, site_name=names.get(x["site"])) for x in elsewhere(store, c, now, names)], "reported": where_silent(store, c, names, now), "notes": store.one("SELECT count(*) AS n FROM case_note WHERE cid = ?", c["id"])["n"]}
     if technical:
         out.update(acked_by=c["acked_by"], resolved_by=c["resolved_by"], resolution=c["resolution"])
     return out
@@ -146,7 +158,7 @@ def show(store, c, names, technical, now):
 
 def search(store, names, technical, text="", wanted="", site=None, part="", days=None, page=0, now=None):
     """One page of the incidents that fit, the newest first, and how many there are."""
-    now, where, values = now or time.time(), ["1"], []
+    now, where, values = now or time.time(), [within(names, "c.")], []
     if wanted not in [""] + [s[0] for s in STATES] or len(text) > 200:
         raise UserError("bad request")
     if text.strip():
@@ -178,12 +190,13 @@ WORDS = {"gateway": "router gateway", "internet": "internet connection", "dns": 
 
 def recurring(store, names, now):
     """Parts that failed again and again within 30 days, the most frequent first."""
-    rows = store.all("SELECT site, root, name, part, count(*) AS n, max(start) AS last, sum(ifnull(end, ?) - start) AS seconds FROM cases WHERE planned = 0 AND start > ? GROUP BY site, root HAVING n >= ? ORDER BY n DESC, last DESC LIMIT 20", now, now - OFTEN_DAYS * 86400, OFTEN)
+    rows = store.all("SELECT site, root, name, part, count(*) AS n, max(start) AS last, sum(ifnull(end, ?) - start) AS seconds FROM cases WHERE planned = 0 AND start > ? AND " + within(names) + " GROUP BY site, root HAVING n >= ? ORDER BY n DESC, last DESC LIMIT 20", now, now - OFTEN_DAYS * 86400, OFTEN)
     return [dict(r, site_name=names.get(r["site"]), days=OFTEN_DAYS) for r in rows]
 
 
 def load(store, cid, names, technical, now=None):
     """Everything about one incident."""
+    visible(store, cid, names)
     now, c = now or time.time(), _case(store, cid)
     out = show(store, c, names, technical, now)
     out["now"] = now

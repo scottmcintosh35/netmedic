@@ -8,9 +8,11 @@ import re
 import time
 from urllib.parse import unquote
 
-from . import backup, daybook, devices, early, incidents, journal, notices, settings, sites, system, wizard
+from . import backup, daybook, devices, early, incidents, journal, notices, permissions, settings, sites, system, wizard
+from .access import NUMBERS, SECOND
 from .core import UserError
-from .permissions import allowed
+from .permissions import Names, allowed
+from .reports import when
 
 MISSING = object()
 
@@ -21,10 +23,11 @@ class Call:
     def __init__(self, handler, app, who, path, query):
         self.handler, self.app, self.who, self.path, self.query, self.method = handler, app, who, path, query, "GET" if handler.command == "HEAD" else handler.command
         self.monitor, self.now = app.monitor, time.time()
-        self.technical = allowed(who["role"], "technical details")
+        self.technical = allowed(who, "technical details")
+        self.names = Names.of(app.monitor.names(), who)
 
     def need(self, what):
-        if not allowed(self.who["role"], what):
+        if not allowed(self.who, what):
             raise self.handler.reply(403, {"error": "Your account may not do this."})
 
     def store(self):
@@ -48,7 +51,7 @@ class Call:
 
 
 def _incidents(c, rest):
-    store, names, m = c.store(), c.monitor.names(), re.match(r"^/(\d{1,12})(?:/notes/(\d{1,12}))?$", rest)
+    store, names, m = c.store(), c.names, re.match(r"^/(\d{1,12})(?:/notes/(\d{1,12}))?$", rest)
     if c.method == "GET" and not rest:
         found = incidents.search(store, names, c.technical, c.get("q"), c.get("state"), c.number("site"), c.get("part"), c.number("days", None, 1, 5000), c.number("page", 0), c.now)
         return dict(found, now=c.now, states=incidents.STATES, recurring=incidents.recurring(store, names, c.now), sites=[{"id": k, "name": v} for k, v in names.items()])
@@ -61,6 +64,7 @@ def _incidents(c, rest):
             return d
         return c.handler.send_report(incidents.report(d, c.technical), c.get("format", "json"), c.get("download") == "1")
     c.need("incidents")
+    incidents.visible(store, cid, names)
     if c.method == "POST" and not m.group(2):
         incidents.change(store, cid, c.who["name"], c.body())
     elif c.method == "DELETE" and m.group(2):
@@ -74,21 +78,21 @@ def _incidents(c, rest):
 
 
 def _notices(c, rest):
-    store, user, names, m = c.store(), c.who["name"], c.monitor.names(), re.match(r"^/(\d{1,12})/ack$", rest)
+    store, user, names, m = c.store(), c.who["name"], c.names, re.match(r"^/(\d{1,12})/ack$", rest)
     if c.method == "GET" and rest == "/count":
-        return notices.count(store, user, c.technical)
+        return notices.count(store, user, c.technical, names)
     if c.method == "GET" and not rest:
         found = notices.search(store, user, c.technical, names, c.get("kind"), c.get("severity"), c.number("site"), c.number("device"), c.number("from"), c.number("to"), c.get("unread") == "1", c.number("page", 0, 0, 100000))
         about = store.all("SELECT id, name FROM device WHERE id IN (SELECT device FROM notice) ORDER BY name COLLATE NOCASE") if c.technical else []
-        return dict(found, now=c.now, sites=[{"id": k, "name": v} for k, v in names.items()], devices=about, **notices.count(store, user, c.technical))
+        return dict(found, now=c.now, sites=[{"id": k, "name": v} for k, v in names.items()], devices=about, **notices.count(store, user, c.technical, names))
     if c.method == "POST" and rest == "/read":
-        notices.mark(store, user, c.body())
-        return notices.count(store, user, c.technical)
+        notices.mark(store, user, c.body(), names)
+        return notices.count(store, user, c.technical, names)
     if c.method == "POST" and m:
         c.need("incidents")
         c.body()
-        notices.acknowledge(store, user, int(m.group(1)), c.now)
-        return notices.count(store, user, c.technical)
+        notices.acknowledge(store, user, int(m.group(1)), c.now, names)
+        return notices.count(store, user, c.technical, names)
     return MISSING
 
 
@@ -108,7 +112,7 @@ def _warnings(c, rest):
 
 def _devices(c, rest):
     c.need("devices")
-    store, s, may_scan, m = c.store(), settings.current(), allowed(c.who["role"], "monitoring"), re.match(r"^/(\d{1,12})(?:/(log|state)(?:/(\d{1,12}))?)?$", rest)
+    store, s, may_scan, m = c.store(), settings.current(), allowed(c.who, "monitoring"), re.match(r"^/(\d{1,12})(?:/(log|state)(?:/(\d{1,12}))?)?$", rest)
     if c.method == "GET" and rest == "/export":
         return c.handler.send_file("devices.csv", "text/csv; charset=utf-8", devices.export(store).encode())
     if c.method == "GET" and not rest:
@@ -160,13 +164,13 @@ def _calendar(c, rest):
         return MISSING
     site = c.number("site", 0)
     if not rest:
-        return daybook.month(c.store(), c.monitor.names(), site, c.get("month"), c.now)
-    return daybook.one_day(c.store(), c.monitor.names(), site, rest[1:], c.technical, c.now)
+        return daybook.month(c.store(), c.names, site, c.get("month"), c.now)
+    return daybook.one_day(c.store(), c.names, site, rest[1:], c.technical, c.now)
 
 
 def _sites(c, rest):
     store, s, m, job = c.store(), settings.current(), re.match(r"^/(\d{1,9})$", rest), c.monitor.sites
-    page = lambda: sites.view(c.monitor, settings.current(), c.technical, allowed(c.who["role"], "sites"), time.time())
+    page = lambda: sites.view(c.monitor, settings.current(), c.technical, allowed(c.who, "sites"), time.time(), c.who.get("sites"))
     if c.method == "GET" and not rest:
         return page()
     c.need("sites")
@@ -198,6 +202,73 @@ def _sites(c, rest):
         return MISSING
     c.monitor.refresh()
     return page()
+
+
+def _me(c, rest):
+    """What everybody may do with their own account."""
+    own, m = c.who.get("session", ""), re.match(r"^/sessions/([0-9a-f]{16})$", rest)
+    if c.method == "GET" and rest == "/sessions":
+        return {"sessions": c.app.signin.list(c.who["name"], own), "now": c.now}
+    if c.method == "DELETE" and m:
+        if not c.app.signin.end(m.group(1), c.who["name"]):
+            raise UserError("that session has ended already")
+        return {"ok": True}
+    if c.method == "POST" and rest == "/password":
+        r, name = c.body(), c.who["name"]
+        if c.who.get("how") != "own":
+            raise UserError("the password of this account is not kept in NetMedic")
+        wait = c.app.signin.confirm(c.handler.visitor(), name, r.get("old"))
+        if wait:
+            raise UserError(wait)
+        if r.get("new") == r.get("old"):
+            raise UserError("choose a password that is different from the present one")
+        a = c.app.accounts.all[name.lower()]
+        if not r.get("new"):
+            raise UserError("the new password is missing")
+        c.app.accounts.save(name, a["role"], r["new"], {k: v for k, v in a.items() if k in ("sites", "until", "blocked")}, lambda role: True, c.app.access.rules["password_min"])
+        c.app.signin.end_all(name, own)
+        return {"ok": True}
+    return MISSING
+
+
+def _access(c, rest):
+    """Roles, rules, sessions and the access log."""
+    c.need("accounts")
+    access, m = c.app.access, re.match(r"^/(sessions|roles)/([\w-]{1,40})$", rest)
+    page = lambda: {"roles": access.describe_roles(), "permissions": [{"id": k, "label": permissions.LABELS[k], "own": k not in permissions.RESERVED, "always": k in permissions.ALWAYS, "needs": list(permissions.IMPLIED.get(k, ()))} for k in permissions.NEEDS],
+                    "rules": access.rules, "limits": {k: v[1:] for k, v in NUMBERS.items()}, "second": SECOND, "blocked": access.blocked, "damaged": access.damaged, "locations": [{"id": k, "name": v or "This location"} for k, v in c.names.items()]}
+    if c.method == "GET" and not rest:
+        return page()
+    if c.method == "GET" and rest == "/sessions":
+        return {"sessions": c.app.signin.list(None, c.who.get("session", "")), "now": c.now}
+    if c.method == "GET" and rest == "/log":
+        wanted = {"text": c.get("q"), "action": c.get("action"), "name": c.get("name"), "start": c.number("from"), "end": c.number("to")}
+        if c.get("format") == "csv":
+            body = c.app.log.table(when, **wanted)
+            c.app.log.add("export", "The access log was exported", c.who["name"], c.who.get("how", ""), c.handler.visitor())
+            return c.handler.send_file("netmedic-access-log.csv", "text/csv; charset=utf-8", ("\ufeff" + body).encode())
+        return dict(c.app.log.search(page=c.number("page", 0, 0, 100000), **wanted), now=c.now, days=access.rules["log_days"])
+    if c.method == "POST" and rest == "/roles":
+        return dict(page(), id=access.save_role(c.body()))
+    if c.method == "POST" and rest == "/rules":
+        access.save_rules(c.body())
+        return page()
+    if c.method == "POST" and rest == "/block":
+        r = c.body()
+        if not isinstance(r.get("on"), bool):
+            raise UserError("bad request")
+        access.block(r.get("name"), r["on"])
+        return page()
+    if c.method == "DELETE" and m and m.group(1) == "roles":
+        access.delete_role(m.group(2), [a["name"] for a in c.app.accounts.list() if a["role"] == m.group(2)])
+        return page()
+    if c.method == "DELETE" and m:
+        name = c.app.signin.end(m.group(2))
+        if not name:
+            raise UserError("that session has ended already")
+        c.handler.sent = {"name": name}
+        return {"ok": True}
+    return MISSING
 
 
 def site_report(handler, app):
@@ -268,7 +339,7 @@ def _setup(c, rest):
     return c.app.wizard.view()
 
 
-ROUTES = {"incidents": _incidents, "notices": _notices, "warnings": _warnings, "devices": _devices, "calendar": _calendar, "sites": _sites, "backup": _backup, "system": _system, "setup": _setup}
+ROUTES = {"incidents": _incidents, "notices": _notices, "warnings": _warnings, "devices": _devices, "calendar": _calendar, "sites": _sites, "backup": _backup, "system": _system, "setup": _setup, "access": _access, "me": _me}
 
 
 def route(handler, app, who, path, query):

@@ -10,7 +10,7 @@ from . import localtime, monitoring, settings
 from .core import UserError
 
 STATES = ("open", "later", "done")                     # open: shown by itself after signing in; later: a line on the home page reminds of it
-SIGNS = ("settings.json", "services.json", "accounts.json", "alerts.json", "favorites.json", "monitor.db", "reporting.json")
+SIGNS = ("settings.json", "services.json", "accounts.json", "access.json", "alerts.json", "favorites.json", "monitor.db", "reporting.json")
 MAX_SERVICES = 30
 
 
