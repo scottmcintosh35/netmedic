@@ -20,7 +20,7 @@ from .cmd_link import is_there
 from .core import UserError
 from .early import Early
 from .sites import Sites
-from .parts import BASIC, ORDER, plain
+from .parts import BASIC, ORDER, REPORTED, plain
 from .store import FILE, Store, StoreError
 
 # key: (label, length, seconds per point of a graph; 0 = every single test)
@@ -130,7 +130,8 @@ class Monitor:
         self.targets, self.running, self.problem, self.store, self.held = {}, False, None, None, None
         self.side = None                                   # threads for slow work, so that the tests never wait for it
         self.basic, self.pool, self.synced, self.cleaned, self.stopping, self.thread = None, None, 0.0, 0.0, False, None
-        self.chores = []                                   # what else has to be looked at every few seconds: called with (settings, now)
+        self.chores = []                                   # what else has to be looked at every few seconds: called with (settings, now); each may return the seconds until it wants to be called again
+        self.ports, self.behind = lambda: [], {}           # the important ports of switches, as _wanted() lists targets, and {number of a device: key of the port to which it is connected}
         self.beat, self.tested, self.told = None, None, 0.0       # when the loop last went round, and when a test last ended
         self.on, self.alerts, self.early = False, Alerts(data), Early(self)          # on: the network of this installation is watched
         self.devices, self.sites = devices.Devices(self), Sites(self)
@@ -210,6 +211,7 @@ class Monitor:
 
     def _wanted(self, s):
         out = [("site:%d" % r["id"], r["name"], "site", "site", None) for r in self.store.all("SELECT id, name FROM site")] if self.store else []
+        out += self.ports()
         if not s["monitor"]:
             return out
         out += [(key, name, key, icon, None) for key, name, icon in BASIC if key in s["monitor_parts"] and not (s["offline"] and key != "gateway")]
@@ -233,7 +235,7 @@ class Monitor:
 
     def sync(self, s, now):
         """Follow the settings, the saved services, the devices and the locations."""
-        if not s["monitor"] and not self.sites.reporting["on"] and not (self.store and self.store.one("SELECT 1 AS x FROM site LIMIT 1")):
+        if not s["monitor"] and not self.sites.reporting["on"] and not self.ports() and not (self.store and self.store.one("SELECT 1 AS x FROM site LIMIT 1")):
             if self.running:
                 for t in list(self.targets.values()):
                     self._drop(t, now, False)
@@ -251,7 +253,7 @@ class Monitor:
             self.basic, self.pool, self.side = self.basic or ThreadPoolExecutor(3), self.pool or ThreadPoolExecutor(8), self.side or ThreadPoolExecutor(3)
             self.problem = None
         for key in set(self.targets) - {w[0] for w in wanted}:
-            self._drop(self.targets[key], now, s["monitor"] or key.startswith("site:"))
+            self._drop(self.targets[key], now, s["monitor"] or key.startswith(("site:", "port:")))
         opened = {(i["target"], i["kind"]): i for i in self.store.all("SELECT * FROM incident WHERE end IS NULL")} if first else {}
         for n, (key, name, kind, icon, what) in enumerate(wanted):
             t = self.targets.get(key)
@@ -285,16 +287,15 @@ class Monitor:
     def tick(self):
         """Start what is due. Returns the seconds to sleep."""
         s, now, mono = settings.current(), time.time(), time.monotonic()
-        for chore in self.chores:
-            chore(s, now)
+        waits = [w for w in [chore(s, now) for chore in self.chores] if w]
         with self.lock:
             if not self.synced or mono - self.synced > 10:
                 self.synced = mono
                 self.sync(s, now)
             if not self.running:
-                return 30.0 if not s["monitor"] else 10.0
+                return min(waits + [30.0 if not s["monitor"] else 10.0])
             for t in self.targets.values():
-                if not t.busy and t.due <= mono and t.kind != "site":
+                if not t.busy and t.due <= mono and t.kind not in REPORTED:
                     t.busy, t.due = True, mono + s["monitor_interval"]
                     (self.basic if t.kind in CHECKS else self.pool).submit(self._test, t)
             self.alerts.tick(self, s, now)
@@ -311,7 +312,7 @@ class Monitor:
                 daybook.make_due(self.store, now)          # before anything old is deleted
                 self.store.clean_up(now, s["monitor_days"], s["monitor_max_mb"], s["report_months"])
                 summaries.make_due(self.store, self.alerts, now)
-            return min([1.0 if self.alerts.waiting else 5.0] + [max(0.05, t.due - mono) for t in self.targets.values() if not t.busy and t.kind != "site"])
+            return min([1.0 if self.alerts.waiting else 5.0] + [max(0.05, t.due - mono) for t in self.targets.values() if not t.busy and t.kind not in REPORTED])
 
     def _test(self, t):
         began = time.time()
@@ -376,11 +377,11 @@ class Monitor:
             elif t.down:
                 t.due = min(t.due, mono + 60)
 
-    def heard(self, t, ok, now, since, words):
-        """Another location: a report arrived, or none has for too long. It is judged by its reports instead of tests."""
+    def heard(self, t, ok, now, since, words, gap=900):
+        """Another location, or a port of a switch: a report arrived, or none has for too long. It is judged by its reports instead of tests."""
         planned = bool(self.alerts.maintenance(t.key, now))
-        t.last, t.time, t.worked = _result(ok, words), now, True
-        self.store.add(t.id, now, ok, planned=planned, gap=900)
+        t.last, t.time, t.worked, t.begun = _result(ok, words), now, True, now
+        self.store.add(t.id, now, ok, planned=planned, gap=gap)
         if ok and t.down:
             self._end(t.down, now, False)
             t.down = None
@@ -436,7 +437,7 @@ class Monitor:
         """The watched parts that traffic to this target has to pass, nearest first."""
         if t.kind == "gateway":
             return []
-        keys = {"internet": ["gateway"], "dns": ["gateway", "internet"], "site": ["gateway", "internet"]}.get(t.kind)
+        keys = {"internet": ["gateway"], "dns": ["gateway", "internet"], "site": ["gateway", "internet"], "port": ["device:" + t.key.split(":")[1]] if t.kind == "port" else None}.get(t.kind)
         if keys is None:
             try:
                 ip = ipaddress.ip_address((t.ip or "").split("%")[0])
@@ -448,6 +449,8 @@ class Monitor:
                 ipaddress.ip_address(host)
             except ValueError:
                 keys.append("dns")
+            if t.kind == "device" and self.behind.get(int(t.key[7:])):
+                keys.insert(0, self.behind[int(t.key[7:])])
         return [self.targets[k] for k in keys if k in self.targets]
 
     def cause(self, t, s, since=0.0):
@@ -457,6 +460,7 @@ class Monitor:
         for u in ways:
             if u.down:
                 return u, False
+        ways = [u for u in ways if u.kind != "port" or time.time() - since < 240]          # a switch that cannot be read any more must not hold back anything
         return None, any(u.misses or u.begun < since or mono - u.back < slack and u.back for u in ways)
 
     def blame(self, t, i, s):

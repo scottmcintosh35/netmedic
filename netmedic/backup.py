@@ -394,7 +394,7 @@ class Backups:
         except StoreError as e:
             raise UserError("The history in the backup cannot be used: %s" % e)
         try:
-            if s.note:
+            if s.note_text:
                 raise UserError("The history in the backup is damaged.")
             r = s.one("SELECT min(start) AS a, max(end) AS b FROM span")
             return {"from": r["a"], "to": r["b"], "incidents": s.one("SELECT count(*) AS n FROM cases")["n"]}

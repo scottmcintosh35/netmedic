@@ -15,7 +15,8 @@ from .cmd_app import http_error, tls_inspect
 from .core import VERSION, UserError
 
 EVERY = {"links": 300, "history": 3600, "certificates": 6 * 3600, "baseline": 6 * 3600}
-BASIS = {"read": "Read from the system or the certificate", "trend": "Observed over several days"}
+TECHNICAL = ("links", "baseline", "port", "health")          # kinds that standard users do not see
+BASIS = {"read": "Read from the system, the device or the certificate", "trend": "Observed over several days"}
 DAYS = 14                                              # how far back a trend is looked for
 # part: (what it is called, smallest rise in ms, smallest ratio)
 RISES = {"gateway": ("The delay to the router", 2, 1.5), "internet": ("The delay to the internet", 8, 1.3), "dns": ("The time for name lookup", 15, 1.5), "service": ("The response time of %s", 50, 1.4), "device": ("The delay to %s", 5, 1.5)}
@@ -214,7 +215,7 @@ class Early:
         if not s["early"]:
             if not self.busy and self.due.get("off") is None:
                 self.due["off"] = now
-                self.monitor.store.write(("UPDATE warning SET ended = ? WHERE ended IS NULL", (now,)))
+                self.monitor.store.write(("UPDATE warning SET ended = ? WHERE ended IS NULL AND kind NOT IN ('port', 'health')", (now,)))          # what a switch or UPS says about itself is a matter of its connection
             return
         self.due.pop("off", None)
         jobs = dict(EVERY, **({"speed": int(s["speed_every"]) * 3600} if s["speed_on"] and s["speed_url"] else {}))
@@ -313,13 +314,15 @@ class Early:
                 else:
                     store.write(("INSERT INTO warning (severity, basis, title, text, forecast, detail, link, level, last, key, kind, first) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", values + (key, f["kind"], now)))
                 body = f["text"] + (" Estimate: " + f["forecast"] if f.get("forecast") else "")
-                notices.add(store, now, "warning", f["severity"], f["title"], body, f.get("detail"), link=f.get("link"), tag="warning:%s:%d" % (key, level), technical=f["kind"] in ("links", "baseline"))
+                notices.add(store, now, "warning", f["severity"], f["title"], body, f.get("detail"), link=f.get("link"), tag="warning:%s:%d" % (key, level), technical=f["kind"] in TECHNICAL, device=f.get("device"))
                 alerts = self.monitor.alerts
                 if s["alert_warnings"] and alerts.channels():
                     alerts.queue("warning", "NetMedic: " + f["title"], "%s.\n%s%s" % (f["title"], body, alerts.signature()), now, [{"event": "warning", "kind": f["kind"], "severity": f["severity"], "title": f["title"], "basis": f["basis"], "forecast": f.get("forecast")}], quiet=s)
             for w in open_now.values():
                 if now - w["last"] >= patience:
                     store.write(("UPDATE warning SET ended = ? WHERE id = ?", (now, w["id"])))
+                    if w["kind"] == "health" and w["severity"] == "problem":           # a power failure: people wait for the end of it
+                        notices.add(store, now, "recovered", "healthy", "Over: " + w["title"], "It lasted from %s to %s." % (reports.when(w["first"]), reports.when(now)), link=w["link"], tag="end:" + w["key"], technical=True)
 
 
 def dismiss(store, key, user, on, now):
@@ -331,7 +334,7 @@ def dismiss(store, key, user, on, now):
 
 def standing(store, technical):
     """How many warnings are open and not put aside."""
-    return store.one("SELECT count(*) AS n FROM warning WHERE ended IS NULL AND dismissed IS NULL" + ("" if technical else " AND kind NOT IN ('links', 'baseline')"))["n"] if store else 0
+    return store.one("SELECT count(*) AS n FROM warning WHERE ended IS NULL AND dismissed IS NULL" + ("" if technical else " AND kind NOT IN ('%s')" % "', '".join(TECHNICAL)))["n"] if store else 0
 
 
 def view(monitor, technical, now):
@@ -339,7 +342,7 @@ def view(monitor, technical, now):
     store, s = monitor.store, settings.current()
     rows = store.all("SELECT * FROM warning WHERE ended IS NULL OR ended > ? ORDER BY ended IS NOT NULL, dismissed IS NOT NULL, severity = 'problem' DESC, first DESC LIMIT 200", now - 30 * 86400)
     hide = {"key", "level"} | (set() if technical else {"detail", "dismissed_by"})
-    out = [dict({k: v for k, v in w.items() if k not in hide}, basis_text=BASIS[w["basis"]]) for w in rows if technical or w["kind"] not in ("links", "baseline")]
+    out = [dict({k: v for k, v in w.items() if k not in hide}, basis_text=BASIS[w["basis"]]) for w in rows if technical or w["kind"] not in TECHNICAL]
     certs = [{k: v for k, v in c.items() if technical or k not in ("issuer", "error")} for c in store.all("SELECT name, expires, issuer, checked, error FROM certificate ORDER BY expires IS NULL, expires")]
     return {"now": now, "on": s["early"], "monitoring": monitor.on, "warnings": out, "certificates": certs, "cert_days": [int(d) for d in s["cert_days"]], "speed_on": bool(s["speed_on"] and s["speed_url"]), "dismissible": technical,
             "speed": store.all("SELECT time, mbit, ms" + (", error" if technical else "") + " FROM speed WHERE time > ? ORDER BY time", now - 90 * 86400)}
