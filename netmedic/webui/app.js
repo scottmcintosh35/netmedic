@@ -1,9 +1,11 @@
 // The frame around every page: signing in, the header, the menu and the address of each page.
 import {$, advanced, api, can, h, say, state} from "/api.js";
 import {drawTools, filesPage, loadTools, runPage, runsPage, toolsPage} from "/advanced.js";
+import {changesPage} from "/changes.js";
 import {homePage} from "/dashboard.js";
 import {closeTip, helpPage} from "/help.js";
 import {icon} from "/icons.js";
+import {healthPage, monitorPage} from "/monitor.js";
 import {reportPage} from "/reports.js";
 import {jobPage} from "/results.js";
 import {settingsPage} from "/settings.js";
@@ -63,14 +65,14 @@ function frame() {
   $("shell").dataset.mode = advanced() ? "advanced" : "simple"; $("tools").hidden = !advanced();
 }
 function drawMenu(page) {
-  const links = advanced() ? [["", "Home", "home"], ["solve", "Guided tests", "heart"], ["runs", "Runs", "history"], ["files", "Files and snapshots", "folder"], ["tools", "All tools explained", "tools"], ["help", "Help", "help"], ["settings", "Settings", "settings"]]
-    : [["", "Home", "home"], ["runs", can("all runs") ? "Runs" : "My tests", "history"], ["help", "Help", "help"], ["settings", "Settings", "settings"]];
-  $("nav").replaceChildren(...links.map(([p, text, pic]) => h("a", {href: "#/" + p, class: p === "settings" ? "onlysmall" : null, "aria-current": page === p ? "page" : null}, icon(pic, 20), h("span", null, text))));
+  const links = advanced() ? [["", "Home", "home"], ["solve", "Guided tests", "heart"], ["monitor", "Monitoring", "pulse"], ["changes", "What Changed?", "compare"], ["runs", "Runs", "history"], ["files", "Files and snapshots", "folder"], ["tools", "All tools explained", "tools"], ["help", "Help", "help"], ["settings", "Settings", "settings"]]
+    : [["", "Home", "home"], ["monitor", "Monitoring", "pulse"], ["runs", can("all runs") ? "Runs" : "My tests", "history"], ["help", "Help", "help"], ["settings", "Settings", "settings"]];
+  $("nav").replaceChildren(...links.map(([p, text, pic]) => h("a", {href: "#/" + p, class: p === "settings" ? "onlysmall" : null, "aria-current": page === p || p === "monitor" && (page === "health" || page === "changes" && !advanced()) ? "page" : null}, icon(pic, 20), h("span", null, text))));
   drawTools();
 }
 
 // --- pages ------------------------------------------------------------------------------------------------
-const PAGES = {"": ["Home", homePage], solve: ["Guided tests", solvePage], job: ["Result", jobPage], report: ["Report", reportPage], runs: ["Runs", runsPage], help: ["Help", helpPage], settings: ["Settings", settingsPage],
+const PAGES = {"": ["Home", homePage], solve: ["Guided tests", solvePage], job: ["Result", jobPage], report: ["Report", reportPage], runs: ["Runs", runsPage], help: ["Help", helpPage], settings: ["Settings", settingsPage], monitor: ["Monitoring", monitorPage], changes: ["What Changed?", changesPage], health: ["Health report", healthPage],
   tools: ["All tools", toolsPage, "tools"], run: ["Tool", runPage, "tools"], files: ["Files", filesPage, "files"]};
 let first = true;
 function route() {

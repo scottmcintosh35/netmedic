@@ -217,7 +217,12 @@ GUIDE = {
         "about": "Compares a saved snapshot with the network as it is now, or with a second snapshot, and lists every difference. \"It worked yesterday\" becomes a list of what is different today.",
         "when": ["Something stopped working and nobody changed anything", "You want to see what an update really changed"],
         "read": [("removed", "was there before and is gone: look at this first"), ("changed", "the old value and the new one"), ("added", "new since the snapshot")],
-        "examples": [("diff", "What changed since \"baseline\"?"), ("diff before-update", "What changed since that snapshot?"), ("diff before-update after-update", "The difference between two snapshots")]},
+        "examples": [("diff", "What changed since \"baseline\"?"), ("diff before-update", "What changed since that snapshot?"), ("diff before-update after-update", "The difference between two snapshots"), ("diff --explain", "The changes, and what they mean in plain words")]},
+    "history": {
+        "about": "Shows what the monitoring of the browser interface has recorded: how much of the time each part was available, how fast it was, and every outage. Monitoring is turned on in the browser, under Settings.",
+        "when": ["You want the uptime for a script or a ticket", "The browser interface is not at hand"],
+        "read": [("AVAILABLE", "the share of the watched time without an outage; planned maintenance does not count"), ("OUTAGES", "several failed tests in a row; a single failed test is not an outage")],
+        "examples": [("history", "The last 24 hours"), ("history --period 30d", "The last 30 days"), ("history --report month --back 1", "The report of last month"), ("history --data /data --json", "From another data folder, for a program")]},
     "report": {
         "about": "Runs doctor and seven other tools and puts everything into one text file that you can attach to a ticket. With \"Hide private details\", public addresses, MAC addresses and the host name are replaced by placeholders.",
         "when": ["You open a ticket with a provider or vendor", "A colleague should look at the problem later"],
@@ -325,6 +330,18 @@ GLOSSARY = {
     "MAC Address": ("The serial number of a network connection, given by its maker.",
                     "It looks like 00:1a:2b:3c:4d:5e and is only used inside the local network. The IP address may change, the MAC address normally stays.",
                     "IT uses it to find a device or to allow it on the network."),
+    "Availability": ("The share of the time in which something worked, also called uptime.",
+                     "99.9% of a month means that it was missing for about 43 minutes. NetMedic only counts the time in which it was watching, and leaves out planned maintenance.",
+                     "Look at the timeline on the Monitoring page: one long interruption and many short ones have different reasons."),
+    "Known good baseline": ("A picture of the network that was saved while everything worked.",
+                            "It holds the addresses, routes, DNS servers and test results of the NetMedic server. \"What Changed?\" compares the network with it.",
+                            "Without a baseline nobody can say what is different. Save one while the network works, and again after each planned change."),
+    "Maintenance window": ("A time in which work on the network is planned.",
+                           "NetMedic goes on testing, but sends no messages, and interruptions in this time do not count against the availability.",
+                           "If you get messages during planned work, no window was set up, or it began too late."),
+    "Webhook": ("An address on the internet or in your network that receives messages from programs.",
+                "Chat programs such as Slack, Microsoft Teams and Discord offer them. NetMedic can send its alerts there.",
+                "Send a test message from the alert settings. The answer shows whether the address is right and can be reached from the server."),
 }
 TOPICS = [
     ("What NetMedic tests", "NetMedic runs on a server, and every test starts from that server. It shows whether the network, the internet or a service works from there. Your own computer may be connected in another way, for example over Wi-Fi, "
@@ -335,6 +352,10 @@ TOPICS = [
     ("How sure a result is", "Confirmed: it was measured directly. Likely: the usual reason for what was seen. Possible: one of several reasons. Unknown: the test cannot tell; more information is needed."),
     ("The health score", "The score starts at 100. Points are taken off for each part that is not right: network connection 15, interface errors 5, router 20, internet 20, name lookup 10, delay 10, packet loss 10, websites and services 10. A warning costs 40 percent of a part, a failure all of it; "
                          "delay, loss and name lookup cost more the worse they are. Parts that were not tested are left out and named. With any failure the score is at most 49, and at most 20 when the cable, the router or the internet is down. If too little was tested, there is no score."),
+    ("Monitoring", "Monitoring is optional, and an administrator turns it on. NetMedic then tests the router, the internet, name lookup and the saved services by itself, for example every minute. The Monitoring page shows for the last hour up to the last 90 days when something was down, "
+                   "for how long, and how fast it was. Something counts as down after several failed tests in a row, so that one lost answer is no alarm. A gap in a line means that nobody was watching."),
+    ("What Changed?", "NetMedic compares the network with a known good baseline, and explains every difference in plain words, the most important one first. It shows what is different, not who changed it. If nothing is different although something does not work, the reason is probably outside this server."),
+    ("Messages when something fails", "An administrator can have NetMedic send a message by email or to a chat when something stops working and when it works again. One cause makes one message: if the router fails, you are not told about everything behind it. Nothing is sent during planned maintenance."),
     ("Private information", "Passwords and tokens in web addresses are never stored or shown. Reports for sharing hide public addresses, device numbers and the name of the server. You can read a report before you send it."),
 ]
 
@@ -343,7 +364,7 @@ def describe_help(tools):
     """Everything on the help page. The explanations of the single tools are only for those who may use them."""
     out = {"glossary": [{"word": w, "short": s, "long": l, "wrong": x} for w, (s, l, x) in sorted(GLOSSARY.items(), key=lambda i: i[0].lower())], "topics": [{"title": t, "text": x} for t, x in TOPICS]}
     if tools:
-        out["tools"] = [{"name": n, "about": g["about"], "when": g["when"]} for n, g in GUIDE.items() if n not in ("web", "completion", "tools", "solve")]
+        out["tools"] = [{"name": n, "about": g["about"], "when": g["when"]} for n, g in GUIDE.items() if n not in ("web", "completion", "tools", "solve", "history")]
     return out
 
 

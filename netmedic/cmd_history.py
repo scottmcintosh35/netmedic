@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from . import dns, kernel, probe, results, settings
 from .cmd_app import http_error, http_fetch
+from .cmd_link import is_there
 from .cmd_transport import SYSCTLS, firewall_state
 from .core import VERSION, UserError, dump_json, human_time, read_file, ui
 from .privacy import Redactor, display_target, safe_text
@@ -137,11 +138,11 @@ def watch(targets, interval, duration=None, fail_after=2, writer=None, on_round=
 
 def router():
     """(address of the router, does it ignore ping although it is there?). Watching such a router would only report false outages."""
-    gw = next((r["gateway"] for r in kernel.routes() if r["dst"] == "default" and r["gateway"]), None)
-    if not gw or probe.ping(gw, 3, 0.2, 1.0).received:
-        return gw, False
-    n = kernel.neighbour(gw)
-    return gw, bool(n and n["mac"] and n["state"] not in ("FAILED", "INCOMPLETE"))
+    route = next((r for r in kernel.routes() if r["dst"] == "default" and r["gateway"]), None)
+    if not route or probe.ping(route["gateway"], 3, 0.2, 1.0).received:
+        return route and route["gateway"], False
+    n = kernel.neighbour(route["gateway"])
+    return route["gateway"], bool(n and n["mac"] and is_there(route["gateway"], route["iface"]) is not False)
 
 
 def default_targets():
@@ -314,6 +315,11 @@ def cmd_diff(args):
         ui.item({"added": "info", "removed": "bad", "changed": "warn"}[c["change"]], text)
     if not changes:
         ui.item("ok", "nothing changed")
+    elif args.explain:
+        from .baselines import explain
+        ui.head("What that means")
+        for c in explain(changes):
+            ui.item({"problem": "bad", "attention": "warn"}.get(c["severity"], "info"), c["title"], c["text"])
     return changes, int(bool(changes))
 
 
@@ -384,6 +390,7 @@ def register(add):
     p = add("diff", "Over time", "what changed since the snapshot?", cmd_diff)
     p.add_argument("old", nargs="?", default="baseline")
     p.add_argument("new", nargs="?", help="a second snapshot (default: the network right now)")
+    p.add_argument("--explain", action="store_true", help="also say in plain words what the changes mean")
     p = add("report", "Over time", "collect everything into one file for a ticket", cmd_report)
     p.add_argument("target", nargs="?", help="also run `check` on this target")
     p.add_argument("-o", "--output")

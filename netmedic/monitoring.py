@@ -1,0 +1,533 @@
+"""Optional monitoring: test the network at intervals, record it, and notice when something fails, slows down or recovers.
+
+It is a single thread of the browser interface that starts small tests in a few worker threads. Nothing runs until an
+administrator turns it on. A target counts as down after several failed tests in a row; the outage then begins at the
+first of them. Time in which nobody watched counts neither as up nor as down.
+"""
+import fcntl
+import ipaddress
+import os
+import queue
+import socket
+import sys
+import threading
+import time
+import traceback
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+
+from . import dns, kernel, probe, profiles, settings, workflows
+from .alerts import Alerts
+from .cmd_link import is_there
+from .core import UserError
+from .store import Store, StoreError
+
+# key: (label, length, seconds per point of a graph; 0 = every single test)
+PERIODS = {"1h": ("1 hour", 3600, 0), "24h": ("24 hours", 86400, 300), "7d": ("7 days", 7 * 86400, 1800), "30d": ("30 days", 30 * 86400, 7200), "90d": ("90 days", 90 * 86400, 21600)}
+BASIC = [("gateway", "Router", "gateway"), ("internet", "Internet", "internet"), ("dns", "Name lookup (DNS)", "dns")]
+ORDER = {"gateway": 0, "internet": 1, "dns": 2, "service": 3}
+PINGS = 10
+RESUME = 1800                                          # an outage goes on after a restart if NetMedic was away for less than this
+# What it means in plain words: (headline, meaning)
+DOWN = {"gateway": ("The router does not answer", "Nothing outside the local network can be reached from this server."),
+        "internet": ("The internet cannot be reached", "Websites and services outside your own network do not work from this server."),
+        "dns": ("Names are not found", "Most websites and programs do not open, although the connection itself may work."),
+        "service": ("%s does not answer", "It cannot be used from this network at the moment.")}
+SLOW = {"gateway": ("The connection to the router is poor", "Everything on this network may feel slow or stop for moments."),
+        "internet": ("The internet connection is poor", "Pages load slowly, and calls may break up."),
+        "dns": ("Name lookup is slow", "Websites need a moment longer before they begin to open."),
+        "service": ("%s is slow", "It works, but it takes longer than usual.")}
+
+
+def plain(kind, part, name):
+    """(headline, meaning) of a problem for people who do not know the technical words."""
+    head, meaning = (DOWN if kind == "down" else SLOW)[part]
+    return head % name if "%s" in head else head, meaning
+
+
+# --- the tests ------------------------------------------------------------------------------------------
+# ok None: this cannot tell whether the target works. skip: it must not be tested now.
+
+def _result(ok, words, ms=None, loss=None, jitter=None, ip=None, skip=False):
+    return {"ok": ok, "words": words, "ms": ms, "loss": loss, "jitter": jitter, "ip": ip, "skip": skip}
+
+
+def check_gateway(answered=False):
+    """answered: this router has answered ping before."""
+    route = next((r for r in sorted(kernel.routes(), key=lambda r: (r["family"], r["metric"])) if r["dst"] == "default"), None)
+    if not route:
+        return _result(None, "there is no default route")
+    gw = route["gateway"]
+    if not gw:
+        return _result(None, "the default route needs no router")
+    st = probe.ping(gw, PINGS, 0.1, 1.0)
+    if st.received:
+        return _result(True, "%s answers" % gw, st.avg, st.loss, st.jitter, gw)
+    known = kernel.neighbour(gw)
+    there = bool(known and known["mac"]) and is_there(gw, route["iface"])       # does it only ignore ping?
+    if there or there is None and not answered:            # not certain: believe it only of a router that never answered ping
+        return _result(True, "%s is present and ignores ping" % gw, ip=gw)
+    return _result(None if not known else False, "%s does not answer%s" % (gw, " (%s)" % "; ".join(st.errors[:1]) if st.errors else ""), loss=100.0, ip=gw)
+
+
+def check_internet():
+    s, tried = settings.current(), []
+    for ip in s["internet_targets"][:3]:
+        st = probe.ping(ip, PINGS, 0.1, 1.5)
+        if st.received:
+            return _result(True, "%s answers" % ip, st.avg, st.loss, st.jitter, ip)
+        r = probe.tcp_check(ip, s["internet_port"], 3.0)
+        if r["state"] in ("open", "closed"):
+            return _result(True, "%s answers over TCP; ping is blocked" % ip, r["ms"], ip=ip)
+        tried.append(ip)
+    return _result(False, "no answer from %s" % ", ".join(tried), loss=100.0)
+
+
+def check_dns():
+    name, servers = settings.current()["test_name"], [ip for ip, _ in dns.resolvers()]
+    allowed = [ip for ip in servers if dns.permitted(ip)]
+    if not allowed:
+        return _result(None, "no DNS server is set up" if not servers else "the DNS policy does not allow asking %s" % ", ".join(servers), skip=bool(servers))
+    failed = []
+    for ip in allowed[:3]:
+        _, usable, words, took = dns.ask_address(ip, name, 2.0, 1)
+        if usable:
+            return _result(True, "%s answers%s" % (ip, "; %s" % "; ".join(failed) if failed else ""), took, ip=ip)
+        failed.append("%s: %s" % (ip, words))
+    return _result(False, "; ".join(failed))
+
+
+def check_service(service):
+    if settings.current()["offline"] and workflows._is_outside(service):
+        return _result(None, "offline mode: it is on the internet", skip=True)
+    r = workflows.measure_service(service, 5)
+    return _result(r["ok"], r["words"], r["ms"], r["loss"], r["jitter"], r["ip"])
+
+
+CHECKS = {"gateway": check_gateway, "internet": check_internet, "dns": check_dns}
+
+
+# --- arithmetic with time ---------------------------------------------------------------------------------
+
+def overlap(a, b):
+    """Seconds that are in both lists of (start, end)."""
+    return sum(max(0.0, min(e, y) - max(s, x)) for s, e in a for x, y in b)
+
+
+def availability(watched, downs):
+    """(percent or None, seconds watched, seconds down). Only 100 when nothing at all was missing."""
+    seen, down = sum(e - s for s, e in watched), overlap(watched, downs)
+    if not seen:
+        return None, 0.0, 0.0
+    return (100.0 if not down else min(99.999, int(100000 * (1 - down / seen)) / 1000.0)), seen, down
+
+
+# --- one target ---------------------------------------------------------------------------------------------
+
+class Target:
+    def __init__(self, id, key, name, kind, icon, service=None):
+        self.id, self.key, self.name, self.kind, self.icon, self.service = id, key, name, kind, icon, service
+        self.due, self.busy, self.misses, self.goods, self.first_miss, self.first_good = 0.0, False, 0, 0, None, None
+        self.down, self.slow, self.window, self.last, self.time, self.worked = None, None, deque(), None, None, None
+        self.ip, self.back = None, 0.0                     # the last known address; when it recovered (monotonic)
+        self.begun, self.pinged = 0.0, None                # when its last finished test began; the address that has answered ping
+
+    def state(self):
+        if self.down:
+            return "problem"
+        if not self.last or self.last["skip"] or self.last["ok"] is None and not self.worked:
+            return "untested"
+        return "attention" if self.slow or self.misses else "healthy"
+
+
+class Monitor:
+    """Watches, records, and hands problems to the alerts. All of its state belongs to `lock`."""
+
+    def __init__(self, data):
+        self.data, self.lock, self.queue = data, threading.RLock(), queue.Queue()
+        self.targets, self.running, self.problem, self.store, self.held = {}, False, None, None, None
+        self.basic, self.pool, self.synced, self.cleaned, self.stopping, self.thread = None, None, 0.0, 0.0, False, None
+        self.alerts = Alerts(data)
+        self.open_store()
+
+    def open_store(self):
+        """Without a usable file there is no monitoring; everything else works as before."""
+        try:
+            self.store, self.problem = Store(self.data), None
+        except (UserError, OSError) as e:
+            self.store, self.problem = None, str(e)
+        self.alerts.store = self.store
+
+    def start(self):
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+        self.alerts.start()
+
+    def stop(self):
+        self.stopping = True
+        self.queue.put(None)
+        if self.thread:
+            self.thread.join(3)
+        self.alerts.stop()
+
+    def refresh(self):
+        """Settings or services were changed: apply them now."""
+        self.synced = 0.0
+        self.queue.put(None)
+
+    def _run(self):
+        while not self.stopping:
+            wait = 5.0
+            try:
+                wait = self.tick()
+            except StoreError as e:
+                self.problem = str(e)
+            except Exception as e:                         # one bad answer must not end the monitoring
+                self.problem = "Monitoring had an internal error: %s" % type(e).__name__
+                traceback.print_exc(file=sys.stderr)
+            try:
+                got = self.queue.get(timeout=wait)
+                while got:
+                    self.finished(*got)
+                    got = self.queue.get_nowait()
+            except queue.Empty:
+                pass
+            except StoreError as e:
+                self.problem = str(e)
+
+    # --- what to watch ----------------------------------------------------------------------------------
+
+    def _wanted(self, s):
+        out = [(key, name, key, icon, None) for key, name, icon in BASIC if key in s["monitor_parts"] and not (s["offline"] and key != "gateway")]
+        if "services" in s["monitor_parts"]:
+            out += [("service:" + i, x["name"], "service", x["icon"], x) for i, x in profiles.load(self.data).items() if i not in s["monitor_skip"]]
+        return out
+
+    def _claim(self):
+        """Only one NetMedic may write to a data folder."""
+        if self.held is None:
+            f = open(os.path.join(self.data, "monitor.lock"), "w")
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                f.close()
+                return False
+            self.held = f
+        return True
+
+    def sync(self, s, now):
+        """Follow the settings and the saved services."""
+        if not s["monitor"]:
+            if self.running:
+                for t in list(self.targets.values()):
+                    self._drop(t, now, False)
+                self.running = False
+            return
+        if not self.store:
+            self.open_store()
+            if not self.store:
+                return
+        if not self._claim():
+            self.problem = "Another NetMedic already watches with this data folder. Only one of them records."
+            return
+        first, self.running, wanted = not self.running, True, self._wanted(s)
+        if first:
+            self.basic, self.pool = self.basic or ThreadPoolExecutor(3), self.pool or ThreadPoolExecutor(8)
+            self.problem = None
+        for key in set(self.targets) - {w[0] for w in wanted}:
+            self._drop(self.targets[key], now, True)
+        opened = {(i["target"], i["kind"]): i for i in self.store.all("SELECT * FROM incident WHERE end IS NULL")} if first else {}
+        for n, (key, name, kind, icon, service) in enumerate(wanted):
+            t = self.targets.get(key)
+            if not t:
+                t = self.targets[key] = Target(self.store.target(key, name, kind, icon, now), key, name, kind, icon)
+                t.due = time.monotonic() + n * 0.3
+                for what in ("down", "slow"):
+                    i = opened.pop((t.id, what), None)
+                    if i and now - i["seen"] <= RESUME and i["seen"] <= now:
+                        setattr(t, what, i)
+                    elif i:
+                        self._end(i, i["seen"], True)
+            elif (t.name, t.icon) != (name, icon):
+                self.store.target(key, name, kind, icon, now)
+            if t.service and service and t.service["address"] != service["address"]:
+                t.ip = None
+            t.name, t.icon, t.service = name, icon, service
+        for i in opened.values():                          # its target is no longer watched
+            self._end(i, i["seen"], True)
+
+    def _drop(self, t, now, gone):
+        for i in (t.down, t.slow):
+            if i:
+                self._end(i, i["seen"], True)
+        if gone:
+            self.store.remove(t.id, now)
+        self.targets.pop(t.key, None)
+
+    # --- one round ---------------------------------------------------------------------------------------
+
+    def tick(self):
+        """Start what is due. Returns the seconds to sleep."""
+        s, now, mono = settings.current(), time.time(), time.monotonic()
+        with self.lock:
+            if not self.synced or mono - self.synced > 10:
+                self.synced = mono
+                self.sync(s, now)
+            if not self.running:
+                return 30.0 if not s["monitor"] else 10.0
+            for t in self.targets.values():
+                if not t.busy and t.due <= mono:
+                    t.busy, t.due = True, mono + s["monitor_interval"]
+                    (self.pool if t.service else self.basic).submit(self._test, t)
+            self.alerts.tick(self, s, now)
+            if mono - self.cleaned > 3600 or not self.cleaned:
+                self.cleaned = mono
+                self.store.clean_up(now, s["monitor_days"], s["monitor_max_mb"], s["report_months"])
+                from . import summaries
+                summaries.make_due(self.store, self.alerts, now)
+            return min([1.0 if self.alerts.waiting else 5.0] + [max(0.05, t.due - mono) for t in self.targets.values() if not t.busy])
+
+    def _test(self, t):
+        began = time.time()
+        try:
+            r = check_service(t.service) if t.service else check_gateway(t.pinged is not None) if t.kind == "gateway" else CHECKS[t.kind]()
+        except (OSError, UserError, dns.DnsError, ValueError) as e:
+            r = _result(False, str(e))
+        except Exception as e:
+            traceback.print_exc(file=sys.stderr)
+            r = _result(None, "internal error: %s" % type(e).__name__, skip=True)
+        self.queue.put((t, r, time.time(), began))
+
+    def finished(self, t, r, now, began=None):
+        """Record one result and decide what it means."""
+        with self.lock:
+            t.busy, t.begun = False, began or now
+            if self.targets.get(t.key) is not t:           # dropped while the test was running
+                return
+            s, mono = settings.current(), time.monotonic()
+            if t.kind == "gateway" and r["ip"] and (r["ms"] is not None or r["ip"] != t.ip):
+                t.pinged = r["ip"] if r["ms"] is not None else None        # another router may be one that ignores ping
+            t.last, t.time, t.ip = r, now, r["ip"] or t.ip
+            if r["ok"] is None and not r["skip"] and t.worked is None:
+                t.worked = bool(self.store.one("SELECT 1 AS x FROM slot WHERE target = ? AND tests > failed LIMIT 1", t.id))
+            if r["skip"] or r["ok"] is None and not t.worked:
+                return                                     # nothing is known, so nothing is recorded
+            ok, planned = bool(r["ok"]), bool(self.alerts.maintenance(t.key, now))
+            self.store.add(t.id, now, ok, r["ms"], r["loss"], r["jitter"], planned, 2 * s["monitor_interval"] + 90)
+            if self.problem and not self.problem.startswith("Another"):
+                self.problem = None                        # it could be written again
+            if ok:
+                t.worked, t.misses, t.goods = True, 0, t.goods + 1
+                if t.goods == 1:
+                    t.first_good = now
+                if t.down and t.goods >= s["monitor_recover_after"]:
+                    self._end(t.down, t.first_good, False)
+                    t.down, t.back = None, mono
+            else:
+                t.goods, t.misses = 0, t.misses + 1
+                if t.misses == 1:
+                    t.first_miss, t.why = now, r["words"]
+                    for u in self.upstream(t):             # is something on the way there the cause? Do not wait for its turn
+                        u.due = min(u.due, mono)
+                if t.down:
+                    t.down["seen"] = now
+                    self.store.write(("UPDATE incident SET seen = ? WHERE id = ?", (now, t.down["id"])))
+                elif t.misses >= s["monitor_fail_after"]:
+                    if t.slow:
+                        self._end(t.slow, t.first_miss, False)
+                        t.slow = None
+                    t.down = self._begin(t, "down", t.first_miss, now, t.why, planned)
+            self._judge_speed(t, r, ok, s, now, planned)
+            if t.misses and not t.down or t.down and t.goods:
+                t.due = min(t.due, mono + 15)              # not decided yet: look again soon
+            elif t.down:
+                t.due = min(t.due, mono + 60)
+
+    def _judge_speed(self, t, r, ok, s, now, planned):
+        """Is it slow or lossy, on average over the last tests? One lost packet alone says nothing."""
+        t.window.append((now, r))
+        while len(t.window) > s["monitor_slow_after"]:
+            t.window.popleft()
+        if t.down or not ok or len(t.window) < s["monitor_slow_after"]:
+            return
+        mean = lambda k: (lambda v: sum(v) / len(v) if v else None)([x[k] for _, x in t.window if x["ok"] and x[k] is not None])
+        delay, loss, jitter = mean("ms"), mean("loss"), mean("jitter")
+        limit = {"gateway": s["gateway_warn_ms"], "internet": s["latency_warn_ms"], "dns": s["dns_warn_ms"]}.get(t.kind)
+        why = []
+        if limit and delay is not None and delay > limit:
+            why.append("%.0f ms on average, more than %d ms" % (delay, limit))
+        if loss is not None and loss >= s["loss_bad_percent"]:
+            why.append("%.0f%% of the test packets were lost" % loss)
+        if t.kind in ("gateway", "internet") and jitter is not None and jitter > s["jitter_warn_ms"]:
+            why.append("jitter of %.0f ms, more than %d ms" % (jitter, s["jitter_warn_ms"]))
+        if why and not t.slow:
+            t.slow = self._begin(t, "slow", t.window[0][0], now, "; ".join(why), planned)
+        elif why:
+            t.slow["seen"] = now
+            self.store.write(("UPDATE incident SET seen = ? WHERE id = ?", (now, t.slow["id"])))
+        elif t.slow:
+            self._end(t.slow, now, False)
+            t.slow = None
+
+    def _begin(self, t, kind, start, now, detail, planned):
+        i = {"target": t.id, "kind": kind, "start": start, "end": None, "seen": now, "detail": (detail or "")[:300], "cause": None, "planned": int(planned), "cut": 0, "alerted": None, "reminded": None, "recovered": None}
+        i["id"] = self.store.write(("INSERT INTO incident (target, kind, start, seen, detail, planned) VALUES (?, ?, ?, ?, ?, ?)", (t.id, kind, start, now, i["detail"], int(planned))))
+        return i
+
+    def _end(self, i, when, cut):
+        i["end"], i["cut"] = max(when, i["start"]), int(cut)
+        self.store.write(("UPDATE incident SET end = ?, cut = ? WHERE id = ?", (i["end"], int(cut), i["id"])))
+
+    # --- what depends on what -------------------------------------------------------------------------------
+
+    def upstream(self, t):
+        """The watched parts that traffic to this target has to pass, nearest first."""
+        if t.kind == "gateway":
+            return []
+        keys = {"internet": ["gateway"], "dns": ["gateway", "internet"]}.get(t.kind)
+        if keys is None:
+            try:
+                ip = ipaddress.ip_address((t.ip or "").split("%")[0])
+                keys = ["gateway", "internet"] if ip.is_global else ["gateway"] if kernel.route_get(str(ip))["gateway"] else []
+            except (ValueError, OSError):
+                keys = ["gateway", "internet"]
+            host = workflows.split_target(t.service["address"])[0] if t.service else ""
+            try:
+                ipaddress.ip_address(host)
+            except ValueError:
+                keys.append("dns")
+        return [self.targets[k] for k in keys if k in self.targets]
+
+    def cause(self, t, s, since=0.0):
+        """(the part whose failure explains this one or None, is it too early to tell?). A test of that part from before the problem says nothing."""
+        slack, mono = 2 * s["monitor_interval"] + 30, time.monotonic()
+        ways = self.upstream(t)
+        for u in ways:
+            if u.down:
+                return u, False
+        return None, any(u.misses or u.begun < since or mono - u.back < slack and u.back for u in ways)
+
+    # --- what the pages show -----------------------------------------------------------------------------------
+
+    def overall(self):
+        """(status, headline, text) of everything that is watched, for a person without technical knowledge."""
+        if not self.running:
+            return "untested", "Monitoring is turned off", "NetMedic tests only when somebody starts a test."
+        order = sorted(self.targets.values(), key=lambda t: (ORDER[t.kind], t.name.lower()))
+        down, slow = [t for t in order if t.down], [t for t in order if t.slow]
+        if down:
+            head, meaning = plain("down", down[0].kind, down[0].name)
+            more = [t.name for t in down[1:]]
+            return "problem", head, meaning + (" Also affected: %s." % ", ".join(more) if more else "")
+        if slow:
+            return ("attention",) + plain("slow", slow[0].kind, slow[0].name)
+        if not any(t.state() != "untested" for t in order):
+            return "untested", "The first results will be here in a moment" if order else "Nothing is being watched", "" if order else "Choose in the settings what should be watched."
+        if any(t.misses for t in order):
+            return "attention", "Something did not answer just now", "NetMedic is testing it again to make sure."
+        return "healthy", "Everything works", "Every part that is watched answers."
+
+    def view(self, period, technical, now=None):
+        """The monitoring page for one period."""
+        now, s = now or time.time(), settings.current()
+        label, length, _ = PERIODS[period]
+        start = now - length
+        with self.lock:
+            status, head, text = self.overall()
+            out = {"now": now, "on": s["monitor"], "running": self.running, "problem": self.problem, "note": self.store.note if self.store else None, "interval": s["monitor_interval"], "host": socket.gethostname(),
+                   "period": {"key": period, "label": label, "start": start, "end": now}, "periods": [{"key": k, "label": v[0]} for k, v in PERIODS.items()], "status": status, "headline": head, "text": text,
+                   "targets": [], "incidents": [], "since": None, "days": s["monitor_days"], "size": None, "maintenance": self.alerts.windows_now(now)}
+            if not self.store:
+                return out
+            live = {t.id: t for t in self.targets.values()}
+            why = {t.id: (t.down or t.slow or {}).get("detail") or (t.last["words"] if t.last else "") for t in live.values()}
+            state = {t.id: (t.state(), t.time, (t.down or t.slow or {}).get("start"), t.last) for t in live.values()}
+        out.update(since=self.store.oldest(), size=self.store.size())
+        spans, found, means = self.store.spans(start, now), self.store.incidents(start, now), self.store.averages(start, now)
+        for t in self.store.all("SELECT * FROM target ORDER BY id"):
+            if t["id"] not in live and t["id"] not in spans:
+                continue                                   # no longer watched, and nothing in this period
+            mine = [i for i in found if i["target"] == t["id"]]
+            watched, planned = spans.get(t["id"], ([], []))
+            downs = [(max(start, i["start"]), i["end"] or now) for i in mine if i["kind"] == "down"]
+            percent, seen, lost = availability(watched, downs)
+            mean, (st, tested, since, last) = means.get(t["id"], {}), state.get(t["id"], ("untested", None, None, None))
+            real = [i for i in mine if i["kind"] == "down" and not i["planned"]]
+            row = {"key": t["key"], "name": t["name"], "kind": t["kind"], "icon": t["icon"], "watched_now": t["id"] in live, "status": st, "tested": tested, "since": since, "uptime": percent, "watched_seconds": round(seen),
+                   "down_seconds": round(lost), "outages": len(real), "longest": round(max([(i["end"] or now) - i["start"] for i in real] or [0])), "ms": mean.get("ms"), "loss": mean.get("loss"), "jitter": mean.get("jitter"),
+                   "watched": [[round(a), round(b)] for a, b in merge(watched, length / 400.0)], "planned": [[round(a), round(b)] for a, b in merge(planned, length / 400.0)],
+                   "events": [{"kind": i["kind"], "start": i["start"], "end": i["end"], "planned": bool(i["planned"])} for i in reversed(mine)][-400:]}
+            if technical:
+                row["detail"] = why.get(t["id"]) or None
+            out["targets"].append(row)
+        out["targets"].sort(key=lambda r: (not r["watched_now"], ORDER[r["kind"]], r["name"].lower()))
+        names = {t["key"]: t["name"] for t in out["targets"]}
+        for i in found[:200]:
+            head, meaning = plain(i["kind"], i["part"], i["name"])
+            out["incidents"].append(dict({"id": i["id"], "key": i["key"], "name": i["name"], "kind": i["kind"], "headline": head, "meaning": meaning, "start": i["start"], "end": i["end"], "planned": bool(i["planned"]),
+                                          "cut": bool(i["cut"]), "cause": names.get(i["cause"]), "told": bool(i["alerted"])}, **({"detail": i["detail"]} if technical else {})))
+        out["more"] = max(0, len(found) - 200)
+        return out
+
+    def series(self, key, period, now=None):
+        """The values for the graphs of one target."""
+        now, s = now or time.time(), settings.current()
+        t = self.store and self.store.one("SELECT * FROM target WHERE key = ?", key)
+        if not t:
+            raise UserError("that is not being watched")
+        _, length, step = PERIODS[period]
+        limit = {"gateway": s["gateway_warn_ms"], "internet": s["latency_warn_ms"], "dns": s["dns_warn_ms"]}.get(t["kind"])
+        return {"key": key, "name": t["name"], "kind": t["kind"], "start": now - length, "end": now, "step": step, "gap": max(2.5 * step, 2 * s["monitor_interval"] + 90), "limits": {"ms": limit, "loss": s["loss_bad_percent"], "jitter": s["jitter_warn_ms"]},
+                "points": [{k: round(v, 3) if isinstance(v, float) else v for k, v in p.items()} for p in self.store.series(t["id"], now - length, now, step)],
+                "downs": [[i["start"], i["end"] or now] for i in self.store.incidents(now - length, now, t["id"]) if i["kind"] == "down"]}
+
+    def cards(self, now):
+        """What monitoring knows for the cards of the home page: {card: (status, words, time)}."""
+        with self.lock:
+            if not self.running:
+                return {}
+            s, out = settings.current(), {}
+            by = {t.key: t for t in self.targets.values() if t.time and now - t.time < 3 * s["monitor_interval"] + 60 and t.state() != "untested"}
+            for key, good in (("gateway", "The router answers"), ("internet", "The internet can be reached"), ("dns", "Names are found")):
+                t = by.get(key)
+                if t:
+                    st = t.state()
+                    out[key] = (st, good if st == "healthy" else plain("down" if t.down else "slow", t.kind, t.name)[0] if t.down or t.slow else "The last test got no answer; it is tested again", t.time)
+            if "gateway" in out and out["gateway"][0] != "problem":
+                out["network"] = ("healthy", "The local network works", out["gateway"][2])
+            t = by.get("internet") or (by.get("gateway") if s["offline"] else None)
+            if t and t.last["ok"] and t.last["ms"] is not None:
+                limit = s["latency_warn_ms"] if t.key == "internet" else s["gateway_warn_ms"]
+                out["latency"] = ("healthy" if t.last["ms"] <= limit else "attention", ("%.1f" if t.last["ms"] < 10 else "%.0f") % t.last["ms"] + " ms to the %s" % ("internet" if t.key == "internet" else "router"), t.time)
+            lost = [x["loss"] for t in by.values() if t.key in ("gateway", "internet") for _, x in t.window if x["loss"] is not None]
+            if lost and any(k in by for k in ("gateway", "internet")):
+                worst = max((lambda v: sum(v) / len(v) if v else 0)([x["loss"] for _, x in t.window if x["loss"] is not None]) for t in by.values() if t.key in ("gateway", "internet"))
+                out["loss"] = ("healthy" if not worst else "attention" if worst < s["loss_bad_percent"] else "problem", "%.1f%% lost" % worst if worst else "Nothing lost", max(t.time for t in by.values()))
+            basic = [t for t in by.values() if t.key in ("gateway", "internet")]
+        if basic and self.store:
+            ids, spans = {t.id for t in basic}, self.store.spans(now - 3600, now)
+            seen = max([sum(b - a for a, b in spans.get(i, ([], []))[0]) for i in ids] or [0])
+            if seen >= 300:
+                found = [i["target"] for i in self.store.incidents(now - 3600, now) if i["kind"] == "down"]
+                gaps = max(found.count(i) for i in ids)
+                out["stability"] = ("problem" if gaps else "healthy", "%s in %d min" % ("%d interruption%s" % (gaps, "" if gaps == 1 else "s") if gaps else "No interruption", round(seen / 60.0)), max(t.time for t in basic))
+        return out
+
+    def forget(self):
+        """Delete everything that was recorded. Baselines are files of their own and stay."""
+        with self.lock:
+            if self.store:
+                self.store.clear()
+                self.targets, self.running = {}, False
+                self.refresh()
+
+
+def merge(spans, hole):
+    """Join spans whose hole is too small to be seen in the picture."""
+    out = []
+    for a, b in spans:
+        if out and a - out[-1][1] <= hole:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out

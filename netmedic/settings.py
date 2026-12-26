@@ -14,7 +14,10 @@ HOST = re.compile(r"^(?=.{1,253}$)(?:[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-
 CHECKS = [("internet", "Internet access"), ("ipv6", "IPv6"), ("dns", "Name lookup"), ("transport", "TCP and connection tracking"), ("web", "Websites and captive portal"),
           ("clock", "Clock"), ("services", "Saved services")]
 
-GROUPS = [("general", "General"), ("diagnostics", "Diagnostics"), ("limits", "Thresholds"), ("privacy", "Privacy")]
+PARTS = [("gateway", "Router"), ("internet", "Internet"), ("dns", "Name lookup"), ("services", "Saved services")]
+
+GROUPS = [("general", "General"), ("diagnostics", "Diagnostics"), ("limits", "Thresholds"), ("privacy", "Privacy"),
+          ("monitoring", "Monitoring"), ("storage", "How long the history is kept"), ("alerts", "When to send a message")]
 # (group, key, kind, default, label, help, choices or (lowest, highest))
 SCHEMA = [
     ("general", "mode", "choice", "simple", "Interface for new visitors", "Everybody can switch; the browser remembers it.", [("simple", "Simple"), ("advanced", "Advanced")]),
@@ -52,6 +55,24 @@ SCHEMA = [
     ("privacy", "history_days", "number", 30, "Delete stored runs after (days)", "", (1, 3650)),
     ("privacy", "history_runs", "number", 200, "Stored runs at most", "", (10, 2000)),
     ("privacy", "file_days", "number", 0, "Delete captures, logs and report files after (days)", "0 keeps them until somebody deletes them.", (0, 3650)),
+    ("monitoring", "monitor", "flag", False, "Watch the network all the time", "NetMedic then tests by itself and records the results. It needs very little processor time and traffic.", None),
+    ("monitoring", "monitor_interval", "choice", 60, "Test every", "After a failure, NetMedic looks again sooner.", [(30, "30 seconds"), (60, "1 minute"), (300, "5 minutes"), (900, "15 minutes")]),
+    ("monitoring", "monitor_parts", "many", [p[0] for p in PARTS], "What is watched", "In offline mode, the internet and public names are left out.", PARTS),
+    ("monitoring", "monitor_skip", "ids", [], "Saved services that are not watched", "", None),
+    ("monitoring", "monitor_fail_after", "number", 3, "Down after this many failed tests in a row", "A higher number ignores short hiccups.", (1, 20)),
+    ("monitoring", "monitor_recover_after", "number", 2, "Working again after this many good tests in a row", "", (1, 20)),
+    ("monitoring", "monitor_slow_after", "number", 5, "Judge slowness over this many tests", "Delay, jitter and packet loss are averaged over them and compared with the thresholds of the server settings.", (2, 60)),
+    ("storage", "monitor_days", "number", 90, "Keep the history for (days)", "Every single test is kept for 2 days, and quarter-hour values after that.", (7, 1100)),
+    ("storage", "monitor_max_mb", "number", 200, "Size of the history at most (MB)", "If it grows larger, the oldest part is deleted.", (10, 5000)),
+    ("storage", "report_months", "number", 24, "Keep weekly and monthly reports for (months)", "", (1, 120)),
+    ("alerts", "alert_down", "flag", True, "When something stops working", "", None),
+    ("alerts", "alert_slow", "flag", False, "When a connection is slow or loses data", "", None),
+    ("alerts", "alert_recovery", "flag", True, "When it works again", "Only for problems that a message was sent about.", None),
+    ("alerts", "alert_after", "number", 0, "Wait before the first message (minutes)", "Problems that end sooner are recorded, but no message is sent.", (0, 1440)),
+    ("alerts", "alert_max", "number", 4, "Messages about the same part per hour at most", "Keeps an unstable connection from filling your inbox.", (1, 60)),
+    ("alerts", "alert_remind", "number", 0, "Remind while a problem lasts, every (hours)", "0 sends no reminders.", (0, 168)),
+    ("alerts", "alert_weekly", "flag", False, "Send the weekly report by email", "", None),
+    ("alerts", "alert_monthly", "flag", False, "Send the monthly report by email", "", None),
 ]
 DEFAULTS = {key: default for _, key, _, default, _, _, _ in SCHEMA}
 
@@ -126,6 +147,10 @@ def _clean(kind, value, extra, label):
         if not extra[0] <= number <= extra[1]:
             raise UserError("%s must be between %d and %d" % (label, extra[0], extra[1]))
         return int(number)
+    if kind == "ids":
+        if not isinstance(value, list) or len(value) > 1000 or not all(isinstance(v, str) and re.match(r"^[0-9a-f]{12}$", v) for v in value):
+            raise UserError("bad choice for %s" % label)
+        return list(dict.fromkeys(value))
     if kind in ("addresses", "domains", "destinations"):
         if isinstance(value, str):
             value = re.split(r"[\s,;]+", value.strip())

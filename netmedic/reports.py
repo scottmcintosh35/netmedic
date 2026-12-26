@@ -19,7 +19,7 @@ h1{font-size:22px;margin:0}h2{font-size:16px;margin:24px 0 8px}header p{margin:2
 .healthy{border-color:#1a7f43}.attention{border-color:#b26a00}.problem{border-color:#c22f2f}
 table{border-collapse:collapse;width:100%;font-size:13.5px}th,td{text-align:left;padding:6px 10px 6px 0;border-bottom:1px solid #e3e7ec;vertical-align:top;overflow-wrap:anywhere}
 td{min-width:88px}td:first-child{min-width:150px}th{color:#566274;font-weight:600}.pairs th{width:200px}ul,ol{margin:0;padding-left:22px}li{margin:4px 0}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.45 ui-monospace,Consolas,monospace;background:#f4f6f9;padding:12px;border-radius:8px}
+svg{max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.45 ui-monospace,Consolas,monospace;background:#f4f6f9;padding:12px;border-radius:8px}
 footer{margin-top:28px;color:#566274;font-size:13px}button{font:inherit;padding:8px 16px;border:0;border-radius:8px;background:#1f5fbf;color:#fff;cursor:pointer}
 button:focus-visible{outline:3px solid #9cc0ff;outline-offset:2px}
 @media print{body{background:#fff}main{margin:0;border:0;padding:0;max-width:none}button{display:none}pre,table{page-break-inside:auto}tr,li{page-break-inside:avoid}}
@@ -179,6 +179,10 @@ def as_text(report):
             out += ["%d. %s" % (n, x) for n, x in enumerate(s["rows"], 1)]
         elif s["type"] in ("text", "pre"):
             out.append(s["text"])
+        elif s["type"] == "days":
+            for r in s["rows"]:
+                bad = ["%s (%s)" % (d, c["text"]) for d, c in zip(s["days"], r["cells"]) if c["status"] not in ("healthy", "untested")]
+                out.append("- %s: %s" % (r["name"], "interruptions on " + ", ".join(bad) if bad else "no interruption on any day" if any(c["status"] == "healthy" for c in r["cells"]) else "not watched"))
         elif s["type"] == "table":
             for r in s["rows"]:
                 out.append("- " + "; ".join("%s: %s" % (h, str(c).replace("\n", " / ")) for h, c in zip(s["headers"], r) if c not in ("-", "", None)))
@@ -195,6 +199,21 @@ def for_it(run, result, report):
     lines += ["Result: %s%s" % (status["label"], ". " + status["text"] if status["text"] else ""), status["more"]]
     lines += ["Codes: " + ", ".join(dict.fromkeys(codes))] if codes else []
     return "\n".join(x for x in lines if x) + "\n"
+
+
+DAY_COLORS = {"healthy": "#1a7f43", "attention": "#d98a00", "problem": "#c22f2f", "untested": "#d5dbe3"}
+
+
+def _days(s, e):
+    """One small box for each day; its height tells good from bad too, so that it also works without colors."""
+    n, rows = len(s["days"]), []
+    for r in s["rows"]:
+        boxes = "".join('<rect x="%d" y="%d" width="14" height="%d" rx="2" fill="%s"><title>%s: %s</title></rect>' % (
+            i * 17, {"healthy": 0, "attention": 6, "problem": 12, "untested": 20}[c["status"]], {"healthy": 24, "attention": 18, "problem": 12, "untested": 4}[c["status"]], DAY_COLORS[c["status"]], e(d), e(c["text"]))
+            for i, (d, c) in enumerate(zip(s["days"], r["cells"])))
+        bad = ", ".join("%s %s" % (d, c["text"]) for d, c in zip(s["days"], r["cells"]) if c["status"] in ("attention", "problem"))
+        rows.append('<tr><th scope="row">%s</th><td><svg viewBox="0 0 %d 24" width="%d" height="24" role="img" aria-label="%s">%s</svg></td></tr>' % (e(r["name"]), n * 17, n * 17, e(bad or "no interruption"), boxes))
+    return '<table class="pairs">%s</table><p>From %s to %s, one box for each day. Full green: no interruption. Shorter, orange: under 1%% of the day down. Short, red: more than that. Gray line: not watched.</p>' % ("".join(rows), e(s["days"][0]), e(s["days"][-1]))
 
 
 def as_html(report):
@@ -214,6 +233,8 @@ def as_html(report):
             out.append("<p>%s</p>" % e(s["text"]))
         elif s["type"] == "pre":
             out.append("<pre>%s</pre>" % html.escape(s["text"]))
+        elif s["type"] == "days":
+            out.append(_days(s, e))
         elif s["type"] == "table":
             out.append("<table><thead><tr>%s</tr></thead><tbody>%s</tbody></table>" % ("".join('<th scope="col">%s</th>' % e(h) for h in s["headers"]), "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % e(c) for c in r) for r in s["rows"])))
         out.append("</section>")

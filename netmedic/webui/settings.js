@@ -2,12 +2,13 @@
 import {api, button, can, confirmButton, errorLine, h, plural, say, state, table} from "/api.js";
 import {preferences} from "/app.js";
 import {icon} from "/icons.js";
+import {alerts, monitoring} from "/watching.js";
 
-const TABS = [["", "This browser", null], ["server", "Server", "settings"], ["services", "Saved services", "services"], ["accounts", "Accounts", "accounts"]];
+const TABS = [["", "This browser", null], ["server", "Server", "settings"], ["monitoring", "Monitoring", "monitoring"], ["alerts", "Alerts", "alerts"], ["services", "Saved services", "services"], ["accounts", "Accounts", "accounts"]];
 export function settingsPage(main, tab, query) {
   const tabs = TABS.filter(([, , need]) => !need || can(need)), here = tabs.find(([id]) => id === (tab || "")) || tabs[0], box = h("div", {class: "stack"});
   main.append(h("div", {class: "pagehead"}, h("h1", null, "Settings")), tabs.length > 1 && h("nav", {class: "tabs", "aria-label": "Settings"}, tabs.map(([id, text]) => h("a", {href: "#/settings" + (id ? "/" + id : ""), "aria-current": id === here[0] ? "page" : null}, text))) || "", box);
-  ({"": personal, server, services, accounts})[here[0]](box, query);
+  ({"": personal, server, monitoring, alerts, services, accounts})[here[0]](box, query);
 }
 function personal(box) {
   const pick = (legend, name, options, now, set) => h("fieldset", null, h("legend", null, legend), h("div", {class: "choices inline"}, options.map(([v, t, x]) => h("label", {class: "choice"}, h("input", {type: "radio", name, value: v, checked: v === now, onchange: () => { set(v); say(t); }}), h("span", null, h("b", null, t), x && h("span", {class: "dim"}, x))))));
@@ -18,12 +19,11 @@ function personal(box) {
 }
 
 // --- server settings ------------------------------------------------------------------------------
-async function server(box) {
-  const error = errorLine(), done = h("span", {class: "saved", role: "status"});
-  let d;
-  try { d = await api("/api/settings"); } catch (e) { box.append(h("p", {class: "error"}, e.message)); return; }
-  const read = {}, form = h("form", {class: "stack", novalidate: true});
+/** A form with some groups of settings. special: {key: {read, element}} replaces the usual field of a setting. */
+export async function settingsForm(groups, special = {}, saved = () => {}) {
+  const error = errorLine(), done = h("span", {class: "saved", role: "status"}), read = {}, form = h("form", {class: "stack", novalidate: true}), d = await api("/api/settings"), mine = d.fields.filter(f => groups.includes(f.group));
   function field(f) {
+    if (special[f.key]) { const x = special[f.key](d.values[f.key]); read[f.key] = x.read; return x.element; }
     const id = "s-" + f.key, v = d.values[f.key], help = f.help ? h("small", {id: id + "-help"}, f.help) : null, about = f.help ? id + "-help" : null;
     if (f.kind === "flag") { const e = h("input", {type: "checkbox", id, checked: v, "aria-describedby": about}); read[f.key] = () => e.checked; return h("div", {class: "check"}, e, h("label", {htmlFor: id}, f.label), help); }
     if (f.kind === "many") {
@@ -36,16 +36,25 @@ async function server(box) {
     else { e = h("input", {id, type: f.kind === "number" ? "number" : "text", value: v, spellcheck: false, "aria-describedby": about, ...(f.range ? {min: f.range[0], max: f.range[1]} : {}), placeholder: String(f.default ?? "")}); read[f.key] = () => f.kind === "number" ? e.value === "" ? f.default : Number(e.value) : e.value.trim(); }
     return h("div", {class: "field"}, h("label", {htmlFor: id}, f.label), e, help);
   }
-  form.append(...d.groups.map(g => h("section", {class: "panel"}, h("h2", null, g.label), h("div", {class: "fields"}, d.fields.filter(f => f.group === g.name).map(field)))));
-  const count = h("p", {class: "dim"}), save = h("button", {class: "primary"}, "Save settings");
-  form.append(h("div", {class: "savebar"}, save, button("Restore defaults", null, () => { for (const f of d.fields) d.values[f.key] = f.default; box.replaceChildren(); server(box).then(() => { const e = box.querySelector(".saved"); if (e) e.textContent = "The defaults are filled in. Press Save settings to use them."; }); }), done, error));
+  const save = h("button", {class: "primary"}, "Save settings");
+  function draw() {
+    form.replaceChildren(...d.groups.filter(g => groups.includes(g.name)).map(g => h("section", {class: "panel"}, h("h2", null, g.label), h("div", {class: "fields"}, mine.filter(f => f.group === g.name).map(field)))),
+      h("div", {class: "savebar"}, save, button("Restore defaults", null, () => { for (const f of mine) d.values[f.key] = f.default; draw(); done.textContent = "The defaults are filled in. Press Save settings to use them."; }), done, error));
+  }
+  draw();
   form.addEventListener("input", () => { done.textContent = ""; });
   form.addEventListener("submit", async ev => {
     ev.preventDefault(); save.disabled = true; error.textContent = done.textContent = "";
-    try { await api("/api/settings", {body: Object.fromEntries(Object.entries(read).map(([k, f]) => [k, f()]))}); state.me = await api("/api/session"); preferences.apply(); done.textContent = "Saved"; }
+    try { await api("/api/settings", {body: Object.fromEntries(Object.entries(read).map(([k, f]) => [k, f()]))}); state.me = await api("/api/session"); preferences.apply(); done.textContent = "Saved"; saved(); }
     catch (e) { error.textContent = e.message; }
     save.disabled = false;
   });
+  return form;
+}
+async function server(box) {
+  let form;
+  try { form = await settingsForm(["general", "diagnostics", "limits", "privacy"]); } catch (e) { box.append(h("p", {class: "error"}, e.message)); return; }
+  const count = h("p", {class: "dim"});
   const wipe = confirmButton("Delete all stored runs", "Delete all of them for good?", async () => { try { const x = await api("/api/history", {method: "DELETE"}); count.textContent = plural(x.deleted, "run") + " deleted."; } catch (e) { count.textContent = e.message; } });
   box.append(form, h("section", {class: "panel"}, h("h2", null, "Stored runs"), h("p", null, "Results of finished tests are kept on the server as set under Privacy."), h("div", {class: "row"}, wipe, count)));
 }

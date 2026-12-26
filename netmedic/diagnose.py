@@ -10,7 +10,7 @@ from urllib.parse import urljoin, urlsplit
 
 from . import dns, health, kernel, probe, results, settings
 from .cmd_app import http_error, http_fetch, sntp, tls_inspect, tls_problems
-from .cmd_link import arp_probe
+from .cmd_link import arp_probe, is_there
 from .cmd_path import route_problems, trace_verdict
 from .cmd_transport import service, socket_problems, tcp_problems
 from .core import UserError, is_root, ui
@@ -124,7 +124,7 @@ def check_gateway(f, route, count=10):
                   observed="%.0f ms" % st.avg, expected="under %d ms" % limit)
         elif not st.loss:
             f.add("ok", "gateway %s answers in %.1f ms, no loss" % (gw, st.avg), code="GATEWAY_OK", observed="%.1f ms" % st.avg)
-    elif n and n["mac"] and n["state"] not in ("FAILED", "INCOMPLETE"):
+    elif n and n["mac"] and is_there(gw, iface) is not False:
         f.add("info", "gateway %s (%s) is present but ignores ping, which is common" % (gw, n["mac"]), code="GATEWAY_SILENT")
         f.passed("gateway", "The router is there; it ignores ping")
     else:

@@ -54,6 +54,17 @@ that the tests do not tell.
 **Copy for IT** copies a short summary for an email or a ticket. **Download Report** shows the whole report first, so that
 you can read it before you share it. Private details are replaced, and passwords are never in it.
 
+## 6. Was it down before?
+
+**Monitoring** in the menu shows it, if your administrator turned it on. The first sentence says how the network is now. Below it,
+each line is one part of the network: green is when it worked, red when it did not. Choose the period at the top, from the
+last hour to the last 90 days, and press or point at a red piece to see when it began and how long it lasted.
+
+![Monitoring: uptime, and a timeline of the interruptions](monitoring.jpg)
+
+**See what changed** on the same page compares the network with a time when everything worked, and says in plain words what is
+different now.
+
 ## Good to know
 
 * **The tests run on the NetMedic server, not on your computer.** If the server is fine and your computer is not, the cause is

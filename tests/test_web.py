@@ -302,6 +302,101 @@ class Server(Base):
         self.assertIn("lo", [x["name"] for x in d["links"]])
 
 
+class Watching(Base):
+    """Monitoring from the outside: a real server, a real service that fails and comes back, and somebody who gets the messages."""
+
+    def get(self, path):
+        status, data, _ = self.call("GET", path, cookie=self.cookie)
+        self.assertEqual(status, 200, (path, data))
+        return json.loads(data)
+
+    def post(self, path, body):
+        status, data, _ = self.call("POST", path, body, self.cookie)
+        self.assertIn(status, (200, 201), (path, data))
+        return json.loads(data)
+
+    def wait(self, what, seconds=40):
+        end = time.time() + seconds
+        while time.time() < end:
+            got = what()
+            if got:
+                return got
+            time.sleep(0.3)
+        self.fail("waited %d s; the page shows %s" % (seconds, {k: v for k, v in self.get("/api/monitor?period=1h").items() if k != "periods"}))
+
+    def test_an_outage_across_a_restart(self):
+        import http.server
+        import threading
+        got = []
+
+        class Hook(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                self.send_response(204)
+                self.end_headers()
+
+            def log_message(self, *_):
+                pass
+        hook = http.server.HTTPServer(("127.0.0.1", 0), Hook)
+        threading.Thread(target=hook.serve_forever, daemon=True).start()
+        self.addCleanup(hook.server_close)
+        self.addCleanup(hook.shutdown)
+        ledger = socket.socket()
+        ledger.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        ledger.bind(("127.0.0.1", 0))                                              # reserved, but nobody listens yet: the service is down
+        self.addCleanup(ledger.close)
+        self.assertFalse(self.get("/api/monitor?period=24h")["on"])                # off until somebody turns it on
+        self.assertEqual(self.get("/api/status")["monitor"], {"on": False, "problem": None})
+        key = "service:" + self.post("/api/services", {"name": "Ledger", "type": "tcp", "address": "127.0.0.1", "port": ledger.getsockname()[1]})["id"]
+        self.post("/api/alerts", {"webhook": {"on": True, "url": "http://127.0.0.1:%d/hook" % hook.server_port}})
+        self.post("/api/settings", {"offline": False, "monitor": True, "monitor_interval": 30, "monitor_fail_after": 1, "monitor_recover_after": 1, "internet_targets": ["127.0.0.1"], "monitor_parts": ["internet", "services"], "alert_slow": False})
+        row = lambda: next((t for t in self.get("/api/monitor?period=1h")["targets"] if t["key"] == key and t["status"] == "problem"), None)
+        self.wait(row, 10)
+        home = self.wait(lambda: (lambda d: d if any(c["id"] == "internet" and c["status"] == "healthy" for c in d["cards"]) else None)(self.get("/api/status")), 10)
+        self.assertEqual((home["monitor"]["headline"], home["overall"]), ("Ledger does not answer", "problem"))
+        self.wait(lambda: got)                                                     # one message, about 15 seconds later
+        self.assertEqual((got[0]["title"], got[0]["events"][0]["event"]), ("NetMedic: Ledger does not answer", "problem"))
+        began = self.get("/api/monitor?period=1h")["incidents"][0]["start"]
+        self.quit()                                                                # an update of the container
+        ledger.listen(5)
+        type(self).launch()
+        ended = self.wait(lambda: [i for i in self.get("/api/monitor?period=1h")["incidents"] if i["end"]], 20)
+        self.assertEqual((len(ended), ended[0]["start"], ended[0]["cut"], ended[0]["told"]), (1, began, False, True))
+        self.wait(lambda: len(got) > 1)
+        self.assertEqual([g["events"][0]["event"] for g in got], ["problem", "recovered"])
+        self.assertIn("Ledger works again.", got[1]["text"])
+        shown = next(t for t in self.get("/api/monitor?period=24h")["targets"] if t["key"] == key)
+        self.assertEqual((shown["status"], shown["outages"]), ("healthy", 1))
+        self.assertLess(shown["uptime"], 100)
+        points = self.get("/api/monitor/series?period=1h&target=" + key)["points"]
+        self.assertTrue(points[0]["failed"] and not points[-1]["failed"], points)
+        r = subprocess.run([sys.executable, "-m", "netmedic", "history", "--period", "1h", "--data", self.dir, "--json"], cwd=ROOT, stdout=subprocess.PIPE)
+        self.assertEqual([t["outages"] for t in json.loads(r.stdout)["targets"] if t["name"] == "Ledger"], [1])
+        text = self.call("GET", "/api/monitor/reports/week-now?format=text&download=1", cookie=self.cookie)
+        self.assertIn(b"Ledger", text[1])
+        self.assertIn("NM-WEEK-", text[2].getheader("Content-Disposition"))
+        self.assertIn("default-src 'none'", self.call("GET", "/api/monitor/reports/month-now?format=html", cookie=self.cookie)[2].getheader("Content-Security-Policy"))
+        self.assertEqual(self.call("DELETE", "/api/monitor", None, self.cookie)[0], 200)
+        self.assertEqual(self.get("/api/monitor?period=90d")["incidents"], [])
+        for bad in ("/api/monitor?period=2h", "/api/monitor/series?target=x&period=1h", "/api/monitor/reports/week-2001-01-01", "/api/monitor/reports/week-now?format=exe"):
+            self.assertEqual(self.call("GET", bad, cookie=self.cookie)[0], 400, bad)
+
+    def test_a_baseline_from_saving_to_comparing(self):
+        self.post("/api/settings", {"offline": True})                              # only the local network is measured
+        status, data, _ = self.call("POST", "/api/baselines", {"name": "Test"}, self.cookie)
+        if status == 409:
+            self.assertTrue(json.loads(data)["problems"])
+            b = self.post("/api/baselines", {"name": "Test", "anyway": True})
+            self.assertFalse(b["healthy"])
+            self.assertEqual(self.call("GET", "/api/changes", cookie=self.cookie)[0], 400)    # it is not used by itself
+        else:
+            b = json.loads(data)
+        d = self.get("/api/changes?baseline=" + b["id"])
+        self.assertEqual((d["baseline"]["name"], [c for c in d["changes"] if c["severity"] != "info"]), ("Test", []))
+        self.assertEqual(self.call("DELETE", "/api/baselines/" + b["id"], None, self.cookie)[0], 200)
+        self.assertEqual(self.get("/api/baselines"), [])
+
+
 class Password(unittest.TestCase):
     def test_guessing_is_slowed(self):
         with tempfile.TemporaryDirectory() as d:

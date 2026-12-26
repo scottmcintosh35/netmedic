@@ -63,6 +63,10 @@ export function ago(t, now) {
   return x < 60 ? "just now" : x < 3600 ? Math.floor(x / 60) + " min ago" : x < 86400 ? Math.floor(x / 3600) + " h ago" : Math.floor(x / 86400) + (x < 172800 ? " day ago" : " days ago");
 }
 export const lasted = x => x < 60 ? x.toFixed(x < 10 ? 1 : 0) + " s" : x < 3600 ? Math.floor(x / 60) + " min " + Math.floor(x % 60) + " s" : Math.floor(x / 3600) + " h " + Math.floor(x % 3600 / 60) + " min";
+/** How long something lasted, in words that are short and exact enough: 45 s, 12 min, 3 h 20 min, 2 days 4 h. */
+export const duration = x => x < 60 ? Math.round(x) + " s" : x < 3600 ? Math.round(x / 60) + " min" : x < 86400 ? Math.floor(x / 3600) + " h" + (x % 3600 >= 60 ? " " + Math.floor(x % 3600 / 60) + " min" : "") : plural(Math.floor(x / 86400), "day") + (x % 86400 >= 3600 ? " " + Math.floor(x % 86400 / 3600) + " h" : "");
+/** Availability. It is never rounded up to 100% when something was missing. */
+export const percentText = v => v === null || v === undefined ? "–" : v === 100 ? "100%" : (v > 99.99 ? Math.floor(v * 1000) / 1000 : Math.floor(v * 100) / 100) + "%";
 export const upper = t => t ? t[0].toUpperCase() + t.slice(1) : "";
 export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -83,6 +87,19 @@ export async function copy(text, b) {
   const span = b.querySelector("span") || b, old = b.dataset.label || span.textContent;
   b.dataset.label = old; span.textContent = ok ? "Copied" : "Copying failed"; say(span.textContent);
   setTimeout(() => { span.textContent = old; }, 1800);
+}
+const zoneOf = () => state.me && state.me.settings.timezone ? {timeZone: state.me.settings.timezone} : {};
+/** Labels for a time axis: whole hours or days of the reader's clock. Returns [{t, text}]. */
+export function ticks(start, end, most) {
+  const options = zoneOf(), fmt = new Intl.DateTimeFormat("en-US", {...options, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"});
+  const shift = t => { const p = Object.fromEntries(fmt.formatToParts(new Date(t * 1000)).map(x => [x.type, Number(x.value)])); return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 1000 - Math.floor(t); };
+  const step = [300, 900, 1800, 3600, 10800, 21600, 43200, 86400, 172800, 432000, 864000, 1209600, 2592000].find(x => (end - start) / x <= most) || 5184000, out = [], hour12 = state.me && state.me.settings.time_format;
+  for (let k = Math.ceil((start + shift(start)) / step); ; k++) {
+    let t = k * step - shift(start); t = k * step - shift(t);
+    if (t > end) return out;
+    const d = new Date(t * 1000);
+    if (t >= start) out.push({t, text: step < 86400 ? d.toLocaleTimeString(undefined, {...options, hour: "numeric", minute: "2-digit", ...(hour12 === "12" ? {hour12: true} : hour12 === "24" ? {hourCycle: "h23"} : {})}) : d.toLocaleDateString(undefined, {...options, month: "short", day: "numeric"})});
+  }
 }
 /** Tell screen readers something that others see by itself. */
 export function say(text) { const live = $("live"); live.textContent = ""; setTimeout(() => { live.textContent = text; }, 50); }

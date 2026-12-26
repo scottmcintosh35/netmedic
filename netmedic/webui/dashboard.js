@@ -4,6 +4,7 @@ import {favoritesTable, launch, quickCheck} from "/advanced.js";
 import {ring, trafficChart} from "/charts.js";
 import {explain} from "/help.js";
 import {icon} from "/icons.js";
+import {watchLine} from "/monitor.js";
 import {runsTable, scoreDetails} from "/results.js";
 import {problemCards} from "/simple.js";
 
@@ -14,9 +15,12 @@ export function homePage(main) {
   const error = errorLine(), go = (p, b) => { b.disabled = true; solve(p).catch(e => { error.textContent = e.message; b.disabled = false; }); }, tech = advanced();
   const summary = h("section", {class: "panel summary", "aria-label": "Network health"}, h("p", {class: "dim"}, "Loading…")), cards = h("div", {class: "tiles"}), extra = h("div", {class: "stack"});
   const parts = h("section", null, h("div", {class: "sectionhead"}, h("h2", null, "Status of each part"), h("p", {class: "dim"}, "From the latest tests on this server.")), cards);
-  main.append(h("h1", {class: "offscreen"}, "Home"), banner(state.me.host), error, summary);
-  if (tech) main.append(parts, extra);
-  else main.append(h("section", null, h("div", {class: "sectionhead"}, h("h2", {class: "big"}, "What problem are you experiencing?"), h("p", {class: "dim"}, "Choose the one that fits best.")), problemCards()), parts);
+  // The rest appears together with the status, so that nothing moves under a finger; with a slow connection it does not wait.
+  const rest = h("div", {class: "stack", hidden: true}), show = () => { rest.hidden = false; };
+  setTimeout(show, 1500);
+  main.append(h("h1", {class: "offscreen"}, "Home"), banner(state.me.host), error, summary, rest);
+  if (tech) rest.append(parts, extra);
+  else rest.append(h("section", null, h("div", {class: "sectionhead"}, h("h2", {class: "big"}, "What problem are you experiencing?"), h("p", {class: "dim"}, "Choose the one that fits best.")), problemCards()), parts);
   let detailsOpen = false;
   function draw(d) {
     const last = d.last, run = h("button", {type: "button", class: "primary big", onclick: ev => go({problem: "health"}, ev.currentTarget)}, icon("play", 18), h("span", null, "Run Complete Health Check"));
@@ -29,6 +33,7 @@ export function homePage(main) {
         h("p", null, d.overall === "untested" ? "There is no recent test. Run the complete health check to see how the network is doing." : null, counts && h("span", {class: "counts"}, counts)),
         d.server && h("p", {class: "row nowrap start"}, statusIcon(d.server.status, 18), h("span", null, "On this server: ", d.server.run ? h("a", {href: "#/job/" + d.server.run}, d.server.value) : d.server.value)),
         h("p", {class: "dim"}, last ? `Last completed test: ${when(last.time)} (${ago(last.time, d.now)})` : "No test has been completed yet."),
+        watchLine(d.monitor),
         d.offline && h("p", {class: "dim"}, "Offline mode: only the local network is tested."),
         h("div", {class: "row"}, run, last && last.run && linkButton("View Results", "report", "#/job/" + last.run),
           d.running.map(j => linkButton("Running: " + j.title, "running", "#/job/" + j.id, {class: "button live"})))),
@@ -36,15 +41,15 @@ export function homePage(main) {
     summary.querySelectorAll("button, a, summary").forEach((e, i) => { e.dataset.key = i; if (String(i) === focus) e.focus(); });
     const at = cards.contains(document.activeElement) && document.activeElement.dataset.key;
     cards.replaceChildren(...d.cards.map(c => h("article", {class: "tile " + c.status}, h("div", {class: "tilehead"}, icon(CARD[c.id][0], 22), h("h3", null, c.label), CARD[c.id][1] && explain(CARD[c.id][1])),
-      badge(c.status), h("p", {class: "tilevalue"}, c.value || (c.status === "untested" ? "No recent test" : "")), c.time && h("p", {class: "dim small"}, ago(c.time, d.now), c.run && [" · ", h("a", {href: "#/job/" + c.run, "data-key": c.id, "aria-label": "Details: " + c.label}, "Details")]))));
+      badge(c.status), h("p", {class: "tilevalue"}, c.value || (c.status === "untested" ? "No recent test" : "")), c.time && h("p", {class: "dim small"}, ago(c.time, d.now), c.run && [" · ", h("a", {href: "#/job/" + c.run, "data-key": c.id, "aria-label": "Details: " + c.label}, "Details")], c.watched && [" · ", h("a", {href: "#/monitor", "data-key": c.id, "aria-label": "Monitoring: " + c.label}, "watched")]))));
     if (at) { const a = cards.querySelector(`[data-key="${at}"]`); if (a) a.focus(); }
   }
-  const failed = e => { if (e.status !== 401) { error.textContent = e.message; error.dataset.poll = "1"; } };
+  const failed = e => { show(); if (e.status !== 401) { error.textContent = e.message; error.dataset.poll = "1"; } };
   const stops = [poll(async alive => {
     if (document.querySelector(".popover")) return;
     const d = await api("/api/status");
     if (!alive()) return;
-    draw(d);
+    draw(d); show();
     if (error.dataset.poll) { error.textContent = ""; delete error.dataset.poll; }
   }, 5000, failed)];
   if (tech) stops.push(liveNetwork(extra, error, failed));
