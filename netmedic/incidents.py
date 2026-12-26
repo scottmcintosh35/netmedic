@@ -102,7 +102,8 @@ def state(c):
     return "open" if c["end"] is None else "resolved" if c["resolved"] else "recovered"
 
 
-def _parts(store, c):
+def parts_of(store, c):
+    """What belonged to it. Those of other locations and old ones are stored with the incident."""
     if c["parts"]:
         try:
             return json.loads(c["parts"])
@@ -124,13 +125,20 @@ def elsewhere(store, c, now):
                      *([c["site"], c["part"], (c["end"] or now) + 120, now, c["start"] - 120] + ([c["name"]] if c["part"] == "service" else [])))
 
 
+def where_silent(store, c, names, now):
+    """When a location did not report: what it recorded itself at that time, once it reports again."""
+    if c["part"] != "site":
+        return []
+    return store.all("SELECT id, name, part, start, end FROM cases WHERE site = ? AND planned = 0 AND start <= ? AND ifnull(end, ?) >= ? ORDER BY start LIMIT 10", int(c["root"][5:]), (c["end"] or now) + 300, now, c["start"] - 300)
+
+
 def show(store, c, names, technical, now):
     """One incident for the page. names: {location: name}."""
     head, meaning = plain("down", c["part"], c["name"])
-    parts = _parts(store, c)
+    parts = parts_of(store, c)
     out = {"id": c["id"], "site": c["site"], "site_name": names.get(c["site"]), "title": head, "meaning": meaning, "name": c["name"], "part": c["part"], "start": c["start"], "end": c["end"], "planned": bool(c["planned"]), "cut": bool(c["cut"]),
            "state": state(c), "acked": c["acked"], "resolved": c["resolved"], "repeat": before(store, c), "affected": [{k: p.get(k) for k in (("key", "name", "part", "kind", "start", "end", "detail") if technical else ("name", "part", "kind", "start", "end"))} for p in parts],
-           "elsewhere": [dict(x, site_name=names.get(x["site"])) for x in elsewhere(store, c, now)], "notes": store.one("SELECT count(*) AS n FROM case_note WHERE cid = ?", c["id"])["n"]}
+           "elsewhere": [dict(x, site_name=names.get(x["site"])) for x in elsewhere(store, c, now)], "reported": where_silent(store, c, names, now), "notes": store.one("SELECT count(*) AS n FROM case_note WHERE cid = ?", c["id"])["n"]}
     if technical:
         out.update(acked_by=c["acked_by"], resolved_by=c["resolved_by"], resolution=c["resolution"])
     return out
@@ -200,6 +208,8 @@ def report(d, technical):
         sections.append({"type": "text", "title": "Solution", "text": "%s\n%s, %s" % (d["resolution"], d["resolved_by"], reports.when(d["resolved"]))})
     sections.append({"type": "table", "title": "What was affected", "headers": ["Part", "Failed", "Worked again", "Down for"] + (["Technical reason"] if technical else []),
                      "rows": [[p["name"], reports.when(p["start"]), reports.when(p["end"]) if p["end"] else "not yet", lasting((p["end"] or d["now"]) - p["start"])] + ([p.get("detail") or "-"] if technical else []) for p in d["affected"]]})
+    if d["reported"]:
+        sections.append({"type": "table", "title": "What the location recorded itself", "headers": ["Part", "Failed", "Worked again"], "rows": [[x["name"], reports.when(x["start"]), reports.when(x["end"]) if x["end"] else "not yet"] for x in d["reported"]]})
     if d["elsewhere"]:
         sections.append({"type": "table", "title": "At the same time at other locations", "headers": ["Location", "Part", "Failed", "Worked again"], "rows": [[x["site_name"] or "-", x["name"], reports.when(x["start"]), reports.when(x["end"]) if x["end"] else "not yet"] for x in d["elsewhere"]]})
     if d["note_list"]:

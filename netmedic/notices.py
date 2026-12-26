@@ -144,7 +144,7 @@ def digest_text(monitor, start, end, days):
         lines += ["- and %d more" % (len(cases) - 20)] * (len(cases) > 20) + [""]
     less = [(t, up, lost) for t, up, lost in rows if up < 100]
     if less:
-        lines += ["Available:"] + ["- %s: %s, down for %s" % (t["name"], percent(up), localtime.lasting(lost)) for t, up, lost in less] + (["- everything else: 100%"] if len(less) < len(rows) else []) + [""]
+        lines += ["Available:"] + ["- %s: %s, down for %s" % (t["name"] + (" (its reports)" if t["kind"] == "site" else ""), percent(up), localtime.lasting(lost)) for t, up, lost in less] + (["- everything else: 100%"] if len(less) < len(rows) else []) + [""]
     warnings = store.all("SELECT title FROM warning WHERE ended IS NULL AND dismissed IS NULL ORDER BY first")
     if warnings:
         lines += ["Early warnings:"] + ["- " + w["title"] for w in warnings[:20]] + [""]

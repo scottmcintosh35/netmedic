@@ -19,6 +19,7 @@ from .alerts import Alerts
 from .cmd_link import is_there
 from .core import UserError
 from .early import Early
+from .sites import Sites
 from .parts import BASIC, ORDER, plain
 from .store import Store, StoreError
 
@@ -131,7 +132,7 @@ class Monitor:
         self.basic, self.pool, self.synced, self.cleaned, self.stopping, self.thread = None, None, 0.0, 0.0, False, None
         self.beat, self.tested, self.told = None, None, 0.0       # when the loop last went round, and when a test last ended
         self.on, self.alerts, self.early = False, Alerts(data), Early(self)          # on: the network of this installation is watched
-        self.devices = devices.Devices(self)
+        self.devices, self.sites = devices.Devices(self), Sites(self)
         self.open_store()
 
     def open_store(self):
@@ -194,10 +195,13 @@ class Monitor:
     # --- what to watch ----------------------------------------------------------------------------------
 
     def _wanted(self, s):
-        out = [(key, name, key, icon, None) for key, name, icon in BASIC if key in s["monitor_parts"] and not (s["offline"] and key != "gateway")]
+        out = [("site:%d" % r["id"], r["name"], "site", "site", None) for r in self.store.all("SELECT id, name FROM site")] if self.store else []
+        if not s["monitor"]:
+            return out
+        out += [(key, name, key, icon, None) for key, name, icon in BASIC if key in s["monitor_parts"] and not (s["offline"] and key != "gateway")]
         if "services" in s["monitor_parts"]:
             out += [("service:" + i, x["name"], "service", x["icon"], x) for i, x in profiles.load(self.data).items() if i not in s["monitor_skip"]]
-        if "devices" in s["monitor_parts"] and self.store:
+        if "devices" in s["monitor_parts"]:
             out += [("device:%d" % d["id"], d["name"], "device", d["category"], d) for d in devices.watched(self.store)]
         return out
 
@@ -214,8 +218,8 @@ class Monitor:
         return True
 
     def sync(self, s, now):
-        """Follow the settings and the saved services."""
-        if not s["monitor"]:
+        """Follow the settings, the saved services, the devices and the locations."""
+        if not s["monitor"] and not self.sites.reporting["on"] and not (self.store and self.store.one("SELECT 1 AS x FROM site LIMIT 1")):
             if self.running:
                 for t in list(self.targets.values()):
                     self._drop(t, now, False)
@@ -233,7 +237,7 @@ class Monitor:
             self.basic, self.pool, self.side = self.basic or ThreadPoolExecutor(3), self.pool or ThreadPoolExecutor(8), self.side or ThreadPoolExecutor(3)
             self.problem = None
         for key in set(self.targets) - {w[0] for w in wanted}:
-            self._drop(self.targets[key], now, True)
+            self._drop(self.targets[key], now, s["monitor"] or key.startswith("site:"))
         opened = {(i["target"], i["kind"]): i for i in self.store.all("SELECT * FROM incident WHERE end IS NULL")} if first else {}
         for n, (key, name, kind, icon, what) in enumerate(wanted):
             t = self.targets.get(key)
@@ -274,7 +278,7 @@ class Monitor:
             if not self.running:
                 return 30.0 if not s["monitor"] else 10.0
             for t in self.targets.values():
-                if not t.busy and t.due <= mono:
+                if not t.busy and t.due <= mono and t.kind != "site":
                     t.busy, t.due = True, mono + s["monitor_interval"]
                     (self.basic if t.kind in CHECKS else self.pool).submit(self._test, t)
             self.alerts.tick(self, s, now)
@@ -284,13 +288,14 @@ class Monitor:
             if self.on:
                 self.early.tick(s, now)
                 self.devices.tick(s, now)
+            self.sites.tick(s, now)
             if mono - self.cleaned > 3600 or not self.cleaned:
                 self.cleaned = mono
                 from . import daybook, summaries
                 daybook.make_due(self.store, now)          # before anything old is deleted
                 self.store.clean_up(now, s["monitor_days"], s["monitor_max_mb"], s["report_months"])
                 summaries.make_due(self.store, self.alerts, now)
-            return min([1.0 if self.alerts.waiting else 5.0] + [max(0.05, t.due - mono) for t in self.targets.values() if not t.busy])
+            return min([1.0 if self.alerts.waiting else 5.0] + [max(0.05, t.due - mono) for t in self.targets.values() if not t.busy and t.kind != "site"])
 
     def _test(self, t):
         began = time.time()
@@ -354,9 +359,23 @@ class Monitor:
             elif t.down:
                 t.due = min(t.due, mono + 60)
 
+    def heard(self, t, ok, now, since, words):
+        """Another location: a report arrived, or none has for too long. It is judged by its reports instead of tests."""
+        planned = bool(self.alerts.maintenance(t.key, now))
+        t.last, t.time, t.worked = _result(ok, words), now, True
+        self.store.add(t.id, now, ok, planned=planned, gap=900)
+        if ok and t.down:
+            self._end(t.down, now, False)
+            t.down = None
+        elif not ok and not t.down:
+            t.down = self._begin(t, "down", since, now, words, planned)
+        elif not ok:
+            t.down["seen"] = now
+            self.store.write(("UPDATE incident SET seen = ? WHERE id = ?", (now, t.down["id"])))
+
     def _judge_speed(self, t, r, ok, s, now, planned):
         """Is it slow or lossy, on average over the last tests? One lost packet alone says nothing. A phone may doze: devices are not judged."""
-        if t.kind in ("device", "site"):
+        if t.kind == "device":
             return
         t.window.append((now, r))
         while len(t.window) > s["monitor_slow_after"]:
@@ -400,7 +419,7 @@ class Monitor:
         """The watched parts that traffic to this target has to pass, nearest first."""
         if t.kind == "gateway":
             return []
-        keys = {"internet": ["gateway"], "dns": ["gateway", "internet"]}.get(t.kind)
+        keys = {"internet": ["gateway"], "dns": ["gateway", "internet"], "site": ["gateway", "internet"]}.get(t.kind)
         if keys is None:
             try:
                 ip = ipaddress.ip_address((t.ip or "").split("%")[0])
@@ -440,13 +459,15 @@ class Monitor:
     def names(self):
         """{number: name} of the locations. 0 is this installation; it needs no name while it is the only one."""
         others = {r["id"]: r["name"] for r in self.store.all("SELECT id, name FROM site ORDER BY name COLLATE NOCASE")} if self.store else {}
-        return dict({0: settings.current()["site_name"] or ("This location" if others else None)}, **others)
+        out = {0: settings.current()["site_name"] or ("This location" if others else None)}
+        out.update(others)
+        return out
 
     def overall(self):
         """(status, headline, text) of everything that is watched, for a person without technical knowledge."""
         if not self.on:
             return "untested", "Monitoring is turned off", "NetMedic tests only when somebody starts a test."
-        order = sorted(self.targets.values(), key=lambda t: (ORDER[t.kind], t.name.lower()))
+        order = sorted((t for t in self.targets.values() if t.kind != "site"), key=lambda t: (ORDER[t.kind], t.name.lower()))
         down, slow = [t for t in order if t.down], [t for t in order if t.slow]
         if down:
             head, meaning = plain("down", down[0].kind, down[0].name)
@@ -477,7 +498,7 @@ class Monitor:
             state = {t.id: (t.state(), t.time, (t.down or t.slow or {}).get("start"), t.last) for t in live.values()}
         out.update(since=self.store.oldest(), size=self.store.size())
         spans, found, means = self.store.spans(start, now), self.store.incidents(start, now), self.store.averages(start, now)
-        for t in self.store.all("SELECT * FROM target ORDER BY id"):
+        for t in self.store.all("SELECT * FROM target WHERE kind != 'site' ORDER BY id"):
             if t["id"] not in live and t["id"] not in spans:
                 continue                                   # no longer watched, and nothing in this period
             mine = [i for i in found if i["target"] == t["id"]]

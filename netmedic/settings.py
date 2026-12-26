@@ -19,11 +19,13 @@ EARLY = [("certificates", "Certificates of saved websites that expire soon"), ("
 PARTS = [("gateway", "Router"), ("internet", "Internet"), ("dns", "Name lookup"), ("services", "Saved services"), ("devices", "Important devices")]
 
 GROUPS = [("general", "General"), ("diagnostics", "Diagnostics"), ("limits", "Thresholds"), ("privacy", "Privacy"),
-          ("monitoring", "Monitoring"), ("early", "Early warnings"), ("devices", "Devices"), ("storage", "How long the history is kept"), ("alerts", "When to send a message"),
+          ("monitoring", "Monitoring"), ("early", "Early warnings"), ("devices", "Devices"), ("sites", "Locations"), ("storage", "How long the history is kept"), ("alerts", "When to send a message"),
           ("quiet", "Quiet hours"), ("digest", "Summaries")]
 # (group, key, kind, default, label, help, choices or (lowest, highest))
 SCHEMA = [
     ("general", "site_name", "line", "", "Name of this installation", "For example Main office. It is shown on the pages and in messages.", None),
+    ("general", "site_text", "line", "", "Description", "For example the address of the building. It is shown on the page Locations.", None),
+    ("general", "site_department", "line", "", "Department", "", None),
     ("general", "mode", "choice", "simple", "Interface for new visitors", "Everybody can switch; the browser remembers it.", [("simple", "Simple"), ("advanced", "Advanced")]),
     ("general", "theme", "choice", "system", "Theme for new visitors", "", [("system", "Same as the device"), ("light", "Light"), ("dark", "Dark")]),
     ("general", "timezone", "zone", "", "Time zone", "For example America/Chicago. Empty: each visitor's own time zone; in reports, the server's.", None),
@@ -77,6 +79,7 @@ SCHEMA = [
     ("devices", "device_networks", "networks", [], "Networks that may be scanned for devices", "For example 192.168.1.0/24. Only enter networks that you are responsible for: a scan sends a message to every address in them. At most 4096 addresses in each.", None),
     ("devices", "device_scan", "choice", 0, "Scan them by itself", "", [(0, "Never, only when somebody starts it"), (1, "Every hour"), (6, "Every 6 hours"), (24, "Every day")]),
     ("devices", "device_unknown", "flag", True, "Tell when a scan finds an unknown device", "In the notification center.", None),
+    ("sites", "site_offline_after", "number", 5, "A location counts as offline after so many minutes without a report", "Each location reports once a minute.", (3, 1440)),
     ("storage", "monitor_days", "number", 90, "Keep the history for (days)", "Every single test is kept for 2 days, and quarter-hour values after that.", (7, 1100)),
     ("storage", "monitor_max_mb", "number", 200, "Size of the history at most (MB)", "If it grows larger, the oldest part is deleted.", (10, 5000)),
     ("storage", "report_months", "number", 24, "Keep weekly and monthly reports for (months)", "", (1, 120)),
@@ -85,6 +88,7 @@ SCHEMA = [
     ("alerts", "alert_recovery", "flag", True, "When it works again", "Only for problems that a message was sent about.", None),
     ("alerts", "alert_warnings", "flag", False, "When there is an early warning", "For example, a certificate that expires soon.", None),
     ("alerts", "alert_devices", "flag", False, "When a scan finds an unknown device", "For important devices, you choose in the list of devices.", None),
+    ("alerts", "alert_sites", "flag", True, "When something stops working at another location", "Turn this off if the locations send their own messages.", None),
     ("alerts", "alert_after", "number", 0, "Wait before the first message (minutes)", "Problems that end sooner are recorded, but no message is sent.", (0, 1440)),
     ("alerts", "alert_max", "number", 4, "Messages about the same part per hour at most", "Keeps an unstable connection from filling your inbox.", (1, 60)),
     ("alerts", "alert_remind", "number", 0, "Remind while a problem lasts, every (hours)", "0 sends no reminders.", (0, 168)),

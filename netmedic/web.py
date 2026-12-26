@@ -313,7 +313,7 @@ class App:
 
     def __init__(self, password, data, secure=False):
         self.password = hashlib.sha256(password.encode()).digest()
-        self.data, self.folder, self.secure = data, os.path.join(data, "files"), secure
+        self.data, self.folder, self.secure, self.fingerprint = data, os.path.join(data, "files"), secure, ""         # fingerprint: SHA-256 of the own certificate
         os.makedirs(self.folder, mode=0o700, exist_ok=True)
         os.environ["XDG_STATE_HOME"] = data            # snapshots of the child processes go here too
         os.environ["NETMEDIC_DATA"] = data             # and they read the settings and saved services here
@@ -803,6 +803,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise Reply(429, {"error": "Too many attempts. Try again in %d seconds." % result})
             cookie = "netmedic_session=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d%s" % (result, 7 * 86400, "; Secure" if app.secure else "")
             return self._json({"ok": True}, extra=(("Set-Cookie", cookie),))
+        if self.command == "POST" and path == "/api/sites/report":
+            return endpoints.site_report(self, app)        # another NetMedic: its signature is checked there
         who = app.who(self._token())
         if get and path == "/api/session":                 # the only thing told to strangers: is a name needed to sign in?
             return self._json(app.about(who) if who else {"accounts": bool(app.accounts.all)})
@@ -1162,6 +1164,10 @@ def cmd_web(args):
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(cert, key or None)
         Handler.app = App(password, data, bool(context))
+        if cert:
+            with open(cert, encoding="ascii", errors="replace") as f:
+                first = re.search(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", f.read(), re.S)
+            Handler.app.fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(first.group())).hexdigest() if first else ""
     except OSError as e:
         raise UserError("cannot start: %s" % e)
     try:

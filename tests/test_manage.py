@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
 """Incidents, notifications, early warnings, devices, locations, backups and the calendar, without a network."""
+import hashlib
 import http.server
 import json
 import os
 import re
 import shutil
 import sqlite3
+import ssl
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from netmedic import daybook, devices, early, incidents, journal, localtime, monitoring, notices, profiles, reports, settings, store, summaries  # noqa: E402
+from netmedic import daybook, devices, early, health, incidents, journal, localtime, monitoring, notices, profiles, reports, settings, sites, store, summaries, web  # noqa: E402
 from netmedic.core import UserError  # noqa: E402
 from test_monitor import BAD, GOOD, START, Base  # noqa: E402
 
@@ -833,6 +837,308 @@ class Calendar(Base):
         d = daybook.month(m.store, m.names(), 0, "", self.DAY + 7 * 3600)
         self.assertEqual([(x["date"], x["status"]) for x in d["days"] if x["today"]], [("2027-01-18", "healthy")])
         self.assertEqual(daybook.days(m.store, 0, "2027-01-18", "2027-01-18", self.DAY + 20 * 3600)["2027-01-18"][0], "untested")
+
+
+class Sites(Base):
+    """Two installations: this one, and one in Berlin that reports to it."""
+    config = {"site_name": "Main office", "timezone": "Europe/Berlin"}
+
+    def setUp(self):
+        super().setUp()
+        self.m = self.monitor()
+        self.far_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.far_dir)
+        self.far = monitoring.Monitor(self.far_dir)
+        self.addCleanup(self.close, self.far)
+        self.far.sync(settings.current(), START)
+        self.id = self.m.sites.add({"name": "Berlin", "text": "Third floor", "department": "Sales"}, START)
+        self.m.sites.since = START
+        self.m.sync(settings.current(), START)
+        self.code = sites.read_code(self.m.sites.code(self.id, "https://netmedic.example.com/", "ab" * 32))
+
+    def report(self, now, full=False, change=None, key=None, stamp=None):
+        """Berlin reports; the answer as Berlin would read it, or None if it was refused."""
+        d = sites.describe(self.far, settings.current(), now, full)
+        if change:
+            change(d)
+        body, stamp, key = json.dumps(d).encode(), stamp or str(int(now * 1000)), key or self.code["key"]
+        got = self.m.sites.receive(str(self.id), stamp, sites.sign(key, "report", self.id, stamp, body), body, settings.current(), now)
+        if got:
+            self.assertTrue(sites.genuine(self.code["key"], "answer", self.id, stamp, *got))
+        return got and json.loads(got[0].decode())
+
+    def view(self, now, technical=True):
+        return sites.view(self.m, settings.current(), technical, True, now)
+
+    def berlin(self, now):
+        return next(r for r in self.view(now)["sites"] if r["name"] == "Berlin")
+
+    def tick(self, now):
+        """What the monitoring loop does for locations and notifications."""
+        with self.m.lock:
+            self.m.sites.tick(settings.current(), now)
+            self.m.alerts.tick(self.m, settings.current(), now)
+
+    def test_the_connection_code(self):
+        self.assertEqual((self.code["address"], self.code["id"], self.code["fingerprint"]), ("https://netmedic.example.com", self.id, "ab" * 32))
+        code = self.m.sites.code(self.id, "https://netmedic.example.com", "")
+        self.assertEqual(sites.read_code("  " + code[:30] + "\n" + code[30:])["key"], self.code["key"])
+        for bad in ("", None, 5, code[:-3], code[:50] + ("A" if code[50] != "A" else "B") + code[51:], "NM1-", "NM2-" + code[4:], "x" * 5000):
+            self.assertRaises(UserError, sites.read_code, bad)
+        self.assertRaises(UserError, self.m.sites.code, self.id, "ftp://x", "")
+        self.assertRaises(UserError, self.m.sites.code, self.id, "https://user:pass@x/", "")
+
+    def test_only_genuine_and_new_reports_count(self):
+        now = self.feed(self.far, "internet", "+++")
+        self.assertTrue(self.report(now)["ok"])
+        self.assertIsNone(self.report(now + 60, key="00" * 32))
+        body = json.dumps(sites.describe(self.far, settings.current(), now)).encode()
+        stamp = str(int((now + 60) * 1000))
+        signature = sites.sign(self.code["key"], "report", self.id, stamp, body)
+        receive = lambda site, t, b, sig=signature: self.m.sites.receive(site, t, sig, b, settings.current(), now + 60)
+        for bad in ((str(self.id), stamp, body + b" "), (str(self.id), stamp + "1", body), ("99", stamp, body), ("x", stamp, body), ("", "", b""), (str(self.id), stamp, body, ""), (str(self.id), stamp, body, "sha256=\xe9")):
+            self.assertIsNone(receive(*bad), bad[:2])
+        self.assertTrue(json.loads(receive(str(self.id), stamp, body)[0].decode())["ok"])
+        self.assertIn("arrived before", json.loads(receive(str(self.id), stamp, body)[0].decode())["error"])          # somebody sends it a second time
+        late = self.report(now + 5000, stamp=str(int((now + 100) * 1000)))
+        self.assertIn("clocks of the two servers differ by 1 h", late["error"])
+        old = self.code["key"]
+        self.m.sites.code(self.id, "https://x", "", True)                                  # a new key: the old code is worthless
+        self.assertIsNone(self.report(now + 200, key=old))
+
+    def test_online_degraded_offline_unknown(self):
+        self.assertEqual((self.berlin(START)["status"], self.berlin(START)["words"]), ("unknown", "It has never reported"))
+        for key in ("gateway", "internet"):
+            now = self.feed(self.far, key, "+++++")
+        self.report(now)
+        b = self.berlin(now + 30)
+        self.assertEqual((b["status"], b["score"]["score"], b["stale"], b["seen"]), ("online", 100, False, now))
+        self.assertEqual([(p["name"], p["status"], p["day"], p["ms"]) for p in b["parts"]], [("Router", "healthy", 100.0, 20.0), ("Internet", "healthy", 100.0, 20.0)])
+        now = self.feed(self.far, "internet", "----", now)
+        self.report(now)
+        b = self.berlin(now)
+        self.assertEqual((b["status"], b["words"], b["score"]["score"], [o["title"] for o in b["open"]]), ("degraded", "The internet cannot be reached", 20, ["The internet cannot be reached"]))
+        self.assertTrue(self.berlin(now + 200)["stale"])                                   # still counted as online, but the page says how old it is
+        self.tick(now + 400)
+        b = self.berlin(now + 400)
+        self.assertEqual((b["status"], b["score"]["score"], b["stale"], b["parts"][1]["name"]), ("offline", None, True, "Internet"))
+        self.assertEqual(self.m.overall()[0], "untested")                                  # that Berlin is silent says nothing about this network
+
+    def test_a_silent_location_is_an_outage(self):
+        for key in ("gateway", "internet"):
+            self.feed(self.m, key, "+" * 40)
+        now = self.feed(self.far, "gateway", "+++")
+        self.report(now)
+        self.tick(now + 200)
+        self.assertEqual(self.m.store.all("SELECT * FROM cases"), [])
+        self.tick(now + 310)
+        self.tick(now + 380)
+        c = self.m.store.one("SELECT * FROM cases")
+        self.assertEqual((c["root"], c["name"], c["start"], c["end"]), ("site:%d" % self.id, "Berlin", now, None))
+        n = self.m.store.one("SELECT title, site, severity FROM notice")
+        self.assertEqual(n, {"title": "Berlin does not report any more", "site": self.id, "severity": "problem"})
+        self.feed(self.far, "internet", "+---+++", now)                                    # that is why
+        self.report(now + 700)
+        self.tick(now + 705)
+        rows = self.m.store.all("SELECT title, body FROM notice ORDER BY id")
+        self.assertEqual([r["title"] for r in rows], ["Berlin does not report any more", "Berlin: the internet connection was down for 3 min", "Berlin works again"])
+        self.assertIn("may be why", rows[1]["body"])
+        d = incidents.load(self.m.store, c["id"], self.m.names(), True, now + 710)
+        self.assertEqual(([r["name"] for r in d["reported"]], d["end"]), (["Internet"], now + 700))
+
+    def test_a_start_of_the_main_one_is_no_outage(self):
+        now = self.feed(self.far, "gateway", "+++")
+        self.report(now)
+        self.m.sites.since = now + 8000                                                    # it was switched off for hours
+        self.tick(now + 8060)
+        self.assertEqual(self.m.store.all("SELECT * FROM cases"), [])
+        self.tick(now + 8400)
+        self.assertEqual(self.m.store.one("SELECT count(*) AS n FROM cases")["n"], 1)
+
+    def test_incidents_and_days_of_the_location(self):
+        self.m.alerts.webhook = dict(self.m.alerts.webhook, on=True, url="http://127.0.0.1:9/")
+        now = self.feed(self.far, "gateway", "+++---+++")
+        self.report(now, True)                                                             # before the first report: no news
+        self.assertEqual((self.m.store.one("SELECT count(*) AS n FROM cases WHERE site = ?", self.id)["n"], self.m.store.all("SELECT * FROM notice")), (1, []))
+        now = self.feed(self.far, "gateway", "---", now + 3600)
+        self.report(now)
+        self.report(now + 60)
+        now = self.feed(self.far, "gateway", "+++", now + 120)
+        self.report(now)
+        self.assertEqual([n["title"] for n in self.m.store.all("SELECT title FROM notice ORDER BY id")], ["Berlin: The router does not answer", "Berlin: The router works again"])
+        self.assertEqual([(x["kind"], x["title"]) for x in self.m.store.all("SELECT * FROM message ORDER BY id")], [("problem", "NetMedic: Berlin: The router does not answer"), ("recovered", "NetMedic: Berlin: The router works again")])
+        found = incidents.search(self.m.store, self.m.names(), True, "berlin router")
+        self.assertEqual([(i["site_name"], i["state"]) for i in found["incidents"]], [("Berlin", "recovered")] * 2)
+        self.report(now + 60, True)
+        d = daybook.month(self.m.store, self.m.names(), self.id, "", now)
+        self.assertEqual([x["status"] for x in d["days"] if x["today"]], ["problem"])
+        incidents.change(self.m.store, found["incidents"][0]["id"], "Ann", {"note": "Called them"})
+        self.report(now + 120)                                                             # the next report does not touch what was written here
+        self.assertEqual(incidents.load(self.m.store, found["incidents"][0]["id"], self.m.names(), True)["note_list"][0]["text"], "Called them")
+
+    def test_an_incident_that_became_part_of_another(self):
+        now = self.feed(self.far, "internet", "++---")
+        self.report(now)
+        self.far.store.write(("DELETE FROM cases", ()))
+        self.report(now + 60)
+        self.assertEqual(self.m.store.all("SELECT * FROM cases WHERE site = ?", self.id), [])
+        self.assertEqual(self.m.store.one("SELECT link FROM notice")["link"], "#/incidents")
+
+    def test_one_location_or_several(self):
+        for key in ("gateway", "internet"):
+            self.feed(self.m, key, "+++++")
+        now = self.feed(self.far, "internet", "++---")
+        self.report(now)
+        s = self.view(now)["spread"]
+        self.assertEqual([(x["title"], x["sites"], x["several"]) for x in s], [("The internet cannot be reached", ["Berlin"], False)])
+        self.assertIn("Only Berlin is affected", s[0]["text"])
+        now = self.feed(self.m, "internet", "+++---", now)
+        self.report(now)
+        s = self.view(now)["spread"][0]
+        self.assertEqual((sorted(s["sites"]), s["several"]), (["Berlin", "Main office"], True))
+        self.assertIn("affects 2 of 2 locations", s["text"])
+        case = self.m.store.one("SELECT id FROM cases WHERE site = 0")["id"]
+        self.assertEqual([x["site_name"] for x in incidents.load(self.m.store, case, self.m.names(), False, now)["elsewhere"]], ["Berlin"])
+
+    def test_what_a_report_does_not_contain(self):
+        self.set(monitor_parts=["gateway", "services"])
+        p = profiles.save(self.far_dir, {"name": "Payroll", "type": "website", "address": "https://payroll.internal.example/"})
+        self.far.sync(settings.current(), START)
+        now = self.feed(self.far, "service:" + p["id"], [dict(BAD, words="10.9.8.7 refused the connection")] * 4)
+        text = json.dumps(sites.describe(self.far, settings.current(), now, True))
+        self.assertIn("Payroll", text)
+        for private in ("10.9.8.7", "payroll.internal", "192.0.2.1", "refused"):
+            self.assertNotIn(private, text)
+
+    def test_a_malicious_report_changes_nothing(self):
+        now = self.feed(self.far, "internet", "++---")
+        self.assertTrue(self.report(now)["ok"])
+        before = self.m.store.all("SELECT * FROM cases")
+        one = dict(sites.describe(self.far, settings.current(), now)["incidents"][0])
+        spoil = [lambda d: d.update(format=2), lambda d: d.update(status="great"), lambda d: d.update(headline="x" * 500), lambda d: d.update(parts=[{"key": "x"}]), lambda d: d["parts"][0].update(day=101), lambda d: d["parts"][0].update(ms=float("nan")), lambda d: d["parts"][0].update(part="site"),
+                 lambda d: d.update(incidents=[dict(one, start=now + 99999)]), lambda d: d.update(incidents=[dict(one, id="1; DROP TABLE site")]), lambda d: d.update(incidents=[one, one]), lambda d: d.update(incidents=[one] * 300), lambda d: d.update(incidents=[dict(one, end=one["start"] - 5)]),
+                 lambda d: d.update(incidents=[dict(one, id=1.5)]), lambda d: d.update(days=[{"date": "2027-01-15' --", "status": "healthy"}]), lambda d: d.update(incidents="x"), lambda d: d.update(time=True)]
+        for n, change in enumerate(spoil):
+            self.assertFalse(self.report(now + n + 1, change=change)["ok"], n)
+        self.assertEqual(self.m.store.all("SELECT * FROM cases"), before)
+        self.assertTrue(self.report(now + 100, change=lambda d: d.update(headline="<b>\x00x", extra={"a": 1}))["ok"])
+        self.assertNotIn("extra", self.m.store.one("SELECT report FROM site")["report"])
+
+    def test_without_own_monitoring(self):
+        self.set(monitor=False)
+        self.m.sync(settings.current(), START)
+        self.assertEqual((self.m.running, self.m.on, sorted(self.m.targets)), (True, False, ["site:%d" % self.id]))
+        self.feed(self.far, "gateway", "+++")
+        self.report(START + 200)
+        self.tick(START + 600)
+        self.assertEqual(self.m.store.one("SELECT name FROM cases")["name"], "Berlin")
+        rows = self.view(START + 600)["sites"]
+        self.assertEqual([(r["name"], r["status"]) for r in rows], [("Main office", "unknown"), ("Berlin", "offline")])
+        self.assertIsNone(summaries.collect(self.m.store, "week", START - 86400, START + 86400, START + 700))
+        self.assertIn("Berlin", notices.digest_text(self.m, START, START + 700, 1)[2])
+
+    def test_maintenance_and_who_sees_what(self):
+        now = self.feed(self.far, "gateway", "+++")
+        self.report(now)
+        with mock.patch.object(self.m.alerts, "maintenance", return_value={"name": "Move"}):
+            self.tick(now + 400)
+        self.assertEqual((self.m.store.one("SELECT planned FROM cases")["planned"], self.m.store.all("SELECT * FROM notice")), (1, []))
+        r = self.view(now, False)["sites"][1]
+        self.assertNotIn("version", r)
+
+    def test_removing_a_location(self):
+        now = self.feed(self.far, "internet", "++---")
+        self.report(now, True)
+        self.tick(now + 400)
+        self.m.sites.remove(self.id)
+        self.m.sync(settings.current(), now + 401)
+        for t in ("site", "day", "notice"):
+            self.assertEqual(self.m.store.all("SELECT * FROM " + t), [], t)
+        self.assertEqual([(c["name"], c["end"] is None) for c in self.m.store.all("SELECT * FROM cases")], [("Berlin", False)])
+        self.assertEqual((self.m.names(), self.report(now + 500)), ({0: "Main office"}, None))
+
+    def test_names(self):
+        for bad in ({}, {"name": " "}, {"name": "berlin"}, {"name": "x" * 61}, {"name": "a\nb"}, {"name": "x", "key": "1"}, {"name": 5}):
+            self.assertRaises(UserError, self.m.sites.add, bad, START)
+        self.m.sites.change(self.id, {"name": "Berlin 2"})
+        self.assertEqual(self.m.names()[self.id], "Berlin 2")
+
+    def live(self, tls):
+        """A real server for the main NetMedic, with a certificate that it made itself."""
+        app, context = web.App("a long password", self.dir), None
+        self.addCleanup(self.close, app.monitor)
+        self.close(self.m)
+        app.monitor.sync(settings.current(), time.time())
+        if tls:
+            cert = os.path.join(self.far_dir, "cert.pem")
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=netmedic.test", "-keyout", cert, "-out", cert + ".crt"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(cert + ".crt", cert)
+            with open(cert + ".crt") as f:
+                app.fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(f.read())).hexdigest()
+        handler = type("H", (web.Handler,), {"app": app})
+        server = web.Server(("127.0.0.1", 0), handler, context)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return app, "http%s://127.0.0.1:%d" % ("s" if tls else "", server.server_port)
+
+    @unittest.skipUnless(shutil.which("openssl"), "openssl is not installed")
+    def test_over_a_real_connection_with_tls(self):
+        app, address = self.live(True)
+        now, s, far = time.time(), settings.current(), self.far.sites
+        code = app.monitor.sites.code(self.id, address, app.fingerprint)
+        far.connect({"code": code}, s, now)                                                # its certificate is not from a known authority; the code vouches for it
+        self.assertEqual((far.state()["on"], far.state()["error"], "key" in far.state()), (True, None, False))
+        self.assertEqual(os.stat(far.path).st_mode & 0o777, 0o600)
+        self.assertIsNotNone(app.monitor.store.one("SELECT seen FROM site")["seen"])
+        self.assertEqual(sites.Sites(self.far).reporting, far.reporting)                   # after a restart
+        for change, words in (({"fingerprint": "cd" * 32}, "not the one in the connection code"), ({"fingerprint": ""}, "is not trusted"), ({"key": "00" * 32}, "does not accept")):
+            with self.assertRaises(UserError) as e:
+                far.send(sites.describe(self.far, s, now), s, time.time(), dict(far.reporting, **change))
+            self.assertIn(words, str(e.exception))
+        app.monitor.sites.code(self.id, address, "", True)
+        far._report(s)
+        self.assertIn("Make a new one there", far.error)
+        far.disconnect()
+        self.assertEqual((far.reporting["on"], os.path.exists(far.path)), (False, False))
+
+    def test_plain_http_only_on_purpose(self):
+        app, address = self.live(False)
+        code, s = app.monitor.sites.code(self.id, address, ""), settings.current()
+        with self.assertRaises(UserError) as e:
+            self.far.sites.connect({"code": code}, s, time.time())
+        self.assertIn("could read them", str(e.exception))
+        self.far.sites.connect({"code": code, "plain": True}, s, time.time())
+        self.assertIsNotNone(app.monitor.store.one("SELECT seen FROM site")["seen"])
+        with self.assertRaises(UserError) as e:
+            app.monitor.sites.connect({"code": code, "plain": True}, s, time.time())
+        self.assertIn("was made here", str(e.exception))
+        with mock.patch.object(sites.probe, "lookup", return_value="8.8.8.8"), self.assertRaises(UserError):
+            self.far.sites.send({}, dict(s, offline=True), time.time())
+        fake = http.server.HTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler)
+        self.addCleanup(fake.server_close)
+        threading.Thread(target=fake.handle_request, daemon=True).start()
+        with self.assertRaises(UserError) as e:                                            # somebody else answers at the address
+            self.far.sites.send({}, s, time.time(), dict(self.far.sites.reporting, address="http://127.0.0.1:%d" % fake.server_port))
+        self.assertIn("no NetMedic with the right key", str(e.exception))
+
+
+class Score(unittest.TestCase):
+    def part(self, kind, status="healthy", day=100.0, name="X"):
+        return {"part": kind, "name": name, "status": status, "day": day}
+
+    def test_the_score_of_a_location(self):
+        score = lambda *p: health.watched_score(p, 0)
+        self.assertEqual(score()["score"], None)
+        self.assertEqual((score(self.part("gateway"), self.part("internet"))["score"], score(self.part("gateway", "untested", None))["score"]), (100, None))
+        r = score(self.part("gateway"), self.part("internet", "problem", 90.0))
+        self.assertEqual((r["score"], r["grade"], r["deductions"][-1]["part"]), (20, "poor", "Limit"))
+        self.assertEqual(score(self.part("gateway"), self.part("internet"), self.part("service", "problem"), self.part("service"))["score"], 49)
+        r = score(self.part("gateway"), self.part("internet"), self.part("device", "problem", name="Printer"))
+        self.assertEqual((r["score"], r["deductions"][0]["why"]), (77, "Printer does not answer"))                    # a printer is no reason for a limit
+        r = score(self.part("gateway"), self.part("internet", "healthy", 99.0))
+        self.assertEqual((r["score"], r["deductions"][0]["why"], r["untested"]), (88, "X was available for 99.00% of the last 24 hours", ["Name lookup", "Websites and services", "Important devices"]))
 
 
 class Journal(Base):

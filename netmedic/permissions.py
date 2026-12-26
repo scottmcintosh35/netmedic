@@ -17,9 +17,9 @@ from .settings import write_json
 STANDARD, TECHNICIAN, ADMINISTRATOR = "standard", "technician", "administrator"
 ROLES = [(STANDARD, "Standard user", "Guided tests, saved services, the monitoring page and simple reports. Sees only their own runs and no internal addresses."),
          (TECHNICIAN, "Technician", "Everything above, plus all tools, captures, files, snapshots, known good baselines, incidents, devices, everybody's runs and technician reports."),
-         (ADMINISTRATOR, "Administrator", "Everything above, plus settings, monitoring, alerts, saved services and accounts.")]
+         (ADMINISTRATOR, "Administrator", "Everything above, plus settings, monitoring, alerts, locations, backups, saved services and accounts.")]
 RANK = {r[0]: n for n, r in enumerate(ROLES)}
-NEEDS = {"solve": STANDARD, "read": STANDARD, "tools": TECHNICIAN, "files": TECHNICIAN, "favorites": TECHNICIAN, "all runs": TECHNICIAN, "technical details": TECHNICIAN, "baselines": TECHNICIAN, "incidents": TECHNICIAN, "devices": TECHNICIAN,
+NEEDS = {"solve": STANDARD, "read": STANDARD, "tools": TECHNICIAN, "files": TECHNICIAN, "favorites": TECHNICIAN, "all runs": TECHNICIAN, "technical details": TECHNICIAN, "baselines": TECHNICIAN, "incidents": TECHNICIAN, "devices": TECHNICIAN, "sites": ADMINISTRATOR,
          "settings": ADMINISTRATOR, "services": ADMINISTRATOR, "accounts": ADMINISTRATOR, "history": ADMINISTRATOR, "monitoring": ADMINISTRATOR, "alerts": ADMINISTRATOR}
 ROUNDS = 600000
 MAX_ACCOUNTS = 100

@@ -17,7 +17,7 @@ from .parts import ORDER, plain
 from .store import Store
 
 KINDS = {"week": "Weekly network health report", "month": "Monthly network health report"}
-DELAY = {"gateway": "Delay to the router", "internet": "Delay to the internet", "dns": "Name lookup", "service": "Response of %s"}
+DELAY = {"gateway": "Delay to the router", "internet": "Delay to the internet", "dns": "Name lookup", "service": "Response of %s", "device": "Delay to %s"}
 
 
 def bounds(kind, now, back=0):
@@ -37,7 +37,8 @@ def name_of(kind, start):
 def collect(store, kind, start, end, now):
     """All numbers of one period, or None if nobody watched in it."""
     last = min(end, now)
-    spans, found, means = store.spans(start, last), store.incidents(start, last), store.averages(start, last)
+    own = {t["id"] for t in store.all("SELECT id FROM target WHERE kind != 'site'")}
+    spans, found, means = {k: v for k, v in store.spans(start, last).items() if k in own}, [i for i in store.incidents(start, last) if i["target"] in own], store.averages(start, last)
     if not any(b > a for w, _ in spans.values() for a, b in w):
         return None
     before = (start - (end - start), start)
@@ -50,7 +51,7 @@ def collect(store, kind, start, end, now):
         day = after
     out = []
     downs_of = lambda rows, t, stop: [(i["start"], i["end"] or stop) for i in rows if i["target"] == t and i["kind"] == "down"]
-    for t in store.all("SELECT * FROM target"):
+    for t in store.all("SELECT * FROM target WHERE kind != 'site'"):
         watched, planned = spans.get(t["id"], ([], []))
         downs = downs_of(found, t["id"], last)
         percent, seen, lost = availability(watched, downs)

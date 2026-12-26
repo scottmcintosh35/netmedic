@@ -7,7 +7,7 @@ import re
 import time
 from urllib.parse import unquote
 
-from . import daybook, devices, early, incidents, notices, settings
+from . import daybook, devices, early, incidents, notices, settings, sites
 from .core import UserError
 from .permissions import allowed
 
@@ -162,7 +162,57 @@ def _calendar(c, rest):
     return daybook.one_day(c.store(), c.monitor.names(), site, rest[1:], c.technical, c.now)
 
 
-ROUTES = {"incidents": _incidents, "notices": _notices, "warnings": _warnings, "devices": _devices, "calendar": _calendar}
+def _sites(c, rest):
+    store, s, m, job = c.store(), settings.current(), re.match(r"^/(\d{1,9})$", rest), c.monitor.sites
+    page = lambda: sites.view(c.monitor, settings.current(), c.technical, allowed(c.who["role"], "sites"), time.time())
+    if c.method == "GET" and not rest:
+        return page()
+    c.need("sites")
+    if rest == "/reporting":
+        if c.method == "POST":
+            job.connect(c.body(), s, c.now)
+        elif c.method == "DELETE":
+            job.disconnect()
+        if c.method != "GET":
+            c.monitor.refresh()
+        return job.state()
+    if c.method == "POST" and not rest:
+        r = c.body()
+        sites.make_code(settings.web_url(str(r.get("address", ""))), 1, "00")          # a wrong address must not leave a location without a code
+        key = job.add(r, c.now)
+        c.monitor.refresh()
+        return {"id": key, "code": job.code(key, r["address"], c.app.fingerprint)}
+    if not m:
+        return MISSING
+    key = int(m.group(1))
+    if c.method == "POST":
+        r = c.body()
+        if "renew" in r:
+            return {"id": key, "code": job.code(key, r.get("address"), c.app.fingerprint, True)}
+        job.change(key, r)
+    elif c.method == "DELETE":
+        job.remove(key)
+    else:
+        return MISSING
+    c.monitor.refresh()
+    return page()
+
+
+def site_report(handler, app):
+    """The report of another location. Nobody is signed in here: the signature of the report is what counts."""
+    head, monitor = handler.headers, app.monitor
+    body = handler.rfile.read(handler._body(sites.MAX_REPORT))
+    got = None
+    if monitor.store:
+        site, stamp = head.get("X-Netmedic-Site", ""), head.get("X-Netmedic-Time", "")
+        got = monitor.sites.receive(site, stamp, head.get("X-Netmedic-Signature", ""), body, settings.current(), time.time())
+    if not got:
+        raise handler.reply(401, {"error": "unknown location or wrong key"})
+    handler._head(200, "application/json", len(got[0]), (("X-Netmedic-Signature", got[1]),))
+    handler.wfile.write(got[0])
+
+
+ROUTES = {"incidents": _incidents, "notices": _notices, "warnings": _warnings, "devices": _devices, "calendar": _calendar, "sites": _sites}
 
 
 def route(handler, app, who, path, query):
