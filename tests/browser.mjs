@@ -53,10 +53,11 @@ async function open({width = 1366, height = 900, dark = false, session = true} =
       if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
       return r.result.value;
     },
-    /** Wait until an expression is true in the page. */
+    /** Wait until an expression is true in the page. While only a part of the page has arrived, it may fail; that counts as not yet true. */
     async until(expression, what = expression, seconds = 15) {
-      for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(80)) if (await page.js(`return !!(${expression})`)) return;
-      throw new Error(`waited ${seconds} s for ${what}. The page says: ${(await page.js('return document.body.innerText')).slice(0, 500)}`);
+      let last = "";
+      for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(80)) try { if (await page.js(`return !!(${expression})`)) return; last = ""; } catch (e) { last = ` Last error: ${e.message}`; }
+      throw new Error(`waited ${seconds} s for ${what}.${last} The page says: ${(await page.js('return document.body.innerText')).slice(0, 500)}`);
     },
     go: async hash => { await page.js(`location.hash = ${JSON.stringify("#/" + hash)}; await wait(60)`); },
     /** Click like a person: with the mouse, in the middle of the element. */
