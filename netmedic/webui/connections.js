@@ -41,7 +41,7 @@ export function fieldsForm(d, devices = [], after = {}) {
       if (f.set) box.append(h("label", {class: "plaincheck small"}, drop, "Delete the stored one"));
       read[f.key] = () => drop.checked ? null : e.value; return box;
     }
-    if (f.kind === "pem" || f.kind === "text") { const [e, box] = input(id, f.label, f.value, f.help, {rows: f.kind === "pem" ? 4 : 3, class: f.kind === "pem" ? "mono" : null, placeholder: f.kind === "pem" ? "-----BEGIN CERTIFICATE-----" : ""}); box.classList.add("wide"); read[f.key] = () => e.value.trim(); return box; }
+    if (f.kind === "pem" || f.kind === "text") { const [e, box] = input(id, f.label, f.value, f.help, {rows: f.kind === "pem" ? 4 : 3, class: f.kind === "pem" ? "mono" : null, placeholder: f.kind === "pem" ? "-----BEGIN CERTIFICATE-----" : ""}); if (f.kind === "pem") box.classList.add("wide"); read[f.key] = () => e.value.trim(); return box; }
     if (Array.isArray(f.value)) { const [e, box] = input(id, f.label, f.value.join("\n"), f.help, {rows: 3}); read[f.key] = () => e.value.split(/\n/).map(x => x.trim()).filter(Boolean); return box; }
     const [e, box] = input(id, f.label, f.value, f.help, {type: {number: "number", address: "url", url: "url"}[f.kind] || "text", ...(f.range ? {min: f.range[0], max: f.range[1]} : {}), ...(f.kind === "address" ? {placeholder: "https://"} : {})});
     read[f.key] = () => f.kind === "number" ? e.value === "" ? f.default : Number(e.value) : e.value.trim();

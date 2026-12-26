@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sim_devices as sim  # noqa: E402
 import sim_services  # noqa: E402
-from netmedic import connections, devices, monitoring, ports  # noqa: E402
+from netmedic import connections, devices, monitoring, ports, unify  # noqa: E402
 
 FOLDER, H, D = sys.argv[1], 3600.0, 86400
 
@@ -86,6 +86,36 @@ def zabbix(links, now):
     return z
 
 
+def netbox(links, now):
+    """An inventory that agrees with the network in most places."""
+    n, store = sim_services.NetBox(), links.monitor.store
+    n.named("dcim/regions", "North")
+    n.named("dcim/sites", "Main office", region={"id": 1, "name": "North"}, physical_address="1 Example Road")
+    n.named("dcim/sites", "Warehouse", region={"id": 1, "name": "North"}, physical_address="12 Harbour Street")
+    room, rack = {"id": 1, "name": "Server room"}, {"id": 1, "name": "R1"}
+    n.device("sw-core-1", "192.0.2.2/24", tenant="IT", role="Access switch", model="EX-24P", serial="SN-SW-0001", asset_tag="A-0107", location=room, rack=rack, position=20.0, face={"value": "front", "label": "Front"}, tags=("network",))
+    n.device("srv-files-1", "192.0.2.21/24", tenant="IT", model="SRV-2U", serial="SN-SRV-0021", asset_tag="A-0121", location=room, rack=rack, position=8.0, tags=("backup",))
+    n.device("ups-1", "192.0.2.9/24", tenant="IT", role="UPS", model="UPS 1500", serial="SN-UPS-1", location=room)
+    n.device("srv-app-2", "192.0.2.120/24", tenant="Sales", vm=True)
+    n.device("ap-warehouse", "192.0.2.143/24", site="Warehouse", role="Access point", model="AP-6")
+    n.device("srv-old", "192.0.2.240/24", site="Warehouse", tenant="Shipping", status="decommissioning")
+    n.device("srv-lab-7", "192.0.2.31/24", role="Server", model="SRV-1", site="Warehouse")
+    n.device("Label printer", "192.0.2.131/24", role="Printer", model="PRN-3", tenant="Shipping", site="Warehouse")
+    n.mac("00:00:5e:00:53:03", n.nic(n.device("pc-front-1", "192.0.2.61/24", role="Workstation", model="PC-5", tenant="Accounting"), "nic1"))
+    pc = n.device("Front office PC 2", "192.0.2.162/24", role="Workstation", model="PC-5", tenant="Sales")
+    n.device("pc-visitors", "192.0.2.62/24", role="Workstation", model="PC-5", status="offline")
+    sw = next(x for x in n.tables["dcim/devices"].values() if x["name"] == "sw-core-1")
+    for port, text, far, vlan in (("GigabitEthernet1/0/1", "File server", ("srv-files-1", "eth0"), (20, "Servers")), ("GigabitEthernet1/0/7", "Access point 1st floor", None, (30, "Wireless")), ("TenGigabitEthernet1/1/1", "Uplink", ("rt-main", "sfp1"), None)):
+        n.nic(sw, port, description=text, connected_endpoints=[{"id": 1, "name": far[1], "device": {"id": 99, "name": far[0]}}] if far else None, untagged_vlan={"id": 1, "vid": vlan[0], "name": vlan[1]} if vlan else None)
+    x = links.services["netbox"]
+    x.save({"on": True, "url": n.url, "token": n.READER, "write": True, "write_token": n.WRITER, "every": 15})
+    unify.choose(links, "netbox", "device:%d" % pc["id"], store.one("SELECT id FROM device WHERE name = 'Front office PC 2'")["id"], now)
+    x.run()
+    if x.state()["error"]:
+        raise SystemExit("NetBox: " + x.state()["error"])
+    return n
+
+
 def main():
     now, end = time.time(), time.time() + float(sys.argv[2] if len(sys.argv) > 2 else 3600)
     os.environ["NETMEDIC_DATA"] = FOLDER
@@ -94,6 +124,7 @@ def main():
     switch, ups, _ = snmp_devices(links, now)
     old_traps(links, now, {d["name"]: d["id"] for d in monitor.store.all("SELECT id, name FROM device")})
     z = zabbix(links, now)
+    netbox(links, now)
     links.stop()
     monitor.store.close()
     print("ready", flush=True)

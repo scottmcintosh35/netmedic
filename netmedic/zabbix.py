@@ -11,11 +11,10 @@ import struct
 import time
 import zlib
 
-from . import devices, journal, ldap, unify, zabbix_words
+from . import journal, ldap, unify, zabbix_words
 from .connections import MISSING, Refused, Service, Unsure, host_of, patience, reachable, request, without
 from .core import VERSION, UserError
 from .privacy import safe_note
-from .settings import host_name
 
 LEVELS = [(0, "Not classified"), (1, "Information"), (2, "Warning"), (3, "Average"), (4, "High"), (5, "Disaster")]
 LOOK = ["untested", "untested", "attention", "attention", "problem", "problem"]
@@ -174,7 +173,7 @@ class Zabbix(Service):
             inv = h["inventory"] if isinstance(h.get("inventory"), dict) else {}
             faces = sorted(h.get("interfaces") or [], key=lambda i: (i["main"] != "1", int(i["type"])))
             out.append((h["hostid"], h["name"], {"host": h["host"], "address": next((i["ip"] if i["useip"] == "1" else i["dns"] for i in faces if (i["ip"] if i["useip"] == "1" else i["dns"])), ""), "addresses": sorted({i["ip"] for i in faces if i["ip"]}), "names": sorted({i["dns"] for i in faces if i["dns"]}),
-                                                 "macs": [m for m in (_mac(inv.get("macaddress_a")), _mac(inv.get("macaddress_b"))) if m], "groups": [g["name"] for g in h.get("hostgroups") or h.get("groups") or []], "templates": [t["name"] for t in h.get("parentTemplates") or []],
+                                                 "macs": [m for m in (unify.clean_mac(inv.get("macaddress_a")), unify.clean_mac(inv.get("macaddress_b"))) if m], "groups": [g["name"] for g in h.get("hostgroups") or h.get("groups") or []], "templates": [t["name"] for t in h.get("parentTemplates") or []],
                                                  "off": h["status"] == "1", "maintenance": h["maintenance_status"] == "1", "silent": any(i.get("available") == "2" for i in faces), "text": safe_note(h.get("description") or "")[:500], **{k: safe_note(inv.get(v) or "")[:200] for k, v in (("type", "type"), ("maker", "vendor"), ("model", "model"), ("serial", "serialno_a"), ("asset", "asset_tag"), ("location", "location"), ("os", "os"))}}))
         return out
 
@@ -187,13 +186,13 @@ class Zabbix(Service):
             self.links.db.write(*[("DELETE FROM link WHERE service = 'zabbix' AND ref = ?", (r,)) for r in gone])
         return len(found)
 
+    def thing(self, ref, name, d):
+        """A host as unify.match() and unify.plan() want it."""
+        return {"ref": ref, "name": name, "names": [name, d.get("host")] + d.get("names", []), "addresses": d.get("addresses", []), "macs": d.get("macs", []), "address": d.get("address", ""), "about": ", ".join(d.get("groups", [])), "off": d.get("off", False), "location": d.get("location", ""), "department": "",
+                "category": unify.category(d.get("type"), *(d.get("groups", []) + d.get("templates", []) + [name])), "data": d}
+
     def things(self):
-        """The hosts as unify.match() wants them."""
-        out = []
-        for r in self.links.db.all("SELECT ref, name, data FROM remote WHERE service = 'zabbix' AND kind = 'host' ORDER BY name COLLATE NOCASE"):
-            d = unify.stored_json(r["data"])
-            out.append({"ref": r["ref"], "name": r["name"], "names": [r["name"], d.get("host")] + d.get("names", []), "addresses": d.get("addresses", []), "macs": d.get("macs", []), "data": d})
-        return out
+        return [self.thing(r["ref"], r["name"], unify.stored_json(r["data"])) for r in self.links.db.all("SELECT ref, name, data FROM remote WHERE service = 'zabbix' AND kind = 'host' ORDER BY name COLLATE NOCASE")]
 
     def pair(self, now):
         return unify.join(self.links, "zabbix", self.things(), now)
@@ -207,52 +206,14 @@ class Zabbix(Service):
         """What an import of these host groups would do. Nothing is changed."""
         if not isinstance(groups, list) or not groups or any(not isinstance(g, str) or not re.match(r"^\d{1,20}$", g) for g in groups):
             raise UserError("choose at least one host group")
-        store, now = self.links.monitor.store, time.time()
         found = [h for h in self.hosts({"groupids": groups}) if not (self.set["send"] and h[2]["host"] == self.set["host"])]
-        there = {d["id"]: d for d in store.all("SELECT id, name, address, ip, mac FROM device WHERE state = 'known'")}
-        joined, by_device = unify.linked(self.links, "zabbix")
-        things = [{"ref": ref, "names": [name, d["host"]] + d["names"], "addresses": d["addresses"], "macs": d["macs"]} for ref, name, d in found if ref not in joined]
-        fits, unclear = unify.match(things, [d for k, d in there.items() if k not in by_device])
-        rows = []
-        for ref, name, d in sorted(found, key=lambda h: h[1].lower()):
-            row = {"ref": ref, "name": name[:60], "address": d["address"], "groups": d["groups"], "off": d["off"], "location": d["location"][:60], "category": unify.category(d["type"], *(d["groups"] + d["templates"] + [name]))}
-            if ref in joined:
-                row.update(do="known", device=joined[ref], device_name=there.get(joined[ref], {}).get("name", ""))
-            elif ref in fits:
-                row.update(do="join", device=fits[ref][0], device_name=there[fits[ref][0]]["name"], why=unify.HOW[fits[ref][1]])
-            elif ref in unclear:
-                row.update(do="ask", choices=[[i, there[i]["name"]] for i in unclear[ref]])
-            else:
-                row.update(do="new")
-            rows.append(row)
-        return {"now": now, "rows": rows, "categories": devices.CATEGORIES}
+        return unify.plan(self.links, "zabbix", [self.thing(*h) for h in found])
 
     def bring(self, who, data):
-        """Carry out an import: {"groups", "rows": [{"ref", "device": number to join it with, or None for a new one}], "location", "department"}."""
-        if not isinstance(data, dict) or set(data) - {"groups", "rows", "location", "department"} or not isinstance(data.get("rows"), list) or not data["rows"] or len(data["rows"]) > devices.MAX_DEVICES:
-            raise UserError("choose at least one host")
-        store, now, plan = self.links.monitor.store, time.time(), {r["ref"]: r for r in self.preview(data.get("groups"))["rows"]}
-        out = {"added": 0, "joined": 0, "skipped": []}
-        for r in data["rows"]:
-            if not isinstance(r, dict) or set(r) - {"ref", "device"} or r.get("ref") not in plan or not (r.get("device") is None or isinstance(r["device"], int) and not isinstance(r["device"], bool)):
-                raise UserError("the hosts have changed in the meantime; look at the preview again")
-            p, device = plan[r["ref"]], r.get("device")
-            if p["do"] == "known":
-                continue
-            try:
-                if device is None:
-                    if p["do"] == "join":
-                        raise UserError("it is already in the list as %s" % p["device_name"])
-                    device = devices.save(store, {"name": p["name"], "text": "", "category": p["category"], "address": _address(p["address"]), "location": data.get("location") or p["location"], "department": data.get("department") or ""}, source="zabbix", now=now)
-                    out["added"] += 1
-                else:
-                    if device not in [p.get("device")] + [c[0] for c in p.get("choices", [])]:
-                        raise UserError("the hosts have changed in the meantime; look at the preview again")
-                    out["joined"] += 1
-                unify.choose(self.links, "zabbix", p["ref"], device, now, "import")
-            except UserError as e:
-                out["skipped"].append("%s: %s" % (p["name"], e))
-        self.links.audit("data", "Hosts imported from Zabbix", who, "%d added, %d joined with devices, %d left out" % (out["added"], out["joined"], len(out["skipped"])))
+        """Carry out an import: {"groups", "rows", "location", "department"}. See unify.bring()."""
+        if not isinstance(data, dict) or set(data) - {"groups", "rows", "location", "department"}:
+            raise UserError("bad request")
+        out = unify.bring(self.links, "zabbix", "Zabbix", who, self.preview(data.get("groups"))["rows"], data, time.time())
         self.links.hurry(self)
         return out
 
@@ -541,28 +502,7 @@ class Zabbix(Service):
         if what == "import" and c.method == "POST":
             return self.bring(c.who["name"], c.body(1 << 20))
         if what == "hosts" and c.method == "GET":
-            joined, names = self._people()
-            how = {r["ref"]: r["how"] for r in self.links.db.all("SELECT ref, how FROM link WHERE service = 'zabbix'")}
-            return {"now": c.now, "hosts": [{"ref": t["ref"], "name": t["name"], "address": t["data"].get("address", ""), "groups": t["data"].get("groups", []), "off": t["data"].get("off", False), "link": self.host_link(t["ref"]), "device": joined.get(t["ref"]), "device_name": names.get(joined.get(t["ref"])), "how": unify.HOW.get(how.get(t["ref"]), "") if t["ref"] in joined else "", "apart": t["ref"] in how and t["ref"] not in joined} for t in self.things()]}
+            return {"now": c.now, "rows": unify.pairs(self.links, "zabbix", self.things(), self.host_link)}
         if what == "link" and c.method == "POST":
-            body = c.body()
-            if not isinstance(body, dict) or set(body) != {"ref", "device"} or not isinstance(body["ref"], str) or not (body["device"] is None or isinstance(body["device"], int) and not isinstance(body["device"], bool)) or not self.links.db.one("SELECT 1 AS x FROM remote WHERE service = 'zabbix' AND kind = 'host' AND ref = ?", body["ref"]):
-                raise UserError("that host no longer exists")
-            unify.choose(self.links, "zabbix", body["ref"], body["device"], c.now)
-            return {"ok": True}
+            return unify.pair_by_hand(self.links, "zabbix", c.body(), c.now)
         return MISSING
-
-
-def _address(text):
-    """The address of a host if a device can have it."""
-    try:
-        return host_name(text) if text and unify.plain_ip(text) or text and not re.match(r"^[\d.:]+$", text) else ""
-    except UserError:
-        return ""
-
-
-def _mac(text):
-    try:
-        return devices.clean_mac(text) if text else None
-    except UserError:
-        return None

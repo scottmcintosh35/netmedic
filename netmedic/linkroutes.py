@@ -1,6 +1,7 @@
 """The addresses under /api/ of the connections to other systems, of switch ports and of traps. See endpoints.py for how they are called."""
 import re
 
+from . import netbox
 from . import ports as portpages
 from .connections import MISSING
 from .core import UserError
@@ -117,4 +118,29 @@ def _zabbix(c, rest):
     return MISSING
 
 
-ROUTES = {"connections": _connections, "ports": _ports, "traps": _traps, "zabbix": _zabbix}
+def _netbox(c, rest):
+    """The differences to NetBox. Reading is part of the list of devices, deciding needs a permission of its own."""
+    c.need("devices")
+    c.store()
+    n, m = c.app.links.services["netbox"], re.match(r"^/(?:(export|records)|([0-9a-f]{12}))$", rest)
+    _sure(n.on, "the connection to NetBox is turned off")
+    may = allowed(c.who, "netbox")
+    if c.method == "GET" and (not rest or m and m.group(1) == "export"):
+        kind, state = c.get("kind"), c.get("state", "open")
+        _sure(kind in ("",) + tuple(k for k, _ in netbox.KINDS) and state in ("",) + tuple(k for k, _ in netbox.STAGES))
+        if m:
+            return c.handler.send_file("netbox-differences.csv", "text/csv; charset=utf-8", n.export(q=c.get("q"), kind=kind, state=state).encode())
+        return dict(n.search(c.get("q"), kind, state, c.number("device"), c.number("page", 0, 0, 100000), c.now), may=may)
+    if not m:
+        return MISSING
+    if c.method == "GET" and m.group(1):
+        return n.inventory(c.get("kind", "record"), c.get("q"), c.number("page", 0, 0, 100000), c.now)
+    if c.method == "POST" and m.group(2):
+        c.need("netbox")
+        n.decide(c.who["name"], m.group(2), c.body(), c.now)
+    elif c.method != "GET":
+        return MISSING
+    return n.detail(m.group(2), may)
+
+
+ROUTES = {"connections": _connections, "ports": _ports, "traps": _traps, "zabbix": _zabbix, "netbox": _netbox}

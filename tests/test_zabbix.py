@@ -33,8 +33,10 @@ class Matching(unittest.TestCase):
         self.assertEqual((found, unclear), ({"b": (4, "address")}, {"a": [1, 2]}), "the name decides between two devices with one address")
         found, unclear = unify.match([{"ref": "a", "names": ["One"], "addresses": [], "macs": []}, {"ref": "b", "names": ["One"], "addresses": [], "macs": []}], devices[2:3])
         self.assertEqual((found, unclear), ({}, {"a": [3], "b": [3]}), "two records for one device")
-        found, _ = unify.match([{"ref": "a", "names": ["One"], "addresses": [], "macs": []}, {"ref": "b", "names": ["x"], "addresses": ["192.0.2.7"], "macs": []}], devices[2:3])
-        self.assertEqual(found, {"b": (3, "address")}, "the better reason wins")
+        found, unclear = unify.match([{"ref": "a", "names": ["One"], "addresses": [], "macs": []}, {"ref": "b", "names": ["x"], "addresses": ["192.0.2.7"], "macs": []}], devices[2:3])
+        self.assertEqual((found, unclear), ({}, {"a": [3], "b": [3]}), "the name says one thing and the address another")
+        found, unclear = unify.match([{"ref": "a", "names": ["One"], "addresses": [], "macs": []}, {"ref": "b", "names": ["x"], "addresses": [], "macs": ["00:00:5e:00:53:01"]}], [self.dev(3, "One", mac="00:00:5e:00:53:01")])
+        self.assertEqual((found, unclear), ({"b": (3, "mac")}, {"a": [3]}), "the hardware address decides")
 
     def test_addresses_that_every_machine_has_say_nothing(self):
         found, _ = unify.match([{"ref": "a", "names": ["x"], "addresses": ["127.0.0.1", "0.0.0.0", "::1", ""], "macs": []}], [self.dev(1, "NetMedic", "127.0.0.1")])
@@ -406,10 +408,10 @@ class Pages(Base):
         groups = [g["id"] for g in self.ask("GET", "/api/connections/zabbix/groups")["groups"]]
         self.assertEqual(self.ask("POST", "/api/connections/zabbix/preview", {"groups": groups})["rows"][0]["do"], "new")
         self.assertEqual(self.ask("POST", "/api/connections/zabbix/import", {"groups": groups, "rows": [{"ref": host, "device": None}]})["added"], 1)
-        hosts = self.ask("GET", "/api/connections/zabbix/hosts")["hosts"]
+        hosts = self.ask("GET", "/api/connections/zabbix/hosts")["rows"]
         self.assertEqual((hosts[0]["device_name"], hosts[0]["how"]), ("srv-web-1", "imported"))
         log = {(r["text"], r["name"]) for r in self.ask("GET", "/api/access/log")["events"]}
-        self.assertTrue({("Connection changed", "administrator"), ("Problem acknowledged in Zabbix", "Toni"), ("Hosts imported from Zabbix", "administrator")} <= log, log)
+        self.assertTrue({("Connection changed", "administrator"), ("Problem acknowledged in Zabbix", "Toni"), ("Devices imported from Zabbix", "administrator")} <= log, log)
         for method, path, body, status in (("GET", "/api/zabbix/999", None, 400), ("GET", "/api/zabbix/abc", None, 404), ("POST", "/api/zabbix/" + e, {"close": True}, 400), ("GET", "/api/zabbix?least=9", None, 400), ("GET", "/api/connections/zabbix/nothing", None, 404)):
             self.ask(method, path, body, status=status)
         self.ask("DELETE", "/api/connections/zabbix")

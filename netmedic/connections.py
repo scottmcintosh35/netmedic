@@ -208,7 +208,7 @@ class Service:
     writes = False                                     # can it change anything in the other system?
 
     def __init__(self, links):
-        self.links, self.lock, self.busy, self.damaged = links, threading.RLock(), False, False
+        self.links, self.lock, self.busy, self.again, self.damaged = links, threading.RLock(), False, False, False
         self.path = os.path.join(links.data, self.name + ".json")
         self.load()
 
@@ -301,6 +301,9 @@ class Service:
             self.failed(UserError("internal error: %s" % type(e).__name__), now)
         finally:
             self.busy = False
+            if self.again:                                 # something changed while it was reading
+                self.again = False
+                self.links.db.write(("UPDATE service SET next = NULL WHERE name = ?", (self.name,)))
 
     def failed(self, e, now):
         try:
@@ -386,6 +389,7 @@ class Connections:
 
     def hurry(self, x):
         """Synchronize now instead of at the next time."""
+        x.again = x.busy
         self.db.write(("UPDATE service SET next = NULL WHERE name = ?", (x.name,)))
         self.tick(settings.current(), time.time())
 
@@ -447,11 +451,12 @@ class Connections:
 
 def installed(monitor, data, log=None):
     """The connections that this version knows."""
+    from .netbox import NetBox
     from .ports import Ports
     from .traps import Traps
     from .zabbix import Zabbix
     links = Connections(monitor, data, log)
-    links.services = {x.name: x for x in (Zabbix(links),)}
+    links.services = {x.name: x for x in (Zabbix(links), NetBox(links))}
     links.ports = Ports(links)
     links.traps = Traps(links, links.ports)
     links.parts += [links.ports, links.traps]

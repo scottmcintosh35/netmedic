@@ -69,7 +69,7 @@ export const duration = x => x < 60 ? Math.round(x) + " s" : x < 3600 ? Math.rou
 /** Availability. It is never rounded up to 100% when something was missing. */
 export const percentText = v => v === null || v === undefined ? "–" : v === 100 ? "100%" : (v > 99.99 ? Math.floor(v * 1000) / 1000 : Math.floor(v * 100) / 100) + "%";
 export const upper = t => t ? t[0].toUpperCase() + t.slice(1) : "";
-export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+export const plural = (n, word) => `${n} ${n === 1 ? word : word.replace(/([^aeiou])y$/, "$1ie") + "s"}`;
 
 // --- small pieces that every page uses
 const LABEL = {healthy: "Healthy", attention: "Attention Needed", problem: "Problem Detected", incomplete: "Incomplete", running: "Running", stopped: "Stopped", unable: "Unable to Run", untested: "Not Tested", waiting: "Waiting", done: "Completed", skipped: "Skipped"};
@@ -124,6 +124,8 @@ export function redraw(box, ...kids) {
 }
 /** Is this connection turned on, and may this person see it? */
 export const linked = name => !!state.me && (state.me.links || []).includes(name);
+/** The list of devices, and what other systems know about them. */
+export const deviceTabs = here => linked("netbox") && can("devices") ? h("nav", {class: "tabs", "aria-label": "Devices"}, [["devices", "In the network"], ["netbox", "NetBox"]].map(([page, text]) => h("a", {href: "#/" + page, "aria-current": page === here ? "page" : null}, text))) : null;
 /** The pages about the monitoring belong together. */
 export const monitorTabs = here => h("nav", {class: "tabs", "aria-label": "Monitoring"}, [["monitor", "Now"], ["incidents", "Incidents"], ["warnings", "Early warnings"], ["calendar", "Calendar"], ["changes", "What changed?"], linked("zabbix") && can("technical details") && ["zabbix", "Zabbix"], linked("traps") && can("devices") && ["traps", "Traps"]].filter(x => x && (!state.me || state.me.here || ["incidents", "calendar"].includes(x[0]))).map(([p, t]) => h("a", {href: "#/" + p, "aria-current": p === here ? "page" : null}, t)));
 // Fields of a form: each gives [the element, the element with its label and help].

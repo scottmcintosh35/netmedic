@@ -1,7 +1,8 @@
 // The problems of Zabbix: a list, one problem in plain words with what to do, and the settings page's import of hosts.
-import {ago, api, button, can, choose, duration, errorLine, h, input, linkButton, monitorTabs, pager, plural, poll, queryText, redraw, say, solve, state, statusIcon, table, when} from "/api.js";
+import {ago, api, button, can, choose, duration, errorLine, h, monitorTabs, pager, plural, poll, queryText, redraw, say, solve, state, statusIcon, table, when} from "/api.js";
 import {extend, stateLine} from "/connections.js";
 import {icon} from "/icons.js";
+import {importTable, pairTable} from "/importer.js";
 
 const outside = (href, text) => h("a", {class: "button", href, target: "_blank", rel: "noopener noreferrer"}, icon("arrow", 18), h("span", null, text));
 export const levelBadge = p => h("span", {class: "badge " + (p.end ? "healthy" : p.status === "untested" ? "" : p.status)}, statusIcon(p.end ? "healthy" : p.status, 16), p.level);
@@ -73,7 +74,7 @@ export async function zabbixWidget(box) {
 extend("zabbix", async () => ({
   after: d => ({send: h("div", {class: "stack tight"}, d.send && d.send.on ? h("p", {class: "row nowrap start"}, statusIcon(d.send.error ? "problem" : d.send.worked ? "healthy" : "untested", 18), h("span", null, d.send.error || (d.send.info.waiting ? "Zabbix knows the list and is making the items. The first values follow in a few minutes." : d.send.worked ? `Last sent ${ago(d.send.worked, d.now)}: ${plural(d.send.info.sent, "value")}${d.send.info.refused ? `, ${d.send.info.refused} refused` : ""}` : "Nothing was sent yet"))) : null,
     h("div", {class: "row"}, h("a", {class: "button", href: "/api/connections/zabbix/template", download: "netmedic-zabbix-template.yaml"}, icon("download", 18), h("span", null, "Download the template"))))}),
-  below: async d => d.on ? [importer(), hosts()] : [],
+  below: async d => d.on ? [importer(), pairTable("zabbix", "host", "Which host is which device?")] : [],
 }));
 function importer() {
   const box = h("div"), error = errorLine(), start = button("Choose host groups", "plus", async () => {
@@ -85,20 +86,8 @@ function importer() {
     start.disabled = false;
   });
   async function preview(groups) {
-    const d = await api("/api/connections/zabbix/preview", {body: {groups}}), kinds = Object.fromEntries(d.categories), rows = d.rows.map(r => ({...r, box: h("input", {type: "checkbox", checked: r.do === "new" && !r.off || r.do === "join", disabled: r.do === "known", "aria-label": "Take over " + r.name}), pick: r.do === "ask" ? h("select", {"aria-label": "Which device is " + r.name}, h("option", {value: ""}, "A new device"), r.choices.map(([k, t]) => h("option", {value: k}, t))) : null}));
-    const [location_, fLocation] = input("zi-location", "Location of new devices", "", "Empty: as in the inventory of Zabbix.", {maxLength: 60}), [department, fDepartment] = input("zi-department", "Department of new devices", "", "", {maxLength: 60}), bad = errorLine(), what = r => r.do === "known" ? h("span", null, "Already joined with ", h("a", {href: "#/devices/" + r.device}, r.device_name)) : r.do === "join" ? h("span", null, "Is joined with ", h("a", {href: "#/devices/" + r.device}, r.device_name), h("span", {class: "dim"}, ` (${r.why})`)) : r.do === "ask" ? h("span", null, "More than one device fits: ", r.pick) : "New device";
-    const go = button("Import", "archive", async () => { go.disabled = true; bad.textContent = ""; try { const x = await api("/api/connections/zabbix/import", {body: {groups, location: location_.value.trim(), department: department.value.trim(), rows: rows.filter(r => r.box.checked).map(r => ({ref: r.ref, device: r.do === "join" ? r.device : r.pick && r.pick.value ? Number(r.pick.value) : null}))}}); box.replaceChildren(h("p", {class: "saved", role: "status"}, `Done: ${x.added} added, ${x.joined} joined with devices that were there.`), x.skipped.length ? h("ul", {class: "plainlist"}, x.skipped.map(t => h("li", null, t))) : "", h("div", {class: "row"}, linkButton("Show the devices", "server", "#/devices"))); say("Imported"); } catch (e) { bad.textContent = e.message; go.disabled = false; } }, {class: "primary"});
-    box.replaceChildren(h("h3", {tabIndex: -1}, `Preview: ${plural(rows.length, "host")}`), h("p", {class: "dim"}, "Nothing has been changed yet. Joining changes nothing in the device; it only connects it with the host."), rows.length ? table(["Take over", "Host", "Address", "Kind", "What happens"], rows.map(r => [r.box, h("span", null, h("b", null, r.name), h("span", {class: "dim small"}, h("br"), [r.groups.join(", "), r.off && "turned off in Zabbix"].filter(Boolean).join(" · "))), h("span", {class: "mono"}, r.address || "–"), kinds[r.category], what(r)]), {label: "Hosts"}) : h("p", null, "There are no hosts in these groups."), h("div", {class: "fields"}, fLocation, fDepartment), bad, h("div", {class: "row"}, go, button("Cancel", null, () => box.replaceChildren())));
-    box.querySelector("h3").focus({preventScroll: true});
+    const d = await api("/api/connections/zabbix/preview", {body: {groups}});
+    importTable(box, d, "host", "Empty: as in the inventory of Zabbix.", body => api("/api/connections/zabbix/import", {body: {groups, ...body}}));
   }
   return h("section", {class: "panel"}, h("div", {class: "row spread"}, h("h2", null, "Import hosts"), start), h("p", {class: "dim"}, "Take over hosts of Zabbix into the list of devices. You see first what will happen."), error, box);
-}
-function hosts() {
-  const body = h("div", null, h("p", {class: "dim"}, "Loading…")), error = errorLine();
-  let open = false;
-  async function load() {
-    const [d, all] = await Promise.all([api("/api/connections/zabbix/hosts"), api("/api/devices")]), known = all.devices.filter(x => x.state === "known").map(x => [String(x.id), x.name]);
-    redraw(body, d.hosts.length ? table(["Host", "Address", "Device in NetMedic"], d.hosts.slice(0, 500).map(x => { const e = h("select", {"aria-label": "Device for " + x.name, onchange: async () => { error.textContent = ""; try { await api("/api/connections/zabbix/link", {body: {ref: x.ref, device: e.value ? Number(e.value) : null}}); say("Saved"); await load(); } catch (y) { error.textContent = y.message; } }}, h("option", {value: ""}, "None"), known.map(([k, t]) => h("option", {value: k, selected: k === String(x.device)}, t))); return [h("span", null, h("a", {href: x.link, target: "_blank", rel: "noopener noreferrer"}, x.name), h("span", {class: "dim small"}, h("br"), x.groups.join(", "))), h("span", {class: "mono"}, x.address || "–"), h("div", {class: "stack tight"}, e, x.how && h("span", {class: "dim small"}, x.how))]; }), {label: "Hosts of Zabbix"}) : h("p", null, "None yet."));
-  }
-  return h("details", {class: "panel", ontoggle: ev => { if (ev.currentTarget.open && !open) { open = true; load().catch(e => { error.textContent = e.message; }); } }}, h("summary", null, "Which host is which device?"), h("p", {class: "dim"}, "NetMedic joins them by itself where the hardware address, the address or the name fits exactly one device. You can correct it here."), error, body);
 }

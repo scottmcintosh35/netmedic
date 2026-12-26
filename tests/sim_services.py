@@ -215,3 +215,157 @@ class Zabbix(Site):
 
     def api_history_push(self, p, _):
         return {"response": "success", "data": [{"error": why} if why else {"itemid": "1"} for why in (self.take(v) for v in p)]}
+
+
+class NetBox(Site):
+    """The API of NetBox. Every entry is kept as NetBox answers it."""
+    READER, WRITER = "nbt_testreader01.test-token-netbox-reader", "nbt_testwriter01.test-token-netbox-writer"
+    STATUS = {"active": "Active", "offline": "Offline", "planned": "Planned", "staged": "Staged", "failed": "Failed", "inventory": "Inventory", "decommissioning": "Decommissioning"}
+
+    def __init__(self, version="4.7.8", port=0):
+        self.version, self.next, self.unreadable, self.stamp, self.messages = version, 0, set(), 0, []
+        self.tables = {k: {} for k in ("dcim/sites", "dcim/regions", "tenancy/tenants", "dcim/device-roles", "dcim/device-types", "dcim/devices", "virtualization/virtual-machines", "dcim/interfaces", "virtualization/interfaces", "ipam/ip-addresses", "ipam/prefixes", "dcim/mac-addresses")}
+        super().__init__(port)
+
+    def put(self, table, **x):
+        self.next += 1
+        self.stamp += 1
+        x.update(id=self.next, last_updated="2026-01-02T03:04:%09.6fZ" % (self.stamp / 1000.0))
+        self.tables[table][self.next] = x
+        return x
+
+    def named(self, table, name, **more):
+        return next((x for x in self.tables[table].values() if x.get("name", x.get("model")) == name), None) or self.put(table, **dict({"model" if table == "dcim/device-types" else "name": name, "slug": re.sub(r"[^a-z0-9]+", "-", name.lower())}, **more))
+
+    @staticmethod
+    def brief(x):
+        return x and {k: x[k] for k in ("id", "name", "model", "slug", "display", "manufacturer", "vid") if k in x}
+
+    def device(self, name, address=None, site="Main office", tenant=None, role="Server", model="SRV-1", maker="Example Networks", vm=False, status="active", tags=(), **more):
+        s = self.named("dcim/sites", site)
+        x = {"name": name, "display": name, "site": self.brief(s), "tenant": self.brief(self.named("tenancy/tenants", tenant)) if tenant else None, "role": self.brief(self.named("dcim/device-roles", role)), "status": {"value": status, "label": self.STATUS[status]}, "serial": "", "primary_ip4": None, "tags": [{"id": 1, "name": t, "slug": t} for t in tags], "description": ""}
+        if vm:
+            x.update(cluster={"id": 1, "name": "Cluster 1"}, vcpus=2.0, memory=4096)
+        else:
+            x.update(device_type=self.brief(self.named("dcim/device-types", model, manufacturer={"id": 1, "name": maker})), location=None, rack=None, position=None, face=None, asset_tag=None)
+        x = self.put("virtualization/virtual-machines" if vm else "dcim/devices", **dict(x, **more))
+        if address:
+            nic = self.nic(x, "eth0", vm)
+            x["primary_ip4"] = {"id": self.address(address, nic, vm)["id"], "address": address}
+        return x
+
+    def nic(self, device, name, vm=False, **more):
+        return self.put("virtualization/interfaces" if vm else "dcim/interfaces", **dict({"virtual_machine" if vm else "device": {"id": device["id"], "name": device["name"]}, "name": name, "label": "", "description": "", "enabled": True, "type": {"value": "1000base-t", "label": "1000BASE-T (1GE)"}, "connected_endpoints": None, "link_peers": [], "untagged_vlan": None, "tagged_vlans": []}, **more))
+
+    def _end(self, kind, n):
+        x = self.tables["virtualization/interfaces" if kind == "virtualization.vminterface" else "dcim/interfaces"].get(n)
+        return x and {k: x[k] for k in ("id", "name", "device", "virtual_machine") if k in x}
+
+    def address(self, address, nic=None, vm=False, vrf=None, role=None, status="active"):
+        kind = "virtualization.vminterface" if vm else "dcim.interface"
+        return self.put("ipam/ip-addresses", address=address, vrf={"id": 1, "name": vrf} if vrf else None, status={"value": status, "label": status.title()}, role={"value": role, "label": role.upper()} if role else None, assigned_object_type=kind if nic else None, assigned_object_id=nic["id"] if nic else None,
+                        assigned_object=self._end(kind, nic["id"]) if nic else None, dns_name="", description="")
+
+    def mac(self, mac, nic):
+        return self.put("dcim/mac-addresses", mac_address=mac.upper(), assigned_object_type="dcim.interface", assigned_object_id=nic["id"], assigned_object=self._end("dcim.interface", nic["id"]))
+
+    # --- the API
+
+    def answer(self, method, path, query, headers, body):
+        if not path.startswith("/api/"):
+            return 404, b"<html>Not found</html>", {"Content-Type": "text/html"}
+        if not path.endswith("/"):
+            return 301, None, {"Location": path + "/"}
+        token = (headers.get("Authorization") or "").replace("Bearer ", "")
+        if token not in (self.READER, self.WRITER):
+            return 403, {"detail": "Invalid v2 token" if token else "Authentication credentials were not provided."}, {}
+        m = re.match(r"^/api/([a-z-]+/[a-z-]+|status)/(?:(\d+)/)?$", path)
+        if m and m.group(1) == "status":
+            return 200, {"netbox-version": self.version, "plugins": {}}, {}
+        if not m or m.group(1) not in self.tables:
+            return 404, {"detail": "Not found."}, {}
+        name, table = m.group(1), self.tables[m.group(1)]
+        if name in self.unreadable or method != "GET" and token != self.WRITER:
+            return 403, {"detail": "You do not have permission to perform this action."}, {}
+        if method == "DELETE":
+            raise AssertionError("NetMedic must never delete anything in NetBox")
+        if m.group(2):
+            x = table.get(int(m.group(2)))
+            if not x:
+                return 404, {"detail": "No object matches the given query."}, {}
+            if method == "PATCH":
+                if headers.get("If-Match") and headers["If-Match"] != self.etag(x):
+                    return 412, {"detail": "Precondition failed."}, {}
+                bad = self.change(name, x, json.loads(body.decode()))
+                if bad:
+                    return 400, bad, {}
+            return 200, x, {"ETag": self.etag(x)}
+        if method == "POST":
+            x = self.put(name)
+            bad = self.change(name, x, json.loads(body.decode()), True)
+            if bad:
+                del table[x["id"]]
+                return 400, bad, {}
+            return 201, x, {}
+        return 200, self.listed(name, table, query), {}
+
+    def listed(self, name, table, query):
+        rows = list(table.values())
+        for key, want in query.items():
+            ids = {int(v) for v in want if v.isdigit()}
+            if key in ("site_id", "tenant_id", "role_id", "device_id", "virtual_machine_id"):
+                rows = [x for x in rows if (x.get(key[:-3]) or {}).get("id") in ids]
+            elif key == "status":
+                rows = [x for x in rows if x["status"]["value"] in want]
+            elif key == "tag":
+                rows = [x for x in rows if set(want) <= {t["slug"] for t in x["tags"]}]
+            elif key == "name__ie":
+                rows = [x for x in rows if x["name"].lower() == want[0].lower()]
+            elif key == "address":
+                rows = [x for x in rows if x["address"].split("/")[0] == want[0].split("/")[0]]
+            elif key == "contains":
+                rows = [x for x in rows if __import__("ipaddress").ip_address(want[0]) in __import__("ipaddress").ip_network(x["prefix"])]
+        n, at = min(1000, int(query.get("limit", ["50"])[0])), int(query.get("offset", ["0"])[0])
+        out = rows[at:at + n]
+        if "brief" in query:
+            out = [self.brief(x) for x in out]
+        return {"count": len(rows), "next": "http://evil.example.test/?offset=%d" % (at + n) if at + n < len(rows) else None, "previous": None, "results": out}
+
+    @staticmethod
+    def etag(x):
+        return 'W/"%s"' % x["last_updated"]
+
+    def change(self, name, x, body, new=False):
+        """Do what a POST or PATCH asks for. Returns what is wrong with it."""
+        self.messages.append(body.pop("changelog_message", None))
+        links, bad = {"site": "dcim/sites", "tenant": "tenancy/tenants", "role": "dcim/device-roles", "device_type": "dcim/device-types", "device": "dcim/devices", "primary_ip4": "ipam/ip-addresses"}, {}
+        if new and name == "dcim/devices":
+            bad = {k: ["This field is required."] for k in ("device_type", "role", "site") if k not in body}
+        if body.get("serial") == "refused":
+            bad["serial"] = ["This serial is not allowed."]
+        for k, v in body.items():
+            if k in links and v is not None and v not in self.tables[links[k]]:
+                bad[k] = ["Related object not found using the provided numeric ID: %s" % v]
+        if "address" in body and any(a["address"].split("/")[0] == body["address"].split("/")[0] and not a.get("vrf") for a in self.tables["ipam/ip-addresses"].values() if a is not x and "address" in a):
+            bad["address"] = ["Duplicate IP address found in global table: %s" % body["address"]]
+        if bad:
+            return bad
+        if new and name == "dcim/devices":
+            x.update(primary_ip4=None, tenant=None, tags=[], serial="", location=None, rack=None, display=body.get("name"))
+        if new and name == "dcim/interfaces":
+            x.update(label="", description="", enabled=True, untagged_vlan=None, tagged_vlans=[], connected_endpoints=None, link_peers=[])
+        for k, v in body.items():
+            if k == "primary_ip4":
+                a = self.tables["ipam/ip-addresses"][v]
+                x[k] = {"id": a["id"], "address": a["address"]}
+            elif k in links and v is not None:
+                x[k] = self.brief(self.tables[links[k]][v])
+            elif k in ("status", "type"):
+                x[k] = {"value": v, "label": self.STATUS.get(v, v)}
+            else:
+                x[k] = v
+        if "assigned_object_id" in body:
+            x["assigned_object"] = self._end(x["assigned_object_type"], x["assigned_object_id"])
+        self.stamp += 1
+        x["last_updated"] = "2026-01-02T03:05:%09.6fZ" % (self.stamp / 1000.0)
+        return None

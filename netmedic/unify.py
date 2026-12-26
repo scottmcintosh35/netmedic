@@ -6,15 +6,17 @@ joined only when it is clear that they mean the same machine. In doubt nothing i
 import ipaddress
 import json
 import re
+import time
 import zlib
 
-from . import profiles, workflows
+from . import devices, profiles, workflows
 from .core import UserError
+from .settings import host_name
 
 HOW = {"mac": "same hardware address", "address": "same address", "name": "same name", "import": "imported", "manual": "chosen by hand"}
 EARLY = 900                                            # seconds by which one program may notice a problem before the other
 # What a role, a group or a template is called, and the category that it means here. The first that fits counts.
-KINDS = [("ups", r"\bups\b|uninterruptible|\bpdu\b"), ("printer", r"print"), ("access_point", r"access.?point|\bwap\b|\baps?\b|wireless|wi-?fi|wlan"), ("switch", r"switch|\bsw\b"), ("router", r"router|firewall|gateway|\bfw\b|\bvpn\b|edge|\bwan\b"),
+KINDS = [("ups", r"\bups\b|uninterruptible|\bpdu\b"), ("printer", r"print|\bprn"), ("access_point", r"access.?point|\bwap\b|\baps?\b|wireless|wi-?fi|wlan"), ("switch", r"switch|\bsw\b"), ("router", r"router|firewall|gateway|\bfw\b|\bvpn\b|edge|\bwan\b"),
          ("camera", r"camera|cctv|\bnvr\b"), ("phone", r"phone|voip|\bsip\b"), ("storage", r"storage|\bnas\b|\bsan\b|synology|qnap|netapp|backup"), ("laptop", r"laptop|notebook"), ("workstation", r"workstation|desktop|\bclients?\b|\bpcs?\b"),
          ("server", r"server|linux|windows|vmware|hypervisor|\bvms?\b|virtual|database|\bhosts?\b")]
 
@@ -77,10 +79,10 @@ def match(things, devices):
     rank, claims = {"mac": 0, "address": 1, "name": 2}, {}
     for ref, (device, why) in found.items():
         claims.setdefault(device, []).append((rank[why], ref))
-    for device, refs in claims.items():                    # two records for one device: the better reason wins, and if there is none, nobody
+    for device, refs in claims.items():                    # two records for one device: only the hardware address is sure enough to decide between them
         refs.sort()
         if len(refs) > 1:
-            for r, ref in refs if refs[0][0] == refs[1][0] else refs[1:]:
+            for r, ref in refs[1:] if refs[0][0] == 0 != refs[1][0] else refs:
                 del found[ref]
                 unclear[ref] = [device]
     return found, unclear
@@ -119,6 +121,88 @@ def linked(links, service):
         return {}, {}
     out = links.db.device_links(service, links.born())
     return out, {d: r for r, d in out.items()}
+
+
+# --- taking records over into the list of devices -----------------------------------------------------------------------------
+
+def plan(links, service, things):
+    """What an import of these records would do; nothing is changed. things: as for match(), with "name", "address", "location", "department", "category" and what else the page shows in "about" and "off"."""
+    store = links.monitor.store
+    there = {d["id"]: d for d in store.all("SELECT id, name, address, ip, mac FROM device WHERE state = 'known'")}
+    joined, by_device = linked(links, service)
+    fits, unclear = match([t for t in things if t["ref"] not in joined], [d for k, d in there.items() if k not in by_device])
+    rows = []
+    for t in sorted(things, key=lambda t: t["name"].lower()):
+        ref = t["ref"]
+        row = {"ref": ref, "name": t["name"][:60], "address": t["address"], "about": t["about"], "off": t["off"], "location": t["location"][:60], "department": t["department"][:60], "category": t["category"]}
+        if ref in joined:
+            row.update(do="known", device=joined[ref], device_name=there.get(joined[ref], {}).get("name", ""))
+        elif ref in fits:
+            row.update(do="join", device=fits[ref][0], device_name=there[fits[ref][0]]["name"], why=HOW[fits[ref][1]])
+        elif ref in unclear:
+            row.update(do="ask", choices=[[i, there[i]["name"]] for i in unclear[ref]])
+        else:
+            row.update(do="new")
+        rows.append(row)
+    return {"now": time.time(), "rows": rows, "categories": devices.CATEGORIES}
+
+
+def bring(links, service, title, who, rows, data, now):
+    """Carry out an import. rows: of plan(); data: {"rows": [{"ref", "device": number to join it with, or None for a new one}], "location", "department"}."""
+    if not isinstance(data.get("rows"), list) or not data["rows"] or len(data["rows"]) > devices.MAX_DEVICES:
+        raise UserError("choose at least one entry")
+    there, out, late = {r["ref"]: r for r in rows}, {"added": 0, "joined": 0, "skipped": []}, "the entries have changed in the meantime; look at the preview again"
+    for r in data["rows"]:
+        if not isinstance(r, dict) or set(r) - {"ref", "device"} or r.get("ref") not in there or not (r.get("device") is None or isinstance(r["device"], int) and not isinstance(r["device"], bool)):
+            raise UserError(late)
+    for r in data["rows"]:
+        p, device = there[r["ref"]], r.get("device")
+        if p["do"] == "known":
+            continue
+        try:
+            if device is None:
+                if p["do"] == "join":
+                    raise UserError("it is already in the list as %s" % p["device_name"])
+                device = devices.save(links.monitor.store, {"name": p["name"], "category": p["category"], "address": usable(p["address"]), "location": data.get("location") or p["location"], "department": data.get("department") or p["department"]}, source=service, now=now)
+                out["added"] += 1
+            else:
+                if device not in [p.get("device")] + [c[0] for c in p.get("choices", [])]:
+                    raise UserError(late)
+                out["joined"] += 1
+            choose(links, service, p["ref"], device, now, "import")
+        except UserError as e:
+            out["skipped"].append("%s: %s" % (p["name"], e))
+    links.audit("data", "Devices imported from " + title, who, "%d added, %d joined with devices, %d left out" % (out["added"], out["joined"], len(out["skipped"])))
+    return out
+
+
+def usable(address):
+    """The address of a record if a device can have it, or ""."""
+    try:
+        return host_name(address) if address and plain_ip(address) or address and not re.match(r"^[\d.:]+$", address) else ""
+    except UserError:
+        return ""
+
+
+def clean_mac(text):
+    try:
+        return devices.clean_mac(text) if text else None
+    except UserError:
+        return None
+
+
+def pairs(links, service, things, link):
+    """Every record and the device it is joined with, for the settings."""
+    joined, names = linked(links, service)[0], {d["id"]: d["name"] for d in links.monitor.store.all("SELECT id, name FROM device")}
+    how = {r["ref"]: r["how"] for r in links.db.all("SELECT ref, how FROM link WHERE service = ?", service)}
+    return [{"ref": t["ref"], "name": t["name"], "address": t["address"], "about": t["about"], "off": t["off"], "link": link(t["ref"]), "device": joined.get(t["ref"]), "device_name": names.get(joined.get(t["ref"])), "how": HOW.get(how.get(t["ref"]), "") if t["ref"] in joined else "", "apart": t["ref"] in how and t["ref"] not in joined} for t in things]
+
+
+def pair_by_hand(links, service, body, now):
+    if not isinstance(body, dict) or set(body) != {"ref", "device"} or not isinstance(body["ref"], str) or not (body["device"] is None or isinstance(body["device"], int) and not isinstance(body["device"], bool)) or not links.db.one("SELECT 1 AS x FROM remote WHERE service = ? AND ref = ?", service, body["ref"]):
+        raise UserError("that entry no longer exists")
+    choose(links, service, body["ref"], body["device"], now)
+    return {"ok": True}
 
 
 # --- incidents ----------------------------------------------------------------------------------------------------------------
