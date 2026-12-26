@@ -140,7 +140,7 @@ def clean_window(data):
         raise UserError("enter when the maintenance begins")
     if not isinstance(days, list) or any(isinstance(d, bool) or d not in range(7) for d in days) or out["repeat"] == "weekly" and not days:
         raise UserError("choose at least one day of the week")
-    if not isinstance(targets, list) or len(targets) > 200 or not all(isinstance(t, str) and re.match(r"^(gateway|internet|dns|service:[0-9a-f]{12}|(device|site):\d{1,9})$", t) for t in targets):
+    if not isinstance(targets, list) or len(targets) > 200 or not all(isinstance(t, str) and re.match(r"^(gateway|internet|dns|service:[0-9a-f]{12}|(device|site):\d{1,9}|port:\d{1,9}:\d{1,9})$", t) for t in targets):
         raise UserError("unknown target")
     return dict(out, start=start, minutes=int(minutes), days=sorted(set(days)) if out["repeat"] == "weekly" else [], targets=list(dict.fromkeys(targets)))
 
@@ -401,7 +401,7 @@ class Alerts:
         """Why no message is sent about this open problem yet, or None. Also notes the part that caused it."""
         if self.maintenance(t.key, now):
             return "maintenance"
-        if t.kind == "device" and not t.what["tell"]:
+        if t.kind in ("device", "port") and not t.what["tell"]:
             return "not wanted"
         if self.rests(i, s, now):
             return "quiet"
@@ -470,7 +470,7 @@ class Alerts:
 
     def inbox(self, monitor, open_now, s, now):
         """Enter problems and their end into the notification center: one entry for one cause, and none during maintenance."""
-        where = lambda i: {"site": int(i["key"][5:]) if i["part"] == "site" else 0, "device": int(i["key"][7:]) if i["part"] == "device" else None}
+        where = lambda i: {"site": int(i["key"][5:]) if i["part"] == "site" else 0, "device": int(i["key"].split(":")[1]) if i["part"] in ("device", "port") else None}
         causes = {i["id"]: monitor.blame(t, i, s) for t, i in open_now}
         for t, i in open_now:
             if i["noticed"] or self.maintenance(t.key, now) or any(causes[i["id"]]):        # something else is the cause, or it is too early to tell

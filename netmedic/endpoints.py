@@ -8,13 +8,13 @@ import re
 import time
 from urllib.parse import unquote
 
-from . import backup, daybook, devices, early, incidents, journal, notices, permissions, settings, sites, system, totp, wizard
+from . import backup, daybook, devices, early, incidents, journal, linkroutes, notices, permissions, settings, sites, system, totp, wizard
 from .access import NUMBERS, SECOND
 from .core import UserError
 from .permissions import Names, allowed
 from .reports import when
 
-MISSING = object()
+MISSING = linkroutes.MISSING
 
 
 class Call:
@@ -394,6 +394,7 @@ def _setup(c, rest):
 
 
 ROUTES = {"incidents": _incidents, "notices": _notices, "warnings": _warnings, "devices": _devices, "calendar": _calendar, "sites": _sites, "backup": _backup, "system": _system, "setup": _setup, "access": _access, "me": _me}
+ROUTES.update(linkroutes.ROUTES)
 
 
 def route(handler, app, who, path, query):

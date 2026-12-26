@@ -72,6 +72,11 @@ CREATE TABLE log (id INTEGER PRIMARY KEY, time REAL NOT NULL, last REAL NOT NULL
 DATA_TABLES = ("sample", "slot", "span", "incident", "message", "report", "target", "cases", "case_note", "notice", "notice_read", "warning", "certificate", "port", "speed", "day")
 
 
+def stored(kind):
+    """The kind as it is written into the file: see Store.all."""
+    return "device" if kind == "port" else kind
+
+
 class StoreError(UserError):
     """The history cannot be read or written. Tests go on; the page says what is wrong."""
 
@@ -89,12 +94,15 @@ def explain(e):
     return "The history cannot be used: %s" % text
 
 
-class Store:
+class Database:
+    """One SQLite file of the data folder: opened, checked, brought up to date, read and written."""
+    file, schema, tables, words = "", 1, [], "The file"
+
     def __init__(self, folder, readonly=False):
-        """Open the history, or make it. Raises StoreError; never deletes a file that it cannot read."""
+        """Open the file, or make it. Raises StoreError; never deletes a file that it cannot read."""
         if not sqlite3:
             raise StoreError(MISSING)
-        self.path, self.lock, self.note = os.path.join(folder, FILE), threading.RLock(), None
+        self.path, self.lock, self.note_text = os.path.join(folder, self.file), threading.RLock(), None
         if readonly:
             if not os.path.exists(self.path):
                 raise StoreError("there is no monitoring history in %s" % folder)
@@ -109,7 +117,7 @@ class Store:
             aside = "%s.damaged-%s" % (self.path, time.strftime("%Y%m%d-%H%M%S"))
             os.replace(self.path, aside)
             self._open()
-            self.note = "The history file was damaged. It was kept as %s, and a new one was begun." % os.path.basename(aside)
+            self.note_text = "%s was damaged. It was kept as %s, and a new one was begun." % (self.words, os.path.basename(aside))
 
     def _connect(self, where, uri=False):
         db = sqlite3.connect(where, timeout=10, check_same_thread=False, isolation_level=None, uri=uri)
@@ -126,7 +134,7 @@ class Store:
             version = self._version()
             if not version:
                 self.db.execute("PRAGMA auto_vacuum = INCREMENTAL")
-            if version < SCHEMA:
+            if version < self.schema:
                 self._upgrade(version)
         except (sqlite3.Error, StoreError):
             self.db.close()
@@ -135,47 +143,26 @@ class Store:
     def _upgrade(self, version):
         """Bring an empty file or one of an older version up to date: completely, or not at all."""
         if version:
-            self._keep_copy()
+            self._before_upgrade()
         self.db.execute("BEGIN IMMEDIATE")
         try:
-            for step in TABLES[version:]:
+            for step in self.tables[version:]:
                 for sql in step.split(";\n"):
                     if sql.strip():
                         self.db.execute(sql)
-            if version == 1:
-                self._old_incidents()
-            self.db.execute("PRAGMA user_version = %d" % SCHEMA)
+            self._after_upgrade(version)
+            self.db.execute("PRAGMA user_version = %d" % self.schema)
             self.db.execute("COMMIT")
         except sqlite3.Error:
             if self.db.in_transaction:
                 self.db.execute("ROLLBACK")
             raise
 
-    def _keep_copy(self):
-        """The upgrade cannot lose anything, but only a copy lets somebody return to the version before."""
-        where = os.path.join(os.path.dirname(self.path), OLD_COPY)
-        if os.path.exists(where) or shutil.disk_usage(os.path.dirname(self.path)).free < 2 * os.path.getsize(self.path) + (20 << 20):
-            return
-        try:
-            self.copy(where)
-        except (OSError, sqlite3.Error):
-            if os.path.exists(where):
-                os.unlink(where)
+    def _before_upgrade(self):
+        pass
 
-    def _old_incidents(self):
-        """Interruptions from before there were incidents: each becomes one, together with those that it caused."""
-        rows = [dict(r) for r in self.db.execute("SELECT i.id, i.start, i.end, i.planned, i.cut, i.cause, t.key, t.name, t.kind FROM incident i JOIN target t ON t.id = i.target WHERE i.kind = 'down' ORDER BY i.cause IS NOT NULL, i.start")]
-        roots = []
-        for r in rows:
-            first = next((x for x in roots if r["cause"] == x["key"] and x["start"] - 900 <= r["start"] <= (x["end"] or 9e18) + 900), None)
-            if not first:
-                r["cid"] = self.db.execute("INSERT INTO cases (root, name, part, start, end, planned, cut) VALUES (?, ?, ?, ?, ?, ?, ?)", (r["key"], r["name"], r["kind"], r["start"], r["end"], r["planned"], r["cut"])).lastrowid
-                first = r
-                roots.append(r)
-            else:
-                self.db.execute("UPDATE cases SET start = min(start, ?), end = CASE WHEN end IS NULL OR ? IS NULL THEN NULL ELSE max(end, ?) END WHERE id = ?", (r["start"], r["end"], r["end"], first["cid"]))
-            self.db.execute("UPDATE incident SET cid = ? WHERE id = ?", (first["cid"], r["id"]))
-        self.db.execute("UPDATE incident SET noticed = ifnull(alerted, start), cleared = end WHERE end IS NOT NULL")      # nothing old appears as news
+    def _after_upgrade(self, version):
+        """Inside the transaction, when the new tables are there. version: the one before."""
 
     def copy(self, where):
         """A complete copy of the file, also while it is in use."""
@@ -189,8 +176,8 @@ class Store:
 
     def _version(self):
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version > SCHEMA:
-            raise StoreError("The history was written by a newer version of NetMedic. It is left untouched; update NetMedic to use it.")
+        if version > self.schema:
+            raise StoreError("%s was written by a newer version of NetMedic. It is left untouched; update NetMedic to use it." % self.words)
         return version
 
     def close(self):
@@ -226,13 +213,71 @@ class Store:
             except sqlite3.Error as e:
                 raise StoreError(explain(e))
 
+    def size(self):
+        """Bytes in use, without the free pages that SQLite will fill again."""
+        with self.lock:
+            get = lambda name: self.all("PRAGMA " + name)[0][name]
+            return (get("page_count") - get("freelist_count")) * get("page_size")
+
+
+class Store(Database):
+    """The history of the monitoring."""
+    file, schema, tables, words = FILE, SCHEMA, TABLES, "The history"
+
+    @property
+    def note(self):
+        return self.note_text
+
+    def _before_upgrade(self):
+        self._keep_copy()
+
+    def _after_upgrade(self, version):
+        if version == 1:
+            self._old_incidents()
+
+    def _keep_copy(self):
+        """The upgrade cannot lose anything, but only a copy lets somebody return to the version before."""
+        where = os.path.join(os.path.dirname(self.path), OLD_COPY)
+        if os.path.exists(where) or shutil.disk_usage(os.path.dirname(self.path)).free < 2 * os.path.getsize(self.path) + (20 << 20):
+            return
+        try:
+            self.copy(where)
+        except (OSError, sqlite3.Error):
+            if os.path.exists(where):
+                os.unlink(where)
+
+    def _old_incidents(self):
+        """Interruptions from before there were incidents: each becomes one, together with those that it caused."""
+        rows = [dict(r) for r in self.db.execute("SELECT i.id, i.start, i.end, i.planned, i.cut, i.cause, t.key, t.name, t.kind FROM incident i JOIN target t ON t.id = i.target WHERE i.kind = 'down' ORDER BY i.cause IS NOT NULL, i.start")]
+        roots = []
+        for r in rows:
+            first = next((x for x in roots if r["cause"] == x["key"] and x["start"] - 900 <= r["start"] <= (x["end"] or 9e18) + 900), None)
+            if not first:
+                r["cid"] = self.db.execute("INSERT INTO cases (root, name, part, start, end, planned, cut) VALUES (?, ?, ?, ?, ?, ?, ?)", (r["key"], r["name"], r["kind"], r["start"], r["end"], r["planned"], r["cut"])).lastrowid
+                first = r
+                roots.append(r)
+            else:
+                self.db.execute("UPDATE cases SET start = min(start, ?), end = CASE WHEN end IS NULL OR ? IS NULL THEN NULL ELSE max(end, ?) END WHERE id = ?", (r["start"], r["end"], r["end"], first["cid"]))
+            self.db.execute("UPDATE incident SET cid = ? WHERE id = ?", (first["cid"], r["id"]))
+        self.db.execute("UPDATE incident SET noticed = ifnull(alerted, start), cleared = end WHERE end IS NOT NULL")      # nothing old appears as news
+
+    def all(self, sql, *values):
+        """The ports of switches are written as devices, because version 1.6.0 knows no other kind; their keys tell them apart."""
+        rows = super().all(sql, *values)
+        for r in rows:
+            if str(r.get("key") or r.get("root") or "").startswith("port:"):
+                for field in ("kind", "part"):
+                    if r.get(field) == "device":
+                        r[field] = "port"
+        return rows
+
     # --- what is watched, and what each test found ------------------------------------------------------
 
     def target(self, key, name, kind, icon, now):
         """The number of a target; a new one is added, and one that was watched before goes on."""
         row = self.one("SELECT * FROM target WHERE key = ?", key)
         if not row:
-            return self.write(("INSERT INTO target (key, name, kind, icon, created) VALUES (?, ?, ?, ?, ?)", (key, name, kind, icon, now)))
+            return self.write(("INSERT INTO target (key, name, kind, icon, created) VALUES (?, ?, ?, ?, ?)", (key, name, stored(kind), icon, now)))
         if (row["name"], row["icon"], row["removed"]) != (name, icon, None):
             self.write(("UPDATE target SET name = ?, icon = ?, removed = NULL WHERE id = ?", (name, icon, row["id"])))
         return row["id"]
@@ -291,12 +336,6 @@ class Store:
                                                  "sum(tests) AS tests, sum(failed) AS failed FROM slot WHERE start > ? AND start < ? GROUP BY target", start - SLOT, end)}
 
     # --- size and age ---------------------------------------------------------------------------------------
-
-    def size(self):
-        """Bytes in use, without the free pages that SQLite will fill again."""
-        with self.lock:
-            get = lambda name: self.all("PRAGMA " + name)[0][name]
-            return (get("page_count") - get("freelist_count")) * get("page_size")
 
     def oldest(self):
         return self.one("SELECT min(start) AS t FROM span")["t"]

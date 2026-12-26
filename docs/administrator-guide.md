@@ -15,6 +15,7 @@ For whoever installs NetMedic and looks after it. Installation itself is in the 
 * [Early warnings](#early-warnings)
 * [Baselines and What Changed?](#baselines-and-what-changed)
 * [Devices](#devices)
+* [Connections](#connections)
 * [Several locations](#several-locations)
 * [Notifications](#notifications)
 * [Alerts](#alerts)
@@ -61,9 +62,11 @@ Without the assistant:
 | Health reports, What Changed? | yes, without addresses | yes | yes |
 | Acknowledging incidents, notes, solutions | no | yes | yes |
 | Devices, System Health | no | yes | yes |
+| Problems of Zabbix, inventory of NetBox, ports, traps, tickets | no | yes | yes |
+| Acknowledging in Zabbix, creating tickets and notes in Zoho Desk, if allowed in the settings | no | yes | yes |
 | Saving and deleting baselines | no | yes | yes |
 | All tools, captures, files, snapshots, favorites | no | yes | yes |
-| Settings, monitoring, alerts, saved services, accounts, locations, backups, deleting the history | no | no | yes |
+| Settings, monitoring, alerts, saved services, accounts, locations, backups, deleting the history, connections, corrections in NetBox | no | no | yes |
 
 The server checks this for every request. Simple and Advanced mode only change what is shown; they are not a permission.
 
@@ -286,6 +289,7 @@ need connections of their own.
 | Speed of a network connection of this server | when it runs slower than usual, for example 100 instead of 1000 Mbit/s | read |
 | Transmission errors | when new ones were counted in each of the last three hours | observed |
 | Interruptions that come back | after three in seven days; it says so if most begin at the same time of day | observed |
+| Ports and health of devices, if SNMP is on | errors, too much traffic, a link that keeps changing or got slower, a hot device, a fan, power supply or battery that fails | read or observed |
 | Baseline | when the network differs in an important point from the last known good baseline | read |
 | Speed test, if turned on | when the last two results are less than half of the usual one | observed |
 
@@ -338,7 +342,7 @@ Technicians keep it.
 A device that does not answer ping but is in the same network counts as there if it answers for its hardware address. A device behind a router that does not
 answer ping is "unknown", because silence proves nothing.
 
-There is no connection to NetBox in this version. A CSV export from it can be imported.
+Devices can also come from Zabbix and NetBox, and a switch can show its ports: see [Connections](#connections).
 
 | Setting | Key | Default | |
 |---|---|---|---|
@@ -346,6 +350,11 @@ There is no connection to NetBox in this version. A CSV export from it can be im
 | Networks that may be scanned for devices | `device_networks` | empty | For example 192.168.1.0/24. Only enter networks that you are responsible for: a scan sends a message to every address in them. At most 4096 addresses in each. |
 | Scan them by itself | `device_scan` | Never, only when somebody starts it | Choices: `0`, `1`, `6`, `24`. |
 | Tell when a scan finds an unknown device | `device_unknown` | on | In the notification center. |
+
+## Connections
+
+NetMedic can work together with **Zabbix** (problems, hosts, measurements), **NetBox** (inventory), **Zoho Desk** (tickets), and with switches, UPSs and servers over **SNMP** (ports, health, traps). All of it is optional and off, and each reads only until
+you allow more. How to set it up, what it needs in the other system, and what it can and cannot do is in a guide of its own: **[Connections](connections.md)**.
 
 ## Several locations
 
@@ -426,7 +435,7 @@ name asks for the password again.
 | JSON | see below |
 
 ```json
-{"source": "netmedic", "version": "1.6.0", "host": "server1", "time": 1798761600.0, "title": "NetMedic: The router does not answer", "text": "...",
+{"source": "netmedic", "version": "1.7.0", "host": "server1", "time": 1798761600.0, "title": "NetMedic: The router does not answer", "text": "...",
  "events": [{"event": "problem", "kind": "down", "target": "Router", "part": "gateway", "start": 1798761540.0, "end": null, "also_affected": ["Internet"]}]}
 ```
 
@@ -650,9 +659,9 @@ somebody typed.
 ## Backup and restore
 
 **Settings → Backup.** A backup is one file with everything that people entered: settings, saved services, devices with their maintenance history, locations, maintenance windows,
-baselines, accounts, own roles with the ways to sign in, and favorites. The monitoring history with incidents, notifications and stored runs can be added. Captures, the access log and the main password are never in it.
+baselines, accounts, own roles with the ways to sign in, connections, and favorites. The monitoring history with incidents, notifications and stored runs can be added; tickets, the traffic of ports, traps and the list of changes in other systems belong to it. Captures, the access log and the main password are never in it.
 
-**Passwords are left out** unless you ask for them: those of accounts and their second step, the account for the directory, the secret of single sign-on, the mailbox and the webhook, and the keys of locations. A backup with them must be encrypted.
+**Passwords are left out** unless you ask for them: those of accounts and their second step, the account for the directory, the secret of single sign-on, the mailbox and the webhook, the keys of locations, and the tokens and passwords of connections. A backup with them must be encrypted.
 
 **Encryption** is done by the Python package [cryptography](https://cryptography.io) (scrypt and Fernet), with a password of at least 12 characters. The Docker image contains it. The
 single file needs it on the server, for example `apt install python3-cryptography`; without it everything else works, and encrypted backups say what is missing. An encrypted
@@ -708,6 +717,8 @@ Everything is in the data folder: `/data` in the container (the `data` volume), 
 | `baselines/` | known good baselines |
 | `alerts.json` | mail server, webhook and maintenance windows, **with their password and secret** |
 | `reporting.json` | the main NetMedic that this one reports to, **with the key** |
+| `zabbix.json`, `netbox.json`, `desk.json`, `snmp.json`, `traps.json` | the connections, **with their tokens and passwords**; each only when it is used |
+| `connect.db` | what was read from other systems, tickets, ports with their traffic, traps, and the list of changes (SQLite); only when a connection is used |
 | `setup.json` | whether the setup assistant is done |
 | `backups/` | backups |
 | `files/` | captures, logs and report files |
@@ -718,13 +729,15 @@ deletes it. If `monitor.db` is ever damaged, NetMedic keeps it under another nam
 
 ## Upgrading
 
-From 1.5.0 or any earlier version, nothing has to be converted by hand. Everything that is stored stays where it is.
+From 1.6.0 or any earlier version, nothing has to be converted by hand. Everything that is stored stays where it is.
 
 1. **Portainer**: open the stack, **Pull and redeploy**, turn on **Re-pull image and redeploy**, then **Update**.
    **Compose**: `docker compose pull && docker compose up -d`.
    **Single file**: replace the file, or run `sudo sh install.sh` from the new version, and restart `netmedic web`.
 2. Reload the page in the browser and sign in with the same password as before.
-3. What you turned on before stays on, and everything new that contacts somebody or sends something is off: speed test, scans, scheduled backups, summaries, quiet hours, other locations.
+3. What you turned on before stays on, and everything new that contacts somebody or sends something is off: speed test, scans, scheduled backups, summaries, quiet hours, other locations, connections.
+
+**Coming from 1.6.0**: nothing changes until you turn on a connection. The history keeps its format.
 
 **Coming from 1.5.0**: the history keeps its format, accounts keep their passwords, and everything new for signing in is off. Everybody has to sign in again once, as after every restart.
 
@@ -737,8 +750,11 @@ What you may notice, coming from 1.2.0 or earlier:
 * `netmedic check URL` now tests exactly that page. It ends with exit code 1 when the page is missing or the server reports an error.
 * Runs that an older version showed are not taken over, because it kept them only in memory.
 
+**To go back to 1.6.0**, set `NETMEDIC_VERSION` to `1.6.0`. History, accounts and settings go on. The connections are not used there, and are back when you return, with everything they had stored. Two things to know about backups: 1.6.0 cannot restore a
+backup made by 1.7.0 that contains connections, or devices that came from Zabbix or NetBox. And as long as such devices are in the list, a backup made by 1.6.0 itself cannot be restored in 1.6.0; 1.7.0 can.
+
 **To go back to 1.5.0**, set `NETMEDIC_VERSION` to `1.5.0`. The history goes on. That version knows no own roles, limits, blocks, last days and second steps. So that nobody gets in without them, **accounts with any of these do not work there**, and people of a
-directory or with single sign-on cannot sign in. They are back when you return to 1.6.0, unless you change an account in 1.5.0 meanwhile: that writes the list without them. A backup made by 1.6.0 cannot be restored in 1.5.0.
+directory or with single sign-on cannot sign in. They are back when you return to 1.6.0 or later, unless you change an account in 1.5.0 meanwhile: that writes the list without them. A backup made by 1.6.0 or later cannot be restored in 1.5.0.
 
 **To go back to 1.4.0**: set `NETMEDIC_VERSION` to `1.4.0`. The same holds for accounts, and everything else works except the monitoring history: 1.4.0 says that it was written by a newer version, leaves it alone, and records nothing.
 It is complete again when you return. To record in 1.4.0 meanwhile, stop NetMedic, move `monitor.db` (and `monitor.db-wal`, if there is one) elsewhere, and rename `monitor-before-1.5.0.db` to `monitor.db`; what was recorded since the upgrade is then missing.
@@ -776,11 +792,12 @@ If you save settings in 1.4.0, those that only later versions know are lost. In 
 | Healthy here, but a user has a problem | NetMedic tests from its server. Check the Wi-Fi, cable, VPN program and browser of that user. |
 | Everything on Docker Desktop looks odd | There NetMedic sees Docker's virtual machine. Use a Linux server. |
 | The page looks broken after an upgrade | Reload it without the cache (Ctrl+Shift+R). |
+| Something about Zabbix, NetBox, Zoho Desk, SNMP or traps | See [When something does not work](connections.md#when-something-does-not-work) in the guide for connections. |
 | No live progress behind a proxy | The proxy must not buffer. NetMedic asks for that with `X-Accel-Buffering: no`; also allow long responses. |
 
 ## For developers
 
-Python 3.8 or later and the standard library, nothing else; `cryptography` is optional and only used for encrypted backups. The browser part is plain ES modules without a build step.
+Python 3.8 or later and the standard library, nothing else; `cryptography` is optional, for encrypted backups and encrypted SNMPv3. The browser part is plain ES modules without a build step.
 
 | Module | Job |
 |---|---|
@@ -799,9 +816,14 @@ Python 3.8 or later and the standard library, nothing else; `cryptography` is op
 | `early.py` | early warnings and the speed test |
 | `devices.py`, `sites.py` | device list and scans, other locations and their signed reports |
 | `backup.py`, `journal.py`, `system.py`, `wizard.py` | backups, own errors, System Health, setup assistant |
+| `connections.py`, `linkroutes.py` | what all connections share: settings, secrets, requests, waiting, the list of changes, `connect.db`; their addresses in the web interface |
+| `zabbix.py`, `zabbix_words.py`, `zabbix_template.yaml` | Zabbix, explanations of its problems, the template |
+| `netbox.py`, `desk.py`, `tickettext.py` | NetBox; Zoho Desk, and the words of a ticket |
+| `snmp.py`, `mibs.py`, `ports.py`, `traps.py` | the protocol, what devices report and the profiles of manufacturers, ports with their history, the receiver |
+| `unify.py`, `about.py` | which entries belong to which device, and the page that shows them together |
 | `summaries.py`, `baselines.py`, `localtime.py` | health reports, What Changed?, time zones |
 | `privacy.py`, `reports.py`, `history.py` | removing secrets, reports, stored runs |
 | `web.py`, `endpoints.py` | the server, which runs every test as a separate process; the addresses of the newer pages |
-| `webui/` | the page: `dashboard.js`, `simple.js`, `advanced.js`, `results.js`, `reports.js`, `settings.js`, `monitor.js`, `changes.js`, `watching.js`, `incidents.js`, `calendar.js`, `warnings.js`, `notices.js`, `devices.js`, `sites.js`, `system.js`, `setup.js`, `help.js`, `access.js`, `account.js`, `qr.js` and shared parts |
+| `webui/` | the page: `dashboard.js`, `simple.js`, `advanced.js`, `results.js`, `reports.js`, `settings.js`, `monitor.js`, `changes.js`, `watching.js`, `incidents.js`, `calendar.js`, `warnings.js`, `notices.js`, `devices.js`, `sites.js`, `system.js`, `setup.js`, `help.js`, `access.js`, `account.js`, `qr.js`, `connections.js`, `zabbix.js`, `netbox.js`, `tickets.js`, `ports.js`, `traps.js`, `about.js`, `importer.js` and shared parts |
 
 To add an explanation, add its code to `explanations.py`; a test fails for a code without one.

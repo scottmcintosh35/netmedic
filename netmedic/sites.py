@@ -28,6 +28,7 @@ from .core import VERSION, UserError
 from .parts import ORDER, plain
 from .reports import when
 from .settings import web_url, write_json
+from .store import stored
 
 EVERY, LATE = 60, 180                                  # seconds between two reports; from when on the page calls the values old
 FULL = 3600                                            # how often a report also holds the days and the older incidents
@@ -90,13 +91,13 @@ def describe(monitor, s, now, full=False):
         periods.append({t[0]: (availability(spans.get(t[0], ([], []))[0], downs.get(t[0], []))[0], means.get(t[0], {})) for t in live})
     for key, name, label, kind, state, since in live[:200]:
         mean = periods[0][key][1]
-        parts.append({"key": name, "name": label, "part": kind, "status": state, "since": since, "day": periods[0][key][0], "week": periods[1][key][0], "ms": mean.get("ms") and round(mean["ms"], 2), "loss": mean.get("loss") and round(mean["loss"], 3)})
+        parts.append({"key": name, "name": label, "part": stored(kind), "status": state, "since": since, "day": periods[0][key][0], "week": periods[1][key][0], "ms": mean.get("ms") and round(mean["ms"], 2), "loss": mean.get("loss") and round(mean["loss"], 3)})
     cases = store.all("SELECT * FROM cases WHERE site = 0 AND part != 'site' AND (end IS NULL OR end > ?) ORDER BY end IS NOT NULL, start DESC LIMIT 200", now - 30 * 86400 if full else start)
     out = {"format": 1, "version": VERSION, "time": now, "watching": monitor.on, "status": status, "headline": headline, "text": text, "parts": parts,
            "devices": {k: sum(1 for x in states.values() if x[0] == k) for k in ("online", "offline", "resting", "unknown")},
            "warnings": store.all("SELECT kind, severity, title FROM warning WHERE ended IS NULL AND dismissed IS NULL ORDER BY severity = 'problem' DESC, first DESC LIMIT 20"),
-           "incidents": [{"id": c["id"], "root": c["root"], "name": c["name"], "part": c["part"], "start": c["start"], "end": c["end"], "planned": bool(c["planned"]), "cut": bool(c["cut"]),
-                          "parts": [{k: p[k] for k in ("name", "part", "kind", "start", "end")} for p in incidents.parts_of(store, c)[:30]]} for c in cases]}
+           "incidents": [{"id": c["id"], "root": c["root"], "name": c["name"], "part": stored(c["part"]), "start": c["start"], "end": c["end"], "planned": bool(c["planned"]), "cut": bool(c["cut"]),
+                          "parts": [dict({k: p[k] for k in ("name", "kind", "start", "end")}, part=stored(p["part"])) for p in incidents.parts_of(store, c)[:30]]} for c in cases]}
     if full:
         out["days"] = [dict(data, date=date, status=state) for date, (state, data) in sorted(daybook.days(store, 0, daybook.date_of(now - 40 * 86400), daybook.date_of(now), now).items())]
     return out

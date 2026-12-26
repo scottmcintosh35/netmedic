@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Every page in a real browser: what people click on, five screen widths in both modes, and nothing loaded from outside.
-//   node tests/browser.mjs [WORD in the test name, or !WORD that is not in it]
+//   node tests/browser.mjs [--links] [WORD in the test name, or !WORD that is not in it]
+// --links: the pages of Zabbix, NetBox, Zoho Desk, SNMP and traps instead, against simulated ones (browser_links.mjs).
 // Needs Node 22 and Chrome, Chromium or Edge; no packages. It starts a NetMedic of its own with made-up history on this
 // computer. NETMEDIC_URL uses a running one instead (password in NETMEDIC_PASSWORD), CHROME another browser, and
-// SCREENSHOTS a folder for pictures of the pages.
+// SCREENSHOTS a folder for pictures of the pages. NETMEDIC_SIM is the folder of the data of a running one with --links.
 import {spawn, spawnSync} from "node:child_process";
 import {createHmac} from "node:crypto";
-import {existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from "node:fs";
+import {existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync} from "node:fs";
 import {createServer} from "node:http";
 import {tmpdir} from "node:os";
 import {dirname, join} from "node:path";
@@ -19,17 +20,22 @@ const found = [process.env.CHROME, "google-chrome", "chromium", "chromium-browse
 if (!found) { console.error("no Chrome, Chromium or Edge was found; set CHROME to its path"); process.exit(2); }
 
 // --- the server and the browser -----------------------------------------------------------------------------
-let server, received = [];
+const linked = process.argv[2] === "--links", data = process.env.NETMEDIC_SIM || join(work, "data");
+let server, others, received = [];
 const hook = createServer((q, r) => { let b = ""; q.on("data", x => { b += x; }); q.on("end", () => { received.push(b); r.end(); }); });
 if (own) {
   const env = {...process.env, NETMEDIC_PASSWORD: PASSWORD, PYTHONDONTWRITEBYTECODE: "1"}, seeded = spawnSync("python3", [join(ROOT, "tests/seed_history.py"), join(work, "data")], {env, encoding: "utf8"});
   if (seeded.status) { console.error(seeded.stderr); process.exit(2); }
+  if (linked) {                                              // the simulated systems; they say where Zoho Desk is
+    others = spawn("python3", [join(ROOT, "tests/seed_links.py"), data, "900"], {env, stdio: ["ignore", "pipe", "inherit"]});
+    await new Promise((ok, no) => { let text = ""; others.stdout.on("data", x => { text += x; if (!/^ready$/m.test(text)) return; for (const [, k, v] of text.matchAll(/^(NETMEDIC_\w+)=(.*)$/gm)) env[k] = v; ok(); }); others.on("exit", () => no(new Error("the simulated systems did not start"))); });
+  }
   server = spawn("python3", ["-m", "netmedic", "web", "-p", String(port), "--data", join(work, "data")], {cwd: ROOT, env, stdio: ["ignore", "ignore", "inherit"]});
   await new Promise(r => hook.listen(0, "127.0.0.1", r));
 }
 const browser = spawn(found, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + join(work, "profile"), "--no-first-run", "--no-default-browser-check", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", ...(process.getuid && process.getuid() === 0 ? ["--no-sandbox"] : []), "about:blank"], {stdio: ["ignore", "ignore", "pipe"]});
 const debug = await new Promise((resolve, reject) => { let text = ""; browser.stderr.on("data", x => { text += x; const m = text.match(/DevTools listening on ws:\/\/([^/]+)/); if (m) resolve("http://" + m[1]); }); browser.on("exit", () => reject(new Error("the browser ended: " + text.slice(-400)))); setTimeout(() => reject(new Error("the browser did not start: " + text.slice(-400))), 20000); });
-const finish = async code => { if (server) server.kill(); browser.kill(); hook.close(); await sleep(400); try { rmSync(work, {recursive: true, force: true, maxRetries: 5}); } catch { /* the browser still holds a file */ } process.exit(code); };
+const finish = async code => { for (const x of [server, others]) if (x) x.kill(); browser.kill(); hook.close(); await sleep(400); try { rmSync(work, {recursive: true, force: true, maxRetries: 5}); } catch { /* the browser still holds a file */ } process.exit(code); };
 
 /** A window of its own, with its own cookies. */
 async function open({width = 1366, height = 900, dark = false, session = true} = {}) {
@@ -101,8 +107,10 @@ const k = $$("#top > *").filter(e => e.getClientRects().length).map(e => e.getBo
 for (let i = 1; i < k.length; i++) if (k[i].left < k[i - 1].right - 1 && k[i].top < k[i - 1].bottom - 1) bad.push("the header overlaps");
 const ids = $$("[id]").map(e => e.id), twice = ids.filter((x, i) => ids.indexOf(x) !== i); if (twice.length) bad.push("the same id twice: " + twice.slice(0, 3)); return bad.slice(0, 6);`;
 
+/** Let something happen in the simulated systems. */
+const sim = async (...lines) => { const file = join(data, "sim-commands"); writeFileSync(file + ".new", lines.join("\n")); renameSync(file + ".new", file); for (let i = 0; existsSync(file); i++) { if (i > 80) throw new Error("the simulated systems do not answer"); await sleep(100); } };
 let jobs = [], worst = "";
-const TESTS = {
+const links = linked && await import("./browser_links.mjs"), TESTS = {
   async "a wrong password is refused, the right one opens Home"() {
     const p = await open({session: false});
     await p.fill("#password", "not the password"); await p.click("#login button");
@@ -327,10 +335,11 @@ Object.assign(TESTS, {
   },
 });
 const PAGES = ["", "solve", "solve/website", "solve/printer", "solve/drops", "solve/report", "monitor?period=24h", "monitor?period=90d", "health/month-now", "changes", "runs", "help", "help?q=dns", "settings", "settings/server", "settings/monitoring", "settings/alerts", "settings/services", "settings/accounts", "settings/accounts?show=roles", "settings/accounts?show=directory", "settings/accounts?show=sso", "settings/accounts?show=rules", "settings/accounts?show=sessions", "settings/accounts?show=log", "settings/backup", "settings/system", "incidents", "incidents/3", "notices", "warnings", "calendar", "calendar?day=worst", "devices", "devices/2", "sites", ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => "setup/" + n), "tools", "run/ping", "run/mtu", "files"];
+if (linked) { for (const x of Object.keys(TESTS)) delete TESTS[x]; Object.assign(TESTS, links.default({open, post, must, has, sleep, sim})); }
 for (const [n, width] of WIDTHS.entries()) for (const mode of ["simple", "advanced"]) TESTS[`every page at ${width} pixels, ${mode}${n % 2 ? ", dark" : ""}`] = async () => {
   const p = await open({width, dark: n % 2 === 1}), bad = [];
   await p.js(`localStorage.setItem("mode", "${mode}")`); await p.cmd("Page.reload"); await p.until('$("#shell") && !$("#shell").hidden', "the page");
-  for (const page of [...PAGES, ...jobs.flatMap(j => ["job/" + j]), "report/" + jobs[0]]) {
+  for (const page of linked ? await links.pages(p) : [...PAGES, ...jobs.flatMap(j => ["job/" + j]), "report/" + jobs[0]]) {
     if (mode === "simple" && /^(tools|run|files)/.test(page)) continue;
     await p.go(page.replace("worst", worst)); await p.until('!$("#main").innerText.includes("Loading…") && !$("#main .i-running") && $("#main").innerText.length > 40', page, 25); await sleep(150);
     for (const x of await p.js(LAYOUT)) bad.push(`${page || "home"}: ${x}`);
@@ -341,7 +350,7 @@ for (const [n, width] of WIDTHS.entries()) for (const mode of ["simple", "advanc
 };
 
 // --- running them ------------------------------------------------------------------------------------------------
-const start = Date.now(), word = process.argv[2] || "", names = Object.keys(TESTS).filter(n => word[0] === "!" ? !n.includes(word.slice(1)) : n.includes(word)), failed = [], passed = [];
+const start = Date.now(), word = process.argv[linked ? 3 : 2] || "", names = Object.keys(TESTS).filter(n => word[0] === "!" ? !n.includes(word.slice(1)) : n.includes(word)), failed = [], passed = [];
 async function run(name) {
   const t = Date.now();
   try {
@@ -352,10 +361,12 @@ async function run(name) {
 }
 try {
   for (let i = 0; ; i++) { try { if ((await fetch(URL_ + "/healthz")).ok) break; } catch { /* not yet */ } if (i > 60) throw new Error("the server does not answer"); await sleep(250); }
+  if (!linked) {
   const first = await open(); await post(first, "/api/settings", {monitor: true, internet_targets: ["127.0.0.1"], test_name: "localhost"});
   for (const x of [{problem: "website", target: "http://127.0.0.1:9/old-page?token=abc"}, {problem: "health"}]) jobs.push((await post(first, "/api/solve", x)).data.id);
   worst = await first.js('const d = (await (await fetch("/api/calendar")).json()).days, x = d.filter(x => x.status === "problem").pop() || d.filter(x => x.status).pop(); return x ? x.date : ""');
   jobs.push((await post(first, "/api/jobs", {command: "ping", values: {targets: "127.0.0.1", count: "3"}})).data.id); await first.until(`(await (await fetch("/api/jobs")).json()).filter(j => ${JSON.stringify(jobs)}.includes(j.id)).every(j => j.ended || j.status !== "running")`, "the sample tests", 90); first.close();
+  }
   const wide = names.filter(n => n.startsWith("every page")), flows = names.filter(n => !n.startsWith("every page"));
   for (const n of flows) await run(n);                        // one after the other: they change the settings
   for (let i = 0; i < wide.length; i += 5) await Promise.all(wide.slice(i, i + 5).map(run));

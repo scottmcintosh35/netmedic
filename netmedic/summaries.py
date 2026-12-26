@@ -17,7 +17,7 @@ from .parts import ORDER, plain
 from .store import Store
 
 KINDS = {"week": "Weekly network health report", "month": "Monthly network health report"}
-DELAY = {"gateway": "Delay to the router", "internet": "Delay to the internet", "dns": "Name lookup", "service": "Response of %s", "device": "Delay to %s"}
+DELAY = {"gateway": "Delay to the router", "internet": "Delay to the internet", "dns": "Name lookup", "service": "Response of %s", "device": "Delay to %s", "port": "Delay to %s"}
 
 
 def bounds(kind, now, back=0):

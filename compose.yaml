@@ -20,6 +20,8 @@ services:
     # Only what packet capture and reading the firewall need, and a read-only system.
     cap_drop: [ALL]
     cap_add: [NET_RAW, NET_ADMIN]
+    # Only to receive SNMP traps on their usual port 162. Any port from 1024 on, such as 1162, works without it.
+    # cap_add: [NET_RAW, NET_ADMIN, NET_BIND_SERVICE]
     security_opt: ["no-new-privileges:true"]
     read_only: true
     tmpfs: [/tmp, /run]

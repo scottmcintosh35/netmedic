@@ -17,6 +17,10 @@ import {settingsPage} from "/settings.js";
 import {setupPage} from "/setup.js";
 import {solvePage} from "/simple.js";
 import {sitesPage} from "/sites.js";
+import {trapsPage} from "/traps.js";
+import {netboxPage} from "/netbox.js";
+import {ticketsPage} from "/tickets.js";
+import {zabbixPage} from "/zabbix.js";
 import {warningsPage} from "/warnings.js";
 
 const dark = matchMedia("(prefers-color-scheme: dark)");
@@ -98,7 +102,7 @@ function drawMenu(page) {
     $("nav").replaceChildren(...[["sites", "Locations", "destination"], ["incidents", "Incidents", "pulse"], ["calendar", "Calendar", "history"], ["help", "Help", "help"], ["settings", "Settings", "settings"]].map(([p, text, pic]) => h("a", {href: "#/" + p, class: p === "settings" ? "onlysmall" : null, "aria-current": at === p ? "page" : null}, icon(pic, 20), h("span", null, text))));
     return;
   }
-  const more = [state.me.locations || can("sites") ? ["sites", "Locations", "destination"] : null, can("devices") ? ["devices", "Devices", "server"] : null].filter(Boolean), about = {health: "monitor", changes: "monitor", incidents: "monitor", warnings: "monitor", calendar: "monitor", setup: "settings"}, here = about[page] || page;
+  const more = [state.me.locations || can("sites") ? ["sites", "Locations", "destination"] : null, can("devices") ? ["devices", "Devices", "server"] : null].filter(Boolean), about = {health: "monitor", changes: "monitor", incidents: "monitor", warnings: "monitor", calendar: "monitor", traps: "monitor", zabbix: "monitor", tickets: "monitor", netbox: "devices", setup: "settings"}, here = about[page] || page;
   const links = advanced() ? [["", "Home", "home"], ["solve", "Guided tests", "heart"], ["monitor", "Monitoring", "pulse"], ...more, ["runs", "Runs", "history"], ["files", "Files and snapshots", "folder"], ["tools", "All tools explained", "tools"], ["help", "Help", "help"], ["settings", "Settings", "settings"]]
     : [["", "Home", "home"], ["monitor", "Monitoring", "pulse"], ...more, ["runs", can("all runs") ? "Runs" : "My tests", "history"], ["help", "Help", "help"], ["settings", "Settings", "settings"]];
   $("nav").replaceChildren(...links.map(([p, text, pic]) => h("a", {href: "#/" + p, class: p === "settings" ? "onlysmall" : null, "aria-current": here === p ? "page" : null}, icon(pic, 20), h("span", null, text))));
@@ -107,12 +111,12 @@ function drawMenu(page) {
 
 // --- pages ------------------------------------------------------------------------------------------------
 const PAGES = {"": ["Home", homePage], solve: ["Guided tests", solvePage], job: ["Result", jobPage], report: ["Report", reportPage], runs: ["Runs", runsPage], help: ["Help", helpPage], settings: ["Settings", settingsPage], monitor: ["Monitoring", monitorPage], changes: ["What Changed?", changesPage], health: ["Health report", healthPage],
-  incidents: ["Incidents", incidentsPage], warnings: ["Early warnings", warningsPage], calendar: ["Health calendar", calendarPage], notices: ["Notifications", noticesPage], sites: ["Locations", sitesPage], devices: ["Devices", devicesPage, "devices"], setup: ["Setup", setupPage, "setup"],
+  incidents: ["Incidents", incidentsPage], warnings: ["Early warnings", warningsPage], calendar: ["Health calendar", calendarPage], notices: ["Notifications", noticesPage], sites: ["Locations", sitesPage], devices: ["Devices", devicesPage, "devices"], traps: ["Traps", trapsPage, "devices"], zabbix: ["Zabbix", zabbixPage, "technical details"], netbox: ["NetBox", netboxPage, "devices"], tickets: ["Tickets", ticketsPage, "technical details"], setup: ["Setup", setupPage, "setup"],
   tools: ["All tools", toolsPage, "tools"], run: ["Tool", runPage, "tools"], files: ["Files", filesPage, "files"]};
 let first = true;
 function route() {
   state.leave(); state.leave = () => {}; closeTip();
-  const [path, query] = (location.hash.slice(2) || "").split("?"), [page, id] = path.split("/"), main = $("main");
+  const [path, query] = (location.hash.slice(2) || "").split("?"), [page, id, part] = path.split("/"), main = $("main");
   if (!(page in PAGES)) { history.replaceState(null, "", "#/"); return route(); }
   if (!state.me.here && !["sites", "incidents", "calendar", "notices", "help", "settings", "report"].includes(page)) { history.replaceState(null, "", "#/sites"); return route(); }
   const [title, show, need] = PAGES[page];
@@ -122,7 +126,7 @@ function route() {
   main.replaceChildren(box); scrollTo(0, 0);
   document.title = (page === "run" ? id : title) + " - NetMedic";
   if (need && !can(need)) box.append(h("h1", null, "Your account may not open this page"), h("p", null, h("a", {href: "#/"}, "Return Home")));
-  else Promise.resolve(show(box, id, new URLSearchParams(query || ""))).catch(e => { if (e.status !== 401) box.append(h("p", {class: "error", role: "alert"}, e.message)); });
+  else Promise.resolve(show(box, id, new URLSearchParams(query || ""), part)).catch(e => { if (e.status !== 401) box.append(h("p", {class: "error", role: "alert"}, e.message)); });
   if (!first && !box.contains(document.activeElement)) main.focus({preventScroll: true});
   first = false;
 }

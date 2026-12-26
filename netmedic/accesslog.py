@@ -20,16 +20,18 @@ ACTIONS = [("signin", "Signed in"), ("refused", "Refused"), ("signout", "Signed 
 WAYS = {"main": "Main password", "own": "Account of NetMedic", "directory": "Directory", "sso": "Single sign-on", "": ""}
 # (method, address, action, text) of what people change. The first that fits counts. No action: it is not worth an entry, or it writes one itself.
 CHANGES = [(m, re.compile("^/api/" + p + "$"), a, t) for m, p, a, t in (
-    ("POST", "(login.*|logout|sso/.*|solve|favorites|alerts/test|backup/check|sites/report|setup/test|me/second/begin|notices/.*|access/(directory|sso)/test|jobs(/\\w+/(stop|again|note))?|jobs|incidents/\\d+|warnings/\\d+|devices/import/check)", "", ""),
+    ("POST", "(login.*|logout|sso/.*|solve|favorites|alerts/test|backup/check|sites/report|setup/test|me/second/begin|notices/.*|access/(directory|sso)/test|jobs(/\\w+/(stop|again|note))?|jobs|incidents/\\d+|warnings/\\d+|devices/import/check|connections/\\w+/(test|try|now|preview|import)|zabbix/\\d+|netbox/[0-9a-f]+|tickets(/link|/\\d+)?|ports/\\d+/read)", "", ""),
     ("POST", "settings", "settings", "Settings changed"), ("POST", "alerts", "settings", "Email or webhook changed"), ("POST", "alerts/windows", "settings", "Maintenance window saved"), ("DELETE", "alerts/windows/.*", "settings", "Maintenance window deleted"),
     ("POST", "sites/reporting", "settings", "Connected to a main NetMedic"), ("DELETE", "sites/reporting", "settings", "Disconnected from the main NetMedic"), ("POST", "sites.*", "settings", "Location saved"), ("DELETE", "sites/.*", "settings", "Location removed"),
+    ("POST", "connections/snmp/profiles.*", "settings", "SNMP access saved"), ("DELETE", "connections/snmp/profiles/.*", "settings", "SNMP access deleted"), ("POST", "connections/.*", "settings", "Connection changed"), ("DELETE", "connections/.*", "settings", "Connection and its settings deleted"),
+    ("POST", "ports/\\d+", "settings", "SNMP of a device set up"), ("DELETE", "ports/\\d+", "settings", "SNMP of a device turned off"), ("POST", "ports/.*", "data", "Settings of a switch port changed"),
     ("POST", "setup.*", "settings", "Setup assistant"), ("POST", "accounts", "account", "Account saved"), ("DELETE", "accounts/.*", "account", "Account deleted"), ("POST", "me/password", "account", "Changed their own password"), ("POST", "me/second/confirm", "account", "Turned on the second step"), ("POST", "me/second/off", "account", "Turned off the second step"),
     ("POST", "me/second/codes", "account", "Made new recovery codes"),
     ("DELETE", "me/sessions/.*", "ended", "Ended a session of their own"), ("DELETE", "access/sessions/.*", "ended", "Ended a session"), ("POST", "access/block", "account", "Name blocked or released"),
     ("POST", "access/roles", "access", "Role saved"), ("DELETE", "access/roles/.*", "access", "Role deleted"), ("POST", "access/rules", "access", "Rules for signing in changed"), ("POST", "access/directory", "access", "Settings of the directory changed"), ("POST", "access/sso", "access", "Settings of single sign-on changed"),
     ("POST", "services", "data", "Saved service changed"), ("DELETE", "services/.*", "data", "Saved service deleted"), ("DELETE", "history", "data", "All stored runs deleted"), ("DELETE", "jobs/.*", "data", "Stored run deleted"),
     ("DELETE", "monitor", "data", "The history of the monitoring was deleted"), ("POST", "baselines", "data", "Baseline saved"), ("DELETE", "baselines/.*", "data", "Baseline deleted"), ("DELETE", "files/.*", "data", "File deleted"),
-    ("POST", "files/.*", "data", "File uploaded"), ("DELETE", "incidents/.*", "data", "Note of an incident deleted"), ("DELETE", "system/journal", "data", "The list of errors was emptied"), ("POST", "devices.*", "data", "Device saved"), ("DELETE", "devices.*", "data", "Device or entry deleted"),
+    ("POST", "files/.*", "data", "File uploaded"), ("DELETE", "incidents/.*", "data", "Note of an incident deleted"), ("DELETE", "system/journal", "data", "The list of errors was emptied"), ("POST", "about/\\d+", "data", "Device joined with an entry of another system, or separated from it"), ("POST", "devices.*", "data", "Device saved"), ("DELETE", "devices.*", "data", "Device or entry deleted"),
     ("POST", "backup", "backup", "Backup made"), ("POST", "backup/upload", "backup", "Backup uploaded"), ("POST", "backup/restore", "backup", "Backup restored"), ("DELETE", "backup/.*", "backup", "Backup deleted"),
     ("POST", ".*", "data", "Changed something"), ("DELETE", ".*", "data", "Deleted something"))]
 MAX_ROWS, PAGE, TOGETHER = 200000, 50, 600             # the same refusal within ten minutes is one entry with a number
@@ -52,7 +54,11 @@ def change_of(method, path, sent):
         if isinstance(sent.get(k), (str, int)) and not isinstance(sent.get(k), bool) and str(sent[k]) not in detail:
             detail.append(str(sent[k])[:100])
             break
-    if path in ("/api/settings", "/api/alerts", "/api/access/rules", "/api/access/directory", "/api/access/sso"):
+    if path.startswith(("/api/ports/", "/api/about/")):
+        detail.append("/".join(rest))
+    if method == "POST" and path.startswith("/api/connections/") and "/profiles" not in path:
+        detail.append(rest[0])
+    if path in ("/api/settings", "/api/alerts", "/api/access/rules", "/api/access/directory", "/api/access/sso") or path.startswith("/api/connections/") and "/profiles" not in path:
         detail.append(", ".join(sorted("%s.%s" % (k, x) if isinstance(v, dict) else k for k, v in sent.items() for x in (v if isinstance(v, dict) else [0]))))
     elif path == "/api/accounts":
         for k, words in (("role", "role %s"), ("password", "new password"), ("blocked", "blocked"), ("change", "has to choose a new password"), ("until", "until %s"), ("sites", "only the locations %s")):

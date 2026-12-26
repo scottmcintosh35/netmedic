@@ -1,5 +1,5 @@
 // The home page. It shows what recent tests have found; what was not tested lately says so.
-import {advanced, ago, api, badge, errorLine, h, linkButton, plural, poll, size, solve, state, statusIcon, statusText, table, when} from "/api.js";
+import {advanced, ago, api, badge, can, errorLine, h, linkButton, plural, poll, redraw, size, solve, state, statusIcon, statusText, table, when} from "/api.js";
 import {favoritesTable, launch, quickCheck} from "/advanced.js";
 import {ring, trafficChart} from "/charts.js";
 import {explain} from "/help.js";
@@ -7,6 +7,8 @@ import {icon} from "/icons.js";
 import {watchLine} from "/monitor.js";
 import {runsTable, scoreDetails} from "/results.js";
 import {problemCards} from "/simple.js";
+import {ticketsWidget} from "/tickets.js";
+import {zabbixWidget} from "/zabbix.js";
 
 const CARD = {network: ["local"], internet: ["internet"], dns: ["dns", "DNS"], gateway: ["gateway", "Gateway"], latency: ["gauge", "Latency"], loss: ["chart", "Packet Loss"], stability: ["pulse"], website: ["browser"]};
 export const banner = host => h("aside", {class: "where"}, icon("server", 20), h("p", null, h("b", null, "Testing from: "), h("span", {class: "mono"}, host), h("br"), "These tests measure the server's network connection. Your computer may have a different connection."));
@@ -53,6 +55,10 @@ export function homePage(main) {
     draw(d); show();
     if (error.dataset.poll) { error.textContent = ""; delete error.dataset.poll; }
   }, 5000, failed)];
+  // Of other systems, if an administrator wants them here.
+  const widgets = h("div", {class: "widgets"}), shown = {zabbix: ["technical details", zabbixWidget], desk: ["technical details", ticketsWidget]};
+  for (const name of state.me.widgets || []) if (shown[name] && can(shown[name][0])) { const box = h("div"); widgets.append(box); stops.push(poll(async () => { await shown[name][1](box); }, 30000, e => { if (e.status !== 401) redraw(box, h("section", {class: "panel"}, h("p", {class: "error"}, e.message))); })); }
+  if (widgets.children.length) summary.after(widgets);
   if (tech) stops.push(liveNetwork(extra, error, failed));
   state.leave = () => stops.forEach(stop => stop());
 }

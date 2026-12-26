@@ -11,6 +11,7 @@ from . import localtime, reports, results
 from .core import VERSION, UserError
 from .parts import plain
 from .privacy import safe_note
+from .store import stored
 
 AGAIN, OFTEN, OFTEN_DAYS = 600, 3, 30                  # the same incident goes on; how many in how many days count as recurring
 PAGE = 50
@@ -27,7 +28,7 @@ def begin(store, problem, target):
         cid = old["id"]
         store.write(("UPDATE cases SET end = NULL, cut = 0, resolved = NULL, resolved_by = NULL WHERE id = ?", (cid,)), ("UPDATE incident SET cid = ? WHERE id = ?", (cid, problem["id"])))
     else:
-        cid = store.write(("INSERT INTO cases (root, name, part, start, planned) VALUES (?, ?, ?, ?, ?)", (target.key, target.name, target.kind, start, problem["planned"])))
+        cid = store.write(("INSERT INTO cases (root, name, part, start, planned) VALUES (?, ?, ?, ?, ?)", (target.key, target.name, stored(target.kind), start, problem["planned"])))
         store.write(("UPDATE incident SET cid = ? WHERE id = ?", (cid, problem["id"])))
     problem["cid"] = cid
 
@@ -131,7 +132,7 @@ def before(store, c):
 
 def elsewhere(store, c, now, names=None):
     """Other locations where the same kind of part was down at the same time. Services are only the same if they have the same name."""
-    if c["part"] in ("site", "device") or c["planned"]:
+    if c["part"] in ("site", "device", "port") or c["planned"]:
         return []
     return store.all("SELECT site, name, start, end FROM cases WHERE site != ? AND part = ? AND planned = 0 AND start <= ? AND ifnull(end, ?) >= ?" + (" AND name = ? COLLATE NOCASE" if c["part"] == "service" else "") + " AND " + within(names) + " ORDER BY start",
                      *([c["site"], c["part"], (c["end"] or now) + 120, now, c["start"] - 120] + ([c["name"]] if c["part"] == "service" else [])))
@@ -185,7 +186,7 @@ def search(store, names, technical, text="", wanted="", site=None, part="", days
     return {"total": total, "page": max(0, page), "pages": (total + PAGE - 1) // PAGE, "incidents": [show(store, c, names, technical, now) for c in rows]}
 
 
-WORDS = {"gateway": "router gateway", "internet": "internet connection", "dns": "dns name lookup", "site": "location site", "device": "device"}
+WORDS = {"gateway": "router gateway", "internet": "internet connection", "dns": "dns name lookup", "site": "location site", "device": "device", "port": "switch port network uplink"}
 
 
 def recurring(store, names, now):

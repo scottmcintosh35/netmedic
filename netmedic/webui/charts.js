@@ -154,6 +154,45 @@ export function historyCharts(box, tableBox, d) {
     h("tbody", null, [...points].reverse().map(p => h("tr", null, h("td", null, when(p.t)), rows.map(o => h("td", {class: "num"}, p[o.key] === null ? "–" : o.text(p[o.key])))))))));
 }
 
+/** Traffic, load and errors of one switch port under the same time axis. d: the answer of /api/ports/<device>/<port>, with name and limit. */
+export function portCharts(box, tableBox, d) {
+  if (box.dataset.hover) return;
+  const half = p => d.step ? d.step / 2 : 0, points = d.points.map(p => ({...p, at: Math.min(d.end, Math.max(d.start, p.t + half(p)))}));
+  if (points.length < 2) { box.replaceChildren(h("p", {class: "dim"}, "There are not enough readings in this time for a graph yet.")); tableBox.replaceChildren(); return; }
+  const W = Math.max(260, box.clientWidth), L = 76, R = 10, x = t => L + (t - d.start) / (d.end - d.start) * (W - L - R), count = v => v === null ? "no value" : String(Math.round(v)), share = v => v === null ? "no value" : (v < 10 ? v.toFixed(1) : Math.round(v)) + "%", rate = v => v === null ? "no value" : bits(v);
+  const shown = [{title: "Traffic", series: [["input", "in"], ["output", "out"]], text: rate, least: 1000}, {title: "Used part of its speed", series: [["used", "used"]], text: share, least: 10, limit: d.limit}, {title: "Errors and discarded packets", series: [["errors", "errors"], ["discards", "discarded"]], text: count, least: 10}].filter(r => r.series.some(([k]) => points.some(p => p[k] !== null)));
+  if (!shown.length) { box.replaceChildren(h("p", {class: "dim"}, "This device does not report counters for this port.")); tableBox.replaceChildren(); return; }
+  const rows = shown.map((r, n) => {
+    const last = n === shown.length - 1, H = (n ? 96 : 150) + (last ? 18 : 0), T = 8, B = last ? 26 : 8, known = points.flatMap(p => r.series.map(([k]) => p[k]).filter(v => v !== null)), most = Math.max(...known, 0), max = r.text === share ? Math.min(100, nice(Math.max(r.least, most))) : nice(Math.max(r.least, most)), y = v => T + (1 - Math.min(v, max) / max) * (H - T - B);
+    const svg = s("svg", {viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": `${d.name}, ${r.title}: highest ${r.text(most)}`});
+    for (const f of [0, .5, 1]) svg.append(s("line", {class: "grid", x1: L, x2: W - R, y1: y(max * f), y2: y(max * f)}), s("text", {x: L - 8, y: y(max * f) + 4, "text-anchor": "end"}, r.text(max * f)));
+    for (const p of points) if (p.down && p.down >= .5 * (d.step || p.secs)) { const long = d.step || p.secs, a = d.step ? p.t : p.t - long; svg.append(s("rect", {class: "downarea", x: x(Math.max(d.start, a)), y: T, width: Math.max(1.5, x(Math.min(d.end, a + long)) - x(Math.max(d.start, a))), height: H - T - B})); }
+    r.series.forEach(([k], i) => {
+      let d_ = "", before = null;
+      for (const p of points) { if (p[k] === null) { before = null; continue; } d_ += (before && p.t - before.t <= d.gap ? "L" : "M") + x(p.at).toFixed(1) + " " + y(p[k]).toFixed(1); if (!before || p.t - before.t > d.gap) d_ += "h.1"; before = p; }
+      svg.append(s("path", {class: "l" + (i + 1), d: d_}));
+    });
+    if (r.limit && r.limit <= max) svg.append(s("line", {class: "limit", x1: L, x2: W - R, y1: y(r.limit), y2: y(r.limit)}), s("text", {x: W - R, y: y(r.limit) - 4, "text-anchor": "end"}, `warns from ${r.limit}%`));
+    if (last) axis(svg, d, L, W - R, H - B, H - 6, W);
+    const cross = s("line", {class: "cross", y1: T, y2: H - B, visibility: "hidden"}), dots = r.series.map((_, i) => s("circle", {class: "d" + (i + 1), r: 4.5, visibility: "hidden"})); svg.append(cross, ...dots);
+    return {...r, y, svg, cross, dots, wrap: h("div", {class: "chart"}, h("div", {class: "chartname"}, h("b", null, r.title), r.series.length > 1 ? r.series.map(([, t], i) => h("span", {class: "dim"}, h("i", {class: "key k" + (i + 1)}), t)) : h("span", {class: "dim"}, "highest " + r.text(most))), svg)};
+  });
+  const tip = h("div", {class: "tip", hidden: true}), hide = () => { for (const o of rows) for (const e of [o.cross, ...o.dots]) e.setAttribute("visibility", "hidden"); };
+  for (const r of rows) hover(box, r.svg, W, tip, px => {
+    const p = points.reduce((m, q) => Math.abs(x(q.at) - px) < Math.abs(x(m.at) - px) ? q : m), at = x(p.at);
+    for (const o of rows) {
+      o.cross.setAttribute("x1", at); o.cross.setAttribute("x2", at); o.cross.setAttribute("visibility", "visible");
+      o.series.forEach(([k], i) => { o.dots[i].setAttribute("visibility", p[k] === null ? "hidden" : "visible"); if (p[k] !== null) { o.dots[i].setAttribute("cx", at); o.dots[i].setAttribute("cy", o.y(p[k])); } });
+    }
+    tip.replaceChildren(h("div", {class: "dim"}, when(p.t) + (d.step ? ", " + duration(d.step) : "")), ...rows.flatMap(o => o.series.map(([k, t], i) => h("div", null, o.series.length > 1 && h("i", {class: "key k" + (i + 1)}), h("b", null, o.text(p[k])), " " + t, d.step && k === "input" && p.top_in ? h("span", {class: "dim"}, ` (peak ${bits(p.top_in)})`) : "", d.step && k === "output" && p.top_out ? h("span", {class: "dim"}, ` (peak ${bits(p.top_out)})`) : ""))));
+    tip.style.top = r.wrap.offsetTop + "px";
+    return at;
+  }, hide);
+  box.replaceChildren(...rows.map(r => r.wrap), h("ul", {class: "legend"}, h("li", null, d.step ? "Each point is the average of " + duration(d.step) + "." : "Each point is one reading."), points.some(p => p.down) ? h("li", null, h("i", {class: "mark downarea"}), "no link") : ""), tip);
+  if (tableBox.closest("details").open) tableBox.replaceChildren(h("div", {class: "scroll tall", tabIndex: 0, role: "region", "aria-label": "Values"}, h("table", null, h("thead", null, h("tr", null, h("th", null, "When"), rows.flatMap(o => o.series.map(([, t]) => h("th", {class: "num"}, t[0].toUpperCase() + t.slice(1)))))),
+    h("tbody", null, [...points].reverse().slice(0, 500).map(p => h("tr", null, h("td", null, when(p.t)), rows.flatMap(o => o.series.map(([k]) => h("td", {class: "num"}, p[k] === null ? "–" : o.text(p[k]))))))))));
+}
+
 const SHORT = {host: "NetMedic Host", local: "Local Network", gateway: "Gateway", internet: "Internet", dns: "DNS", destination: "Destination"};
 /** The way of a connection. stages: [{id, status, name}]. DNS hangs beside the way, because traffic does not pass through it. */
 export function diagram(box, stages, {selected, onselect} = {}) {

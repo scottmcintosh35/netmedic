@@ -1,0 +1,119 @@
+# The template of NetMedic for Zabbix 6.0 and newer. Import it at Data collection > Templates (6.0: Configuration > Templates),
+# make a host with it, for example "NetMedic", and enter the name of that host in NetMedic at Settings > Connections > Zabbix.
+# The host needs no interface: NetMedic sends the values by itself.
+zabbix_export:
+  version: '6.0'
+  groups:
+    - uuid: 7df96b18c230490a9a0a9e2307226338
+      name: Templates
+  templates:
+    - uuid: d43f99df9cf94fc98361702946caea0e
+      template: 'NetMedic'
+      name: 'NetMedic'
+      description: 'What NetMedic watches: whether each part works, its response time and its packet loss. NetMedic sends the values once a minute; Zabbix does not have to reach it.'
+      groups:
+        - name: Templates
+      items:
+        - uuid: 7b7b285d6a1d48258bef5565f72c40e9
+          name: 'Version of NetMedic'
+          type: TRAP
+          key: netmedic.version
+          delay: '0'
+          trends: '0'
+          value_type: CHAR
+          description: 'Arrives with every message, so it shows whether NetMedic still sends.'
+          tags:
+            - tag: component
+              value: netmedic
+          triggers:
+            - uuid: c55dcdf7b4c74bc08297a2cc1bb1c764
+              expression: 'nodata(/NetMedic/netmedic.version,{$NETMEDIC.SILENT})=1'
+              name: 'NetMedic: no measurements received'
+              priority: WARNING
+              description: 'NetMedic has not sent anything for a while. It may be stopped, or the way to Zabbix is interrupted.'
+      discovery_rules:
+        - uuid: a7490ad2c4864b5e88867b08dda83965
+          name: 'Watched parts'
+          type: TRAP
+          key: netmedic.targets
+          delay: '0'
+          lifetime: 30d
+          description: 'The router, the internet, the name lookup, the saved services, the important devices and ports, and the other locations.'
+          item_prototypes:
+            - uuid: b5cafa8ea74946138aa83978656bde6e
+              name: '{#NAME}: works'
+              type: TRAP
+              key: 'netmedic.up[{#KEY}]'
+              delay: '0'
+              valuemap:
+                name: 'NetMedic state'
+              tags:
+                - tag: component
+                  value: '{#KIND}'
+                - tag: target
+                  value: '{#NAME}'
+              trigger_prototypes:
+                - uuid: 330e9294176a445b8671252580bc650a
+                  expression: 'max(/NetMedic/netmedic.up[{#KEY}],{$NETMEDIC.TIMES})=0'
+                  name: 'NetMedic: {#NAME} does not work'
+                  priority: AVERAGE
+                  description: 'The last tests of NetMedic all failed.'
+            - uuid: 7f1ca0e4995940ca84e4d7d74163f6cb
+              name: '{#NAME}: response time'
+              type: TRAP
+              key: 'netmedic.ms[{#KEY}]'
+              delay: '0'
+              value_type: FLOAT
+              units: '!ms'
+              tags:
+                - tag: component
+                  value: '{#KIND}'
+                - tag: target
+                  value: '{#NAME}'
+            - uuid: bceafa07749f4d66888b86c707431b16
+              name: '{#NAME}: packet loss'
+              type: TRAP
+              key: 'netmedic.loss[{#KEY}]'
+              delay: '0'
+              value_type: FLOAT
+              units: '%'
+              tags:
+                - tag: component
+                  value: '{#KIND}'
+                - tag: target
+                  value: '{#NAME}'
+              trigger_prototypes:
+                - uuid: 929cde09a8b04d7284edc04c9cdafc20
+                  expression: 'avg(/NetMedic/netmedic.loss[{#KEY}],15m)>{$NETMEDIC.LOSS}'
+                  name: 'NetMedic: {#NAME} loses data'
+                  priority: WARNING
+                  description: 'On average over 15 minutes, too many test packets were lost.'
+                  dependencies:
+                    - name: 'NetMedic: {#NAME} does not work'
+                      expression: 'max(/NetMedic/netmedic.up[{#KEY}],{$NETMEDIC.TIMES})=0'
+          graph_prototypes:
+            - uuid: 5d3df06d0a334d5c873e72e6014567b3
+              name: '{#NAME}: response time'
+              graph_items:
+                - color: 2F6BD8
+                  item:
+                    host: NetMedic
+                    key: 'netmedic.ms[{#KEY}]'
+      macros:
+        - macro: '{$NETMEDIC.LOSS}'
+          value: '10'
+          description: 'Packet loss in percent from which Zabbix warns'
+        - macro: '{$NETMEDIC.SILENT}'
+          value: 10m
+          description: 'After this time without any message, Zabbix reports that NetMedic is silent'
+        - macro: '{$NETMEDIC.TIMES}'
+          value: '#3'
+          description: 'So many tests in a row have to fail'
+      valuemaps:
+        - uuid: 439dd694c06b49ea8a371bc91662b3ba
+          name: 'NetMedic state'
+          mappings:
+            - value: '0'
+              newvalue: 'Does not work'
+            - value: '1'
+              newvalue: Works

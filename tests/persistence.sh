@@ -4,7 +4,7 @@
 # It uses a container and a volume of its own, and removes both at the end.
 set -eu
 export MSYS_NO_PATHCONV=1                                  # Git for Windows: leave /data alone
-NEW=$1 OLD=${2:-ghcr.io/scottmcintosh35/netmedic:1.5.0} NAME=netmedic-persistence-$$
+NEW=$1 OLD=${2:-ghcr.io/scottmcintosh35/netmedic:1.6.0} NAME=netmedic-persistence-$$
 trap 'docker rm -f "$NAME" > /dev/null 2>&1 || true; docker volume rm "$NAME" > /dev/null 2>&1 || true' EXIT INT TERM
 
 replace() {
@@ -19,9 +19,13 @@ ask() {
 import json, time, urllib.error, urllib.request
 def call(path, body=None, method=None, cookie=[""]):
     q = urllib.request.Request("http://127.0.0.1:8787" + path, None if body is None else json.dumps(body).encode(), {"X-Netmedic": "1", "Cookie": cookie[0]}, method=method)
-    with urllib.request.urlopen(q, timeout=20) as r:
-        cookie[0] = (r.headers.get("Set-Cookie") or cookie[0]).split(";")[0]
-        text = r.read().decode()
+    try:
+        with urllib.request.urlopen(q, timeout=20) as r:
+            cookie[0] = (r.headers.get("Set-Cookie") or cookie[0]).split(";")[0]
+            text = r.read().decode()
+    except urllib.error.HTTPError as e:
+        e.msg = "%s %s" % (path, e.read().decode()[:300])  # what the server says about it
+        raise
     return json.loads(text) if text[:1] in "[{" else text
 def wait(what, seconds=30):
     for _ in range(seconds * 5):
@@ -46,6 +50,13 @@ def before(*more):                                         # what the version be
     assert call("/api/login", {"name": "Sam", "password": "local-test-sam-1"}, cookie=[""])["ok"]
     assert call("/api/settings")["values"]["latency_warn_ms"] == 150
     assert any(j["command"] == "check" for j in call("/api/jobs")), call("/api/jobs")
+def linked():                                              # the connections: their settings, their secrets, and how a device is read
+    z, s = (call("/api/connections/" + x) for x in ("zabbix", "snmp"))
+    f = {x["key"]: x for x in z["fields"]}
+    assert (f["on"]["value"], f["url"]["value"], f["token"].get("set")) == (True, "http://127.0.0.1:9", True) and "local-test-token" not in json.dumps([z, s]), f
+    assert [p["name"] for p in s["profiles"]] == ["Switches"], s
+    device = next(d["id"] for d in call("/api/devices")["devices"] if d["name"] == "Test switch")
+    assert "no answer" in json.dumps(call("/api/ports/%d" % device)).lower() or call("/api/ports/%d" % device).get("setup"), call("/api/ports/%d" % device)
 def shown():
     return call("/api/monitor?period=24h")
 def history():                                             # the target that is down, and its outage
@@ -85,10 +96,18 @@ case = next(x for x in call("/api/incidents")["incidents"] if x["name"] == "Ledg
 assert case["start"] == began, case
 call("/api/incidents/%d" % case["id"], {"note": "Seen after the update"})
 call("/api/devices", {"name": "Test switch", "category": "switch", "address": "192.0.2.2"})
+assert not any(c["on"] for c in call("/api/connections")["connections"]), "a connection is on after the update"
+import os
+assert not os.path.exists("/data/connect.db"), "there is a file that nobody needs yet"
+call("/api/connections/zabbix", {"on": True, "url": "http://127.0.0.1:9", "plain": True, "token": "local-test-token"})
+key = call("/api/connections/snmp/profiles", {"name": "Switches", "version": "3", "user": "reader", "auth": "sha256", "auth_password": "local-test-token-1", "priv": "aes", "priv_password": "local-test-token-2"})["saved"]
+call("/api/connections/snmp", {"on": True, "timeout": 1, "tries": 1})
+call("/api/ports/%d" % next(d["id"] for d in call("/api/devices")["devices"] if d["name"] == "Test switch"), {"profile": key, "address": "192.0.2.2"})
+linked()
 b = call("/api/backup", {"history": True, "private": True, "password": "local-test-backup"})
 assert b["encryption"] and b["files"][0]["encrypted"], b
 d = call("/api/backup/check", {"name": b["made"], "password": "local-test-backup"})
-assert d["private"] and len(d["parts"]) >= 8, d
+assert d["private"] and len(d["parts"]) >= 9, d
 assert {r["key"]: r["status"] for r in call("/api/system")["rows"]}["database"] == "healthy"
 role = call("/api/access/roles", {"name": "Help desk", "text": "", "can": ["incidents"]})["id"]
 call("/api/accounts", {"name": "Hanna", "role": role, "password": "local-test-hanna-1"})
@@ -99,6 +118,7 @@ assert refused("Bert", "local-test-bert-1") and call("/api/access/log")["total"]
 replace "$NEW"
 ask "a killed and replaced container: the history goes on" '
 before("Hanna", "Bert", "Lea")
+linked()
 assert refused("Bert", "local-test-bert-1") and call("/api/access")["rules"]["idle_hours"] == 8 and any(e["text"] == "Role saved" for e in call("/api/access/log")["events"])
 began, had = float(open("/data/expected").read()), points()
 wait(lambda: points() > had, 45)
@@ -110,12 +130,21 @@ device = next(d for d in call("/api/devices")["devices"] if d["name"] == "Test s
 call("/api/devices/%d" % device["id"], method="DELETE")
 made = call("/api/backup")["files"][0]["name"]             # and back from the encrypted backup, which is in the volume as well
 r = call("/api/backup/restore", {"name": made, "parts": ["devices"], "password": "local-test-backup"})
-assert r["restored"]["parts"] and [d["name"] for d in call("/api/devices")["devices"]] == ["Test switch"], r'
+assert r["restored"]["parts"] and [d["name"] for d in call("/api/devices")["devices"]] == ["Test switch"], r
+call("/api/connections/zabbix", method="DELETE")
+r = call("/api/backup/restore", {"name": made, "parts": ["connections"], "password": "local-test-backup"})
+linked()'
 replace "$OLD"
 ask "back to the version before: it works, and lets nobody in whom it would not limit" '
-before()                                                   # it knows no blocks, limits and own roles, so it must not know these accounts either
-assert refused("Bert", "local-test-bert-1") and refused("Lea", "local-test-lea-1") and refused("Hanna", "local-test-hanna-1")
-if tuple(map(int, call("/api/session")["version"].split("."))) >= (1, 5):
+version = tuple(map(int, call("/api/session")["version"].split(".")))
+assert refused("Bert", "local-test-bert-1")
+if version >= (1, 6):
+    before("Hanna", "Bert", "Lea")
+    assert [d["name"] for d in call("/api/devices")["devices"]] == ["Test switch"] and call("/api/backup", {})["files"]
+else:                                                      # it knows no blocks, limits and own roles, so it must not know these accounts either
+    before()
+    assert refused("Lea", "local-test-lea-1") and refused("Hanna", "local-test-hanna-1")
+if version >= (1, 5):
     assert shown()["on"] and not shown()["problem"] and history()[1]["start"] == float(open("/data/expected").read()), shown()          # the same format: the history goes on
 else:
     assert "newer version" in (shown()["problem"] or ""), shown()
@@ -129,5 +158,6 @@ before("Hanna", "Bert", "Lea")
 assert refused("Bert", "local-test-bert-1") and call("/api/login", {"name": "Lea", "password": "local-test-lea-1"}, cookie=[""])["ok"]
 assert shown()["on"] and history()[1]["start"] == float(open("/data/expected").read()) and [b["name"] for b in call("/api/baselines")] == ["First"]
 assert [d["name"] for d in call("/api/devices")["devices"]] == ["Test switch"] and len(call("/api/backup")["files"]) >= 2
+linked()
 print("the history file has %d KB" % (shown()["size"] / 1024))'
 echo "everything survived"

@@ -544,3 +544,39 @@ p.onlysmall { display: none; }
 .key { font-size: 1.125rem; overflow-wrap: anywhere; }
 .codes { list-style: none; margin: 0; padding: 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px 16px; background: var(--sunken); border-radius: 8px; font-size: 1.0625rem; }
 .logtable td { vertical-align: top; }
+
+/* --- connections, switch ports and the health of devices */
+.linkcards { list-style: none; padding: 0; display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); }
+.grow { flex: 1 1 auto; min-width: 0; }
+.inset { border-top: 1px solid var(--line); padding-top: 16px; }
+.narrow { flex: 0 1 110px; }
+.checks.scroll { padding: 6px 2px; }
+.faceplate { display: flex; flex-wrap: wrap; gap: 16px 26px; padding: 16px; background: var(--sunken); border: 1px solid var(--line); border-radius: 10px; }
+.portblock { display: grid; gap: 6px; align-content: end; min-width: 0; }
+.portrow { display: flex; flex-wrap: wrap; gap: 5px; }
+.portcolumn { display: grid; gap: 5px; }
+.port { position: relative; width: 44px; height: 44px; min-height: 0; padding: 3px 2px; gap: 1px; flex-direction: column; border-radius: 6px; border: 2px solid var(--edge); background: var(--off-soft); color: var(--off); line-height: 1; }
+.port .portnumber { font-size: .8125rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.port .portempty { width: 14px; height: 8px; border: 1.5px solid currentColor; border-radius: 2px; margin: 3px 0; }
+.port:hover { background: var(--surface); }
+.port.connected, .portkey.connected { background: var(--healthy-soft); border-color: var(--healthy); color: var(--healthy); }
+.port.warning, .portkey.warning { background: var(--attention-soft); border-color: var(--attention); color: var(--attention); }
+.port.fault, .portkey.fault { background: var(--problem-soft); border-color: var(--problem); color: var(--problem); }
+.port.off { border-style: dashed; }
+.port[aria-pressed="true"] { outline: 3px solid var(--accent); outline-offset: 2px; }
+.uplinkmark { width: 0; height: 0; border: 7px solid transparent; border-top-color: var(--running); border-right-color: var(--running); }
+.port .uplinkmark { position: absolute; top: 0; right: 0; }
+.portkey { display: inline-grid; place-items: center; width: 22px; height: 20px; border: 2px solid var(--edge); border-radius: 5px; background: var(--off-soft); color: var(--off); }
+.portkey.off { border-style: dashed; }
+.portkey.uplink { place-items: start end; border-color: var(--line); }
+.widgets { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; }
+.healthcards { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); align-items: start; }
+.healthcard { padding: 14px 16px; gap: 6px; }
+.healthline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.healthline .num { text-align: right; }
+.meter { flex: 1 1 100%; height: 8px; border-radius: 5px; background: var(--off-soft); overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--healthy); border-radius: 5px; }
+.meter.attention i { background: var(--attention); } .meter.problem i { background: var(--problem); }
+.wideleft td:first-child { min-width: min(46ch, 60vw); }
+@media (max-width: 640px) { .faceplate { padding: 12px; } .wideleft td:first-child { min-width: 0; } }
+@media (forced-colors: active) { .port, .portkey, .meter i, .uplinkmark { forced-color-adjust: none; } }

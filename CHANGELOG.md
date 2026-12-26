@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.7.0
+
+NetMedic works together with Zabbix, NetBox and Zoho Desk, and shows the ports and the health of devices over SNMP. All of it is optional, off until an administrator turns it on, and only reads until more is allowed.
+See the new guide [Connections](docs/connections.md).
+
+### Added
+
+* **Ports and health.** A picture of a switch with one square for each port: connected, free, warning, fault, uplink. With speed, traffic, use, errors, VLAN, power and what is connected, and a history for up to 90 days. Uptime, processor, memory,
+  temperature, fans, power supplies, and the batteries of UPSs. Important uplinks are watched like services. Standard objects, and profiles for Cisco, Meraki, Ubiquiti, APC, Eaton, Dell and Synology.
+* **SNMP version 3**, signed and encrypted, with saved access that is never shown again; also for `netmedic snmp`.
+* **SNMP traps**: a receiver with filters, a searchable list, and plain words for common messages.
+* **Zabbix** 6.0 and newer: problems with explanations, the way from a problem to a test, import of hosts with a preview. If allowed: acknowledging, and sending measurements to Zabbix, with a template.
+* **NetBox** 4.0 and newer: inventory, import with a preview, and a list of differences, undocumented devices, outdated entries and address conflicts. If allowed, with a token of its own: corrections, one at a time, never deleting.
+* **Zoho Desk**: tickets from results, incidents, devices and problems, read before they are sent, without passwords and internal addresses. Their state in NetMedic, private notes, and if you want a note on recovery and automatic tickets with limits.
+* **One page for each device** with inventory, monitoring, ports, incidents, tickets, traps and tests; incidents show the same from their side.
+* Four new **permissions**, a list of every change in another system, and new words and topics in the help.
+
+### Changed
+
+* Backups contain the connections; their tokens only in an encrypted backup with passwords. 1.6.0 cannot restore a backup with connections. See [Upgrading](docs/administrator-guide.md#upgrading) before going back.
+* `compose.yaml` names the one permission that receiving traps on port 162 needs. It is not turned on.
+
 ## 1.6.0
 
 People can sign in with the account that they already have, and you decide more precisely who may do what. All of it is off until an administrator turns it on; accounts and the main password

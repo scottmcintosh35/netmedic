@@ -143,17 +143,28 @@ class Base(unittest.TestCase):
 
     @classmethod
     def launch(cls):
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            cls.port = s.getsockname()[1]
         env = dict(os.environ, NETMEDIC_PASSWORD=PASSWORD, PYTHONPATH=ROOT)
-        cls.p = subprocess.Popen([sys.executable, "-m", "netmedic", "web", "-p", str(cls.port), "--data", cls.dir], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        for _ in range(100):
+        for _ in range(5):                                 # another test can take the free port just before NetMedic does
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                cls.port = s.getsockname()[1]
+            cls.p = subprocess.Popen([sys.executable, "-m", "netmedic", "web", "-p", str(cls.port), "--data", cls.dir], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            for _ in range(100):
+                try:
+                    socket.create_connection(("127.0.0.1", cls.port), 1).close()
+                    time.sleep(0.05)
+                    break
+                except OSError:
+                    if cls.p.poll() is not None:
+                        break
+                    time.sleep(0.1)
             try:
-                socket.create_connection(("127.0.0.1", cls.port), 1).close()
-                break
+                if cls.p.poll() is None and cls.call("GET", "/healthz")[0] == 200:
+                    break
             except OSError:
-                time.sleep(0.1)
+                pass
+            cls.p.kill()
+            cls.p.communicate()
         cls.cookie = cls.sign_in()
 
     @classmethod
