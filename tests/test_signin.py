@@ -496,10 +496,10 @@ class SingleSignOn(unittest.TestCase):
 
     def test_off_until_it_is_turned_on(self):
         self.assertEqual([self.get(p)[0].status for p in ("/sso/start", "/sso/answer?code=x&state=y")], [404, 403])
-        self.assertEqual(json.loads(self.get("/api/session")[1]), {"accounts": False, "sso": ""})
+        self.assertEqual({k: v for k, v in json.loads(self.get("/api/session")[1]).items() if k != "brand"}, {"accounts": False, "sso": ""})
         self.assertEqual(self.asked, [])
         self.app.access.save_sso(self.config)
-        self.assertEqual(json.loads(self.get("/api/session")[1]), {"accounts": False, "sso": "your company account"})
+        self.assertEqual({k: v for k, v in json.loads(self.get("/api/session")[1]).items() if k != "brand"}, {"accounts": False, "sso": "your company account"})
 
     def test_in_and_out(self):
         self.app.access.save_sso(self.config)

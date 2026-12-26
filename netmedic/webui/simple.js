@@ -1,5 +1,5 @@
 // "What problem are you experiencing?": the cards, and the one form that each problem needs.
-import {api, badge, can, errorLine, h, solve, state, when} from "/api.js";
+import {api, badge, can, errorLine, h, loading, solve, state, when} from "/api.js";
 import {icon} from "/icons.js";
 
 const REPORT = {id: "report", title: "Create a Report for IT", icon: "report", short: "Puts a test result into a report that you can send."};
@@ -61,7 +61,7 @@ export function solvePage(main, id, query) {
 
 /** A report needs a result: an earlier one, or a new health check. */
 async function reportForm(main) {
-  const error = errorLine(), form = h("form", {class: "panel form"}, h("p", {class: "dim"}, "Loading…"));
+  const error = errorLine(), form = h("form", {class: "panel form"}, loading());
   main.append(form);
   let jobs;
   try { jobs = (await api("/api/jobs")).filter(j => j.ended && j.problem && j.status !== "unable").slice(0, 6); } catch (e) { form.replaceChildren(h("p", {class: "error"}, e.message)); return; }

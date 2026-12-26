@@ -1,5 +1,5 @@
 // The home page. It shows what recent tests have found; what was not tested lately says so.
-import {advanced, ago, api, badge, can, errorLine, h, linkButton, plural, poll, redraw, size, solve, state, statusIcon, statusText, table, when} from "/api.js";
+import {advanced, ago, api, badge, can, errorLine, h, linkButton, loading, plural, poll, redraw, size, solve, state, statusIcon, statusText, table, when} from "/api.js";
 import {favoritesTable, launch, quickCheck} from "/advanced.js";
 import {ring, trafficChart} from "/charts.js";
 import {explain} from "/help.js";
@@ -15,7 +15,7 @@ export const banner = host => h("aside", {class: "where"}, icon("server", 20), h
 
 export function homePage(main) {
   const error = errorLine(), go = (p, b) => { b.disabled = true; solve(p).catch(e => { error.textContent = e.message; b.disabled = false; }); }, tech = advanced();
-  const summary = h("section", {class: "panel summary", "aria-label": "Network health"}, h("p", {class: "dim"}, "Loading…")), cards = h("div", {class: "tiles"}), extra = h("div", {class: "stack"});
+  const summary = h("section", {class: "panel summary", "aria-label": "Network health"}, loading()), cards = h("div", {class: "tiles"}), extra = h("div", {class: "stack"});
   const parts = h("section", null, h("div", {class: "sectionhead"}, h("h2", null, "Status of each part"), h("p", {class: "dim"}, "From the latest tests on this server.")), cards);
   // The rest appears together with the status, so that nothing moves under a finger; with a slow connection it does not wait.
   const rest = h("div", {class: "stack", hidden: true}), show = () => { rest.hidden = false; };

@@ -1,5 +1,5 @@
 // Monitoring: how things are now, when something failed, how fast it was, and the weekly and monthly reports.
-import {advanced, api, button, can, duration, errorLine, h, linkButton, monitorTabs, percentText, shareText, plural, poll, say, state, statusIcon, statusText, table, upper, when} from "/api.js";
+import {advanced, api, button, can, duration, errorLine, h, linkButton, loading, monitorTabs, percentText, plural, poll, say, shareText, state, statusIcon, statusText, table, upper, when} from "/api.js";
 import {historyCharts, timeAxis, timeline} from "/charts.js";
 import {explain} from "/help.js";
 import {icon} from "/icons.js";
@@ -11,7 +11,7 @@ const remember = {period: "24h", target: null, graphs: null};
 export function monitorPage(main, _, query) {
   if (query.get("period")) remember.period = query.get("period");
   if (query.get("target")) { remember.target = query.get("target"); remember.graphs = true; }
-  const error = errorLine(), now = h("section", {class: "panel summary", "aria-label": "Right now"}, h("p", {class: "dim"}, "Loading…")), periods = h("div", {class: "segments", role: "group", "aria-label": "Period"}), body = h("div", {class: "stack"});
+  const error = errorLine(), now = h("section", {class: "panel summary", "aria-label": "Right now"}, loading()), periods = h("div", {class: "segments", role: "group", "aria-label": "Period"}), body = h("div", {class: "stack"});
   const rows = h("div", {class: "watchlist"}), legend = h("ul", {class: "legend"}), events = h("div"), graphs = h("div"), values = h("div"), picker = h("select", {id: "watch-target"}), reports = h("div");
   const folded = h("details", {class: "panel", open: remember.graphs ?? advanced(), ontoggle: ev => { remember.graphs = ev.target.open; if (ev.target.open) drawGraphs(); }}, h("summary", null, "Graphs of speed and availability"),
     h("div", {class: "stack"}, h("div", {class: "row"}, h("label", {htmlFor: "watch-target"}, "Show"), picker), graphs, h("details", {ontoggle: ev => { if (ev.target.open) drawGraphs(); }}, h("summary", null, "Show as a table"), values)));
@@ -124,7 +124,7 @@ export function monitorPage(main, _, query) {
 
 /** One weekly or monthly report. */
 export async function healthPage(main, id) {
-  const page = h("article", {class: "panel paper"}, h("p", {class: "dim"}, "Loading…")), path = (format, more = "") => `/api/monitor/reports/${encodeURIComponent(id)}?format=${format}${more}`, file = (text, format) => h("a", {class: "button", href: path(format, "&download=1")}, icon("download", 18), h("span", null, text));
+  const page = h("article", {class: "panel paper"}, loading()), path = (format, more = "") => `/api/monitor/reports/${encodeURIComponent(id)}?format=${format}${more}`, file = (text, format) => h("a", {class: "button", href: path(format, "&download=1")}, icon("download", 18), h("span", null, text));
   main.append(h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/monitor"}, icon("back", 16), "Back to monitoring")), h("div", {class: "pagehead"}, h("h1", null, "Network health report")),
     h("div", {class: "row"}, h("a", {class: "button", target: "_blank", rel: "noopener", href: path("html", "&print=1")}, icon("print", 18), h("span", null, "Print or save as PDF")), file("Web page", "html"), file("Text file", "text"), file("JSON", "json")), page);
   const r = await api(path("json"));

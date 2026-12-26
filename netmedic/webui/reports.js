@@ -1,9 +1,9 @@
 // The preview of a report. What is shown here is exactly what gets copied, downloaded or printed.
-import {api, button, can, copy, errorLine, h, state, statusIcon, table} from "/api.js";
+import {api, button, can, copy, errorLine, h, loading, state, statusIcon, table} from "/api.js";
 import {icon} from "/icons.js";
 
 export async function reportPage(main, id) {
-  const tech = can("technical details"), error = errorLine(), page = h("article", {class: "panel paper"}, h("p", {class: "dim"}, "Loading…")), choice = {type: "user", hide: tech ? state.me.settings.redact_reports : true, output: false};
+  const tech = can("technical details"), error = errorLine(), page = h("article", {class: "panel paper"}, loading()), choice = {type: "user", hide: tech ? state.me.settings.redact_reports : true, output: false};
   const path = (format, more = "") => `/api/jobs/${id}/report?type=${choice.type}&hide=${choice.hide ? 1 : 0}${choice.output && choice.type === "technician" ? "&output=1" : ""}&format=${format}${more}`;
   const download = (text, format) => h("a", {class: "button", "data-format": format}, icon("download", 18), h("span", null, text)), files = [download("Text file", "text"), download("JSON", "json"), download("Web page", "html")];
   const print = h("a", {class: "button", target: "_blank", rel: "noopener"}, icon("print", 18), h("span", null, "Print or save as PDF"));

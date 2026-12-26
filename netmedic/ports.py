@@ -201,7 +201,7 @@ class Ports(Service):
     groups = [("read", "Reading devices", "NetMedic asks switches, routers, UPSs and servers about their ports and their health. It only reads."), ("warn", "Warnings", "They appear as early warnings and in the notification center.")]
 
     def __init__(self, links):
-        self.profiles, self.live, self.agents, self.targets = {}, {}, None, []
+        self.profiles, self.live, self.agents, self.targets, self.told = {}, {}, None, [], None          # told: whoever keeps the health over time
         super().__init__(links)
         self.monitor, self.again, self.blind = links.monitor, False, None        # again: gather() has to be repeated; blind: why the own network cards are not known
         self.monitor.ports = lambda: self.targets if self.on else []
@@ -485,6 +485,8 @@ class Ports(Service):
             state["has"] = {"ports": any(p["port"] for p in x.names.values()), "counters": any(r.get("in") is not None for r in rows.values()), "duplex": any(slow["duplex"].values()), "vlans": bool(slow["vlans"]), "poe": bool(power or main), "neighbours": bool(slow["near"]), "addresses": bool(slow["macs"]),
                             "cpu": "cpu" in have, "memory": "memory" in have, "temperature": "temperature" in have, "fan": "fan" in have, "power": "power" in have, "battery": "battery" in have}
         state.update(who=who, health=health, poe=main, read=now)
+        if self.told and health:
+            self.told(device, old["born"], health, now)
         steps, events, found = [], [], {}
         if again:
             events.append((None, "restart", "The device was started again"))

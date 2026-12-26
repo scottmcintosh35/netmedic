@@ -1,7 +1,8 @@
 // The device inventory: what is there, what it is, when it was last seen, and what was done to it.
-import {$, advanced, ago, api, button, check, choose, confirmButton, deviceTabs, errorLine, h, input, linkButton, linked, marks, plural, poll, queryText, redraw, say, state, statusIcon, table, when} from "/api.js";
+import {$, advanced, ago, api, button, check, choose, confirmButton, deviceTabs, errorLine, h, input, linkButton, linked, loading, marks, plural, poll, queryText, redraw, say, state, statusIcon, table, when} from "/api.js";
 import {aboutDevice, testButton} from "/about.js";
 import {reconcile} from "/glpi.js";
+import {titled} from "/frame.js";
 import {icon} from "/icons.js";
 import {portsPage} from "/ports.js";
 
@@ -81,7 +82,7 @@ async function list(main, query) {
 }
 
 async function one(main, id) {
-  const error = errorLine(), head = h("div", {class: "pagehead"}, h("h1", null, "Device")), facts = h("section", {class: "panel"}, h("p", {class: "dim"}, "Loading…")), editor = h("div"), log = h("div"), [others, stopOthers] = aboutDevice(id);
+  const error = errorLine(), head = h("div", {class: "pagehead"}, h("h1", null, "Device")), facts = h("section", {class: "panel"}, loading()), editor = h("div"), log = h("div"), [others, stopOthers] = aboutDevice(id);
   const entry = h("textarea", {id: "l-text", rows: 2, maxLength: 2000}), save = h("button", {class: "primary"}, "Add entry"), writer = h("form", {class: "stack tight"}, h("div", {class: "field wide"}, h("label", {htmlFor: "l-text"}, "What was done?"), entry), h("div", {class: "row"}, save));
   const history_ = h("section", {class: "panel"}, h("h2", null, "Maintenance history"), log, writer);
   main.append(h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/devices"}, icon("back", 16), "All devices")), head, error, facts, editor, others, history_);
@@ -91,7 +92,7 @@ async function one(main, id) {
   function show(d) {
     const now = JSON.stringify(d).replace(/"now":[\d.]+/, "") + Math.floor(d.now / 60);
     if (now === known) return;
-    known = now; document.title = d.name + " - NetMedic";
+    known = now; titled(d.name);
     const kind = Object.fromEntries(d.categories)[d.category], target = d.address || d.ip;
     redraw(head, h("div", {class: "iconhead"}, h("span", {class: "bubble"}, icon(PIC[d.category] || "cube", 28)), h("div", null, h("h1", null, d.name), h("p", {class: "dim"}, [kind, d.text].filter(Boolean).join(" · ")))), h("nav", {class: "tabs", "aria-label": d.name}, h("a", {href: "#/devices/" + id, "aria-current": "page"}, "Overview"), h("a", {href: `#/devices/${id}/ports`}, "Ports and health")));
     redraw(facts, h("div", {class: "row"}, badge(d), h("span", null, d.status_text), d.important && h("span", {class: "badge running"}, "Important")), h("dl", {class: "kv"}, [["Address", target && h("span", {class: "mono"}, target)], ["Hardware address", d.mac && h("span", null, h("span", {class: "mono"}, d.mac), d.vendor && ` (${d.vendor})`)], ["Location", d.location], ["Department", d.department], ["Expected to be on", planText(d.schedule)], ["First seen", d.first ? when(d.first) : "Never"], ["Last seen", d.last ? `${when(d.last)} (${ago(d.last, d.now)})` : "Never"], ["Added", when(d.created) + {manual: " by hand", csv: " from a CSV file", found: " by a scan", zabbix: " from Zabbix", netbox: " from NetBox"}[d.source]], ["Messages", d.important ? d.tell ? "Sent when it fails" : "Not sent" : "Only for important devices"], ["Notes", d.notes && h("span", {class: "pre"}, d.notes)]].filter(r => r[1]).map(([k, v]) => [h("dt", null, k), h("dd", null, v)])),

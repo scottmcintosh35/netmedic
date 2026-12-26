@@ -2,7 +2,7 @@
 // Everything shown may come from the network under test, so text is only ever set with textContent.
 import {icon} from "/icons.js";
 
-export const state = {me: null, commands: {}, groups: [], favorites: [], leave: () => {}, expired: () => {}, again: () => {}, glossary: null, mode: "simple"};
+export const state = {me: null, commands: {}, groups: [], favorites: [], leave: () => {}, expired: () => {}, again: () => {}, glossary: null, mode: "simple", brand: null};
 export const $ = id => document.getElementById(id);
 export function h(tag, props, ...kids) {
   const e = document.createElement(tag);
@@ -27,9 +27,13 @@ export async function api(path, options = {}) {
   if (init.method !== "GET") init.headers["X-Netmedic"] = "1";
   if (options.file) init.body = options.file;
   else if (init.method === "POST") init.body = JSON.stringify(options.body || {});
-  let r;
-  try { r = await fetch(path, init); } catch { const e = new Error("The NetMedic server does not answer. Check your connection to it."); e.offline = true; throw e; }
-  const data = options.text ? await r.text() : await r.json().catch(() => ({}));
+  const silent = () => Object.assign(new Error("The NetMedic server does not answer. Check your connection to it."), {offline: true});
+  let r, data, late = null;
+  if (options.patience) { const c = new AbortController(); init.signal = c.signal; late = setTimeout(() => c.abort(), options.patience); }   // a server that hangs is as bad as one that is off
+  try {
+    try { r = await fetch(path, init); } catch { throw silent(); }
+    data = options.text ? await r.text() : await r.json().catch(() => { if (init.signal && init.signal.aborted) throw silent(); return {}; });
+  } finally { clearTimeout(late); }
   if (r.status === 401 && !path.startsWith("/api/login")) { state.expired(); throw Object.assign(new Error("Please sign in"), {status: 401}); }
   if (!r.ok) {
     let text = data.error;
@@ -41,6 +45,8 @@ export async function api(path, options = {}) {
 }
 export const can = what => !!state.me && state.me.can.includes(what);
 export const advanced = () => state.mode === "advanced" && can("tools");
+/** Technician mode shows details when they are asked for; it changes what is shown first, never what somebody may do. */
+export const technician = () => state.mode === "technician" && can("tools");
 
 // --- words and numbers
 export const size = n => { for (const u of ["B", "KiB", "MiB", "GiB", "TiB"]) { if (n < 1024 || u === "TiB") return (u === "B" ? n : n.toFixed(1)) + " " + u; n /= 1024; } };
@@ -78,6 +84,10 @@ const LABEL = {healthy: "Healthy", attention: "Attention Needed", problem: "Prob
 export const statusText = x => LABEL[x] || x;
 export const statusIcon = (x, size = 20) => icon(x === "done" ? "healthy" : x === "skipped" ? "untested" : x, size);
 export const badge = x => h("span", {class: "badge " + x}, statusIcon(x, 16), statusText(x));
+/** While something is on its way, when there is nothing, and when something went wrong: the same on every page. */
+export const loading = (text = "Loading…") => h("p", {class: "loading"}, icon("running", 20), text);
+export const empty = (pic, title, text, ...more) => h("div", {class: "empty"}, icon(pic, 32), h("b", null, title), text && h("p", null, text), more.length ? h("div", {class: "row"}, more) : null);
+export const failure = (e, again) => h("div", {class: "failure", role: "alert"}, h("p", {class: "error"}, e.message), h("p", null, e.offline ? "NetMedic may be starting again, or the way to it is interrupted. The page goes on by itself as soon as it answers." : "What you see may not be complete."), again && h("div", {class: "row"}, button("Try again", "again", again)));
 export const errorLine = () => h("p", {class: "error", role: "alert"});
 export const button = (text, name, onclick, props = {}) => h("button", {type: "button", onclick, ...props}, name && icon(name, 18), h("span", null, text));
 export const linkButton = (text, name, href, props = {}) => h("a", {class: "button", href, ...props}, name && icon(name, 18), h("span", null, text));

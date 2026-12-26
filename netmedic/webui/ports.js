@@ -1,5 +1,5 @@
 // The ports of a switch as a picture, the details and the history of one port, and the health of a device.
-import {$, ago, api, bits, button, check, choose, confirmButton, duration, errorLine, h, input, linkButton, plural, poll, redraw, say, state, statusIcon, table, upper, when} from "/api.js";
+import {$, ago, api, bits, button, check, choose, confirmButton, duration, errorLine, h, input, linkButton, loading, plural, poll, redraw, say, state, statusIcon, table, upper, when} from "/api.js";
 import {portCharts} from "/charts.js";
 import {stepList} from "/connections.js";
 import {icon} from "/icons.js";
@@ -14,7 +14,7 @@ const describe = p => [`Port ${p.name}`, shownName(p), LOOK[p.look][1], p.uplink
 
 const zabbixList = rows => rows.length ? h("ul", {class: "plainlist"}, rows.map(x => h("li", {class: "row nowrap start"}, statusIcon(x.status, 20), h("span", null, "Zabbix: ", h("a", {href: "#/zabbix/" + x.event}, x.name), h("span", {class: "dim"}, ` since ${when(x.start)}`))))) : null;
 export async function portsPage(main, id, query) {
-  const error = errorLine(), body = h("div", {class: "stack"}, h("p", {class: "dim"}, "Loading…")), editor = h("div"), face = h("section", {class: "panel"}), detail = h("section", {class: "panel", id: "port", tabIndex: -1, hidden: true}), rest = h("div", {class: "stack"}), head = h("div");
+  const error = errorLine(), body = h("div", {class: "stack"}, loading()), editor = h("div"), face = h("section", {class: "panel"}), detail = h("section", {class: "panel", id: "port", tabIndex: -1, hidden: true}), rest = h("div", {class: "stack"}), head = h("div");
   let d = null, chosen = Number(query.get("port")) || null, period = "24h", known = "", shown = null;
   main.append(head, error, editor, body);
   const failed = e => { if (e.status !== 401) error.textContent = e.message; };
@@ -58,7 +58,7 @@ export async function portsPage(main, id, query) {
     if (!p) { detail.replaceChildren(); shown = null; return; }
     if (shown !== p.id) {
       shown = p.id;
-      const plot = h("div", {class: "stack tight"}, h("p", {class: "dim"}, "Loading…")), values = h("div"), choice = h("div", {class: "segments", role: "group", "aria-label": "Time"}), top = h("div", {class: "stack"}), past = h("div");
+      const plot = h("div", {class: "stack tight"}, loading()), values = h("div"), choice = h("div", {class: "segments", role: "group", "aria-label": "Time"}), top = h("div", {class: "stack"}), past = h("div");
       detail.parts = {top, load: async () => {
         const x = await api(`/api/ports/${id}/${p.id}?period=${period}`);
         if (shown !== p.id) return;

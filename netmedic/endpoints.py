@@ -8,7 +8,7 @@ import re
 import time
 from urllib.parse import unquote
 
-from . import backup, daybook, devices, early, incidents, inventory, journal, linkroutes, notices, permissions, settings, sites, system, totp, wizard
+from . import backup, daybook, devices, early, incidents, inventory, journal, linkroutes, lookroutes, notices, permissions, settings, sites, system, totp, wizard
 from .access import NUMBERS, SECOND
 from .core import UserError
 from .permissions import Names, allowed
@@ -399,6 +399,7 @@ def _setup(c, rest):
 
 ROUTES = {"incidents": _incidents, "notices": _notices, "warnings": _warnings, "devices": _devices, "calendar": _calendar, "sites": _sites, "backup": _backup, "system": _system, "setup": _setup, "access": _access, "me": _me}
 ROUTES.update(linkroutes.ROUTES)
+ROUTES.update(lookroutes.ROUTES)
 
 
 def route(handler, app, who, path, query):

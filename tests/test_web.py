@@ -231,7 +231,9 @@ class Server(Base):
                 self.assertEqual(self.call(method, path, {} if method == "POST" else None, cookie)[0], 401, path)
         for path in list(web.ASSETS) + ["/healthz"]:
             self.assertEqual(self.call("GET", path)[0], 200, path)
-        self.assertEqual(json.loads(self.call("GET", "/api/session")[1]), {"accounts": False, "sso": ""})
+        about = json.loads(self.call("GET", "/api/session")[1])
+        self.assertEqual(set(about.pop("brand")), {"name", "organization", "welcome", "contact", "own", "logo", "favicon", "colors", "wall"})
+        self.assertEqual(about, {"accounts": False, "sso": ""})
 
     def test_page_headers(self):
         _, body, r = self.call("GET", "/")

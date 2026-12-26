@@ -20,6 +20,7 @@ def read(name):
 
 
 JS = {n: read(n + ".js") for n in web.SCRIPTS}
+SHEETS = ("style.css", "frame.css", "boards.css", "map.css", "wall.css")
 
 
 class Page(unittest.TestCase):
@@ -48,11 +49,26 @@ class Page(unittest.TestCase):
     def test_nothing_from_outside(self):
         """The page works without the internet, and its security policy forbids inline code."""
         page = read("index.html")
-        for name, text in dict(JS, page=page, css=read("style.css")).items():
-            for url in re.findall(r"https?://[\w.-]+", text):
+        for name, text in dict(JS, page=page, css=" ".join(read(n) for n in SHEETS), wall=read("wall.html")).items():
+            for url in re.findall(r"https?://\w[\w.-]+", text):
+                if name == "help" and url == "https://github.com":                         # the page About names where the program comes from; it is a link and loads nothing
+                    continue
                 self.assertRegex(url, r"^(http://www\.w3\.org|https://\w+\.example\.com|https://login\.microsoftonline\.com|https://api-console\.zoho\.com)$", name)
             self.assertNotRegex(text, r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|@import|url\(", name)
-        self.assertNotRegex(page, r"\son\w+=|\sstyle=|<script(?![^>]*src=)|<style")
+        self.assertNotRegex(page + read("wall.html"), r"\son\w+=|\sstyle=|<script(?![^>]*src=)|<style")
+
+    def test_style_sheets_leave_each_other_alone(self):
+        """".old { … }" in the sheet of one page also changes everything that is called "old" on the others. Names that are meant for all are in style.css."""
+        meant = {"chart", "column", "facts", "page", "skip", "menubox", "board", "card", "cardbody"}
+        selectors = {}
+        for f in SHEETS:
+            css = re.sub(r"@(media|container|supports)[^{]*\{", " ", re.sub(r"/\*.*?\*/", "", read(f), flags=re.S))
+            selectors[f] = [s.strip() for x in re.findall(r"([^{}]+)\{", css) for s in re.split(r",(?![^(]*\))", x)]
+        for f in SHEETS[1:]:
+            own = {m.group(1) for m in (re.match(r"\.([\w-]+)(?=[\s:]|$)", s) for s in selectors[f]) if m} - meant
+            for g in SHEETS:
+                if g != f:
+                    self.assertEqual({n for n in own for s in selectors[g] if re.search(r"\.%s(?![\w-])" % re.escape(n), s)}, set(), "%s and %s" % (f, g))
 
     def test_elements_and_icons_exist(self):
         ids = set(re.findall(r'\sid="([\w-]+)"', read("index.html")))

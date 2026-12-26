@@ -1,5 +1,6 @@
 // The help page, and the small "i" buttons that explain a word where it is used.
 import {$, api, can, errorLine, h, state, upper} from "/api.js";
+import {contactLines} from "/widgets.js";
 import {icon} from "/icons.js";
 
 export async function glossary() {
@@ -51,4 +52,14 @@ export async function helpPage(main, _, query) {
         h("p", null, h("a", {href: "#/run/" + t.name}, "Open " + t.name)))))].filter(Boolean));
   }
   search.addEventListener("input", draw); draw();
+}
+
+/** What this is and who made it. A name and logo of the organization change nothing here. */
+export function aboutPage(main) {
+  const b = state.brand, own = b && b.name !== "NetMedic", lines = contactLines(b && b.contact), contact = state.me.contact, row = ([k, v]) => [h("dt", null, k), h("dd", null, v)];
+  main.append(h("div", {class: "pagehead iconhead"}, h("img", {src: "/icon.svg", alt: "", width: 52, height: 52}), h("div", null, h("h1", null, "About NetMedic"), h("p", {class: "lead"}, own ? `${b.name} is NetMedic ${state.me.version}, set up for ${b.organization || "your organization"}.` : "Network troubleshooting in plain English."))),
+    h("section", {class: "panel"}, h("h2", null, "This program"), h("dl", {class: "kv"}, [["Name", "NetMedic"], ["Version", state.me.version], ["License", "MIT License. Copyright (c) 2026 Scott McIntosh"], ["Source code", h("a", {href: "https://github.com/scottmcintosh35/netmedic", target: "_blank", rel: "noopener noreferrer"}, "github.com/scottmcintosh35/netmedic")], ["Runs on", state.me.host && h("span", {class: "mono"}, state.me.host)]].filter(r => r[1]).map(row)),
+      h("p", {class: "dim"}, "The program is provided as it is, without warranty. It loads nothing from the internet to show its pages, and it sends no information about you to anybody.")),
+    ...(lines.length ? [h("section", {class: "panel"}, h("h2", null, b.organization ? `IT support of ${b.organization}` : "IT support"), h("div", {class: "support"}, lines))] : []),
+    h("section", {class: "panel"}, h("h2", null, "Where the tests come from"), h("p", null, "Every test and every measurement is made by the server that runs NetMedic, or by the NetMedic of another location. None of them measures your own computer or its Wi-Fi.")));
 }

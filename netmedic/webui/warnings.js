@@ -1,10 +1,10 @@
 // Early warnings: what gets worse, what expires, and what is different from the last good state. An estimate always looks different from what was observed.
-import {advanced, ago, api, can, errorLine, h, linkButton, monitorTabs, poll, redraw, state, statusIcon, table, upper, when} from "/api.js";
+import {advanced, ago, api, can, errorLine, h, linkButton, loading, monitorTabs, poll, redraw, state, statusIcon, table, upper, when} from "/api.js";
 import {trend} from "/charts.js";
 import {ticketLink} from "/tickets.js";
 
 export async function warningsPage(main) {
-  const error = errorLine(), box = h("div", {class: "stack"}, h("p", {class: "dim"}, "Loading…")), admin = can("monitoring");
+  const error = errorLine(), box = h("div", {class: "stack"}, loading()), admin = can("monitoring");
   main.append(h("div", {class: "pagehead"}, h("h1", null, "Early warnings"), h("p", {class: "lead"}, "Signs that something may fail soon, before anybody notices it.")), monitorTabs("warnings"), error, box);
   let known = "";
   const failed = e => { if (e.status !== 401) error.textContent = e.message; };

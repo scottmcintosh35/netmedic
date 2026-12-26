@@ -35,6 +35,7 @@ Corrections, and quicker pages with many devices and a long history. Nothing has
 * **Slow and broken answers of other systems.** A server that sends its answer one byte at a time could keep a connection, a webhook, a sign-in or a location report busy for hours. Every exchange now has an end.
 * **Zoho Desk**: an answer that could not be understood counted as "no tickets yet", so that a second ticket was possible after a broken connection.
 * A test that was deleted at the moment it ended could come back after a restart.
+* The setup assistant lost a click on "Continue" that came before the step was loaded, on a slow connection.
 
 ### Quicker
 

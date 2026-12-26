@@ -1,6 +1,7 @@
 // NetBox: where the inventory differs from what NetMedic sees, both sides of one difference and what to do about it, and the entries that were read.
-import {api, button, choose, confirmButton, deviceTabs, errorLine, h, input, pager, plural, poll, queryText, redraw, say, state, statusIcon, table, when} from "/api.js";
+import {api, button, choose, confirmButton, deviceTabs, errorLine, h, input, loading, pager, plural, poll, queryText, redraw, say, state, statusIcon, table, when} from "/api.js";
 import {extend, stateLine} from "/connections.js";
+import {titled} from "/frame.js";
 import {icon} from "/icons.js";
 import {importTable, pairTable} from "/importer.js";
 
@@ -43,7 +44,7 @@ function list(main, query) {
 }
 
 function one(main, id) {
-  const error = errorLine(), head = h("div", {class: "pagehead"}, h("h1", null, "Difference")), box = h("section", {class: "panel"}, h("p", {class: "dim"}, "Loading…")), sides = h("section", {class: "panel"}), decide = h("section", {class: "panel"});
+  const error = errorLine(), head = h("div", {class: "pagehead"}, h("h1", null, "Difference")), box = h("section", {class: "panel"}, loading()), sides = h("section", {class: "panel"}), decide = h("section", {class: "panel"});
   main.append(h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/netbox"}, icon("back", 16), "All differences")), head, error, box, sides, decide);
   const act = async (body, b) => { error.textContent = ""; if (b) b.disabled = true; try { draw(await api("/api/netbox/" + id, {body})); say("Done"); window.scrollTo(0, 0); } catch (e) { error.textContent = e.message; if (b) b.disabled = false; error.scrollIntoView({block: "center"}); } };
   const steps = o => o.steps.length ? table(["What", "Now", "After that"], o.steps.map(([k, a, b]) => [k, value(a), h("b", null, value(b))]), {label: "What changes"}) : null;
@@ -61,7 +62,7 @@ function one(main, id) {
   }
   function draw(d) {
     const f = d.finding, closed = !["open", "rejected"].includes(f.state);
-    document.title = f.name + " - NetMedic";
+    titled(f.name);
     redraw(head, h("h1", null, f.name), h("p", {class: "dim"}, [f.title, f.field].filter(Boolean).join(" · ")));
     redraw(box, h("div", {class: "row"}, h("span", {class: "badge " + (closed || f.state === "rejected" ? "" : LOOK[f.kind] === "untested" ? "" : LOOK[f.kind])}, statusIcon(f.state === "done" || f.state === "solved" ? "healthy" : f.state === "rejected" ? "untested" : LOOK[f.kind], 16), f.stage), h("span", {class: "dim"}, "Found " + when(f.first))), h("p", null, f.text), f.result ? h("p", null, h("b", null, f.result), h("span", {class: "dim"}, ` ${[f.by, when(f.decided)].filter(Boolean).join(", ")}`)) : null,
       h("div", {class: "row"}, d.device ? h("a", {class: "button", href: "#/devices/" + d.device.id}, icon("server", 18), h("span", null, "The device")) : null, d.record ? outside(d.record.link, "Open in NetBox") : f.link ? outside(f.link, "Open in NetBox") : null));

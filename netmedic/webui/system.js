@@ -1,13 +1,13 @@
 // System Health: is NetMedic itself well? And backups: making, checking and restoring them.
-import {$, ago, api, button, can, check, choose, confirmButton, duration, errorLine, h, poll, redraw, say, size, state, statusIcon, statusText, table, when} from "/api.js";
-import {preferences} from "/app.js";
+import {$, ago, api, button, can, check, choose, confirmButton, duration, errorLine, h, loading, poll, redraw, say, size, state, statusIcon, statusText, table, when} from "/api.js";
+import {preferences} from "/frame.js";
 import {icon} from "/icons.js";
 import {settingsForm} from "/settings.js";
 
 const bytes = n => size(n).replace("iB", "B");             // as in the settings and in the rows from the server
 
 export async function system(box) {
-  const error = errorLine(), body = h("div", {class: "stack"}, h("p", {class: "dim"}, "Loading…"));
+  const error = errorLine(), body = h("div", {class: "stack"}, loading());
   box.append(error, body);
   let known = "";
   function draw(d) {

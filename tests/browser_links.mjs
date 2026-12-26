@@ -19,7 +19,7 @@ export default ({open, post, must, has, sleep, sim}) => {
       for (const name of ["zabbix", "netbox", "glpi", "desk"]) {
         await settings(p, name);
         must(await p.js('return $$("#main input[type=password]").every(e => !e.value) && $$("#main input[type=password]").some(e => /Stored/.test(e.placeholder))'), name + ": a stored secret is in the page, or nothing says that there is one");
-        await p.click("button", "Test Connection"); await p.until('$$("h2").some(e => e.textContent === "Result of the test")', "the result of " + name, 30); await p.until('!$("#main .i-running")', "the end of the test", 30);
+        await p.click("button", "Test Connection"); await p.until('$$("h2").some(e => e.textContent === "Result of the test")', "the result of " + name, 30); await p.until('!$$("#main .i-running").some(e => !e.closest("details:not([open])"))', "the end of the test", 30);
         const steps = await p.js('return $$("#main ul[role=status] li").map(e => [e.querySelector("svg").getAttribute("class"), e.innerText])'); must(steps.length >= 2 && !steps.some(([c]) => /problem/.test(c)), name + ": " + JSON.stringify(steps));
       }
       await settings(p, "zabbix"); await p.fill("#k-zabbix-token", "not-the-token"); await p.click("button", "Test Connection");
@@ -58,7 +58,7 @@ export default ({open, post, must, has, sleep, sim}) => {
     },
     async "Zabbix: from a problem to a guided test and an acknowledgment"() {
       const p = await open(); await p.go("zabbix"); await p.until('$$("#main td a").length >= 3', "the problems"); has(await p.text(), "Nginx: Service is down", "A website or web server does not answer as it should.", "Not acknowledged");
-      await p.click("#main td a", "Nginx: Service is down"); await p.until('$("#z-ack")', "one problem"); has(await p.text(), "What does it mean?", "What to do", "Before this", "Tickets");
+      await p.click("#main td a", "Nginx: Service is down"); await p.until('$("#main").innerText.includes("What does it mean?")', "one problem"); has(await p.text(), "What does it mean?", "What to do", "Before this", "Tickets");
       must(await p.js('return $$("#main a[target=_blank]").length >= 2 && $$("#main a[target=_blank]").every(a => a.rel.includes("noopener"))'), "the links to Zabbix are missing or not safe"); must(!/close/i.test(await p.js('return $$("#main button").map(b => b.textContent).join()')), "there is a button that closes a problem");
       await p.fill("#z-ack", "I restart the web server"); await p.click("button", "Acknowledge in Zabbix"); await p.until('$("#main").innerText.includes("I restart the web server") && !/Acknowledged\\s*Not yet/.test($("#main").innerText)', "the acknowledgment"); await p.shot("links-zabbix-problem");
       await p.click("button", "Test it from here"); await p.until('location.hash.startsWith("#/job/")', "the guided test"); has(JSON.stringify(await get(p, "jobs")), "192.0.2.120");

@@ -1,6 +1,7 @@
 // Incidents: an outage and everything that failed with it, what was done about it, and the history of all of them.
-import {$, advanced, api, button, can, confirmButton, duration, errorLine, h, monitorTabs, pager, plural, poll, queryText, redraw, say, state, statusIcon, table, upper, when} from "/api.js";
+import {$, advanced, api, button, can, confirmButton, duration, errorLine, h, loading, monitorTabs, pager, plural, poll, queryText, redraw, say, state, statusIcon, table, upper, when} from "/api.js";
 import {aboutCase} from "/about.js";
+import {titled} from "/frame.js";
 import {icon} from "/icons.js";
 import {ticketBox} from "/tickets.js";
 
@@ -41,7 +42,7 @@ async function list(main, query) {
 }
 
 async function one(main, id) {
-  const error = errorLine(), head = h("div", {class: "pagehead"}, h("h1", null, "Incident " + id)), summary = h("section", {class: "panel verdictbox"}, h("p", {class: "dim"}, "Loading…")), affected = h("section", {class: "panel"}), notes = h("section", {class: "panel"}), earlier = h("section", {class: "panel"}), staff = can("incidents");
+  const error = errorLine(), head = h("div", {class: "pagehead"}, h("h1", null, "Incident " + id)), summary = h("section", {class: "panel verdictbox"}, loading()), affected = h("section", {class: "panel"}), notes = h("section", {class: "panel"}), earlier = h("section", {class: "panel"}), staff = can("incidents");
   const path = (format, more = "") => `/api/incidents/${encodeURIComponent(id)}?format=${format}${more}`, file = (text, format) => h("a", {class: "button", href: path(format, "&download=1")}, icon("download", 18), h("span", null, text)), print = h("div", {class: "row"}, h("a", {class: "button", target: "_blank", rel: "noopener", href: path("html", "&print=1")}, icon("print", 18), h("span", null, "Print or save as PDF")), file("Web page", "html"), file("Text file", "text"), file("JSON", "json"));
   main.append(h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/incidents"}, icon("back", 16), "All incidents")), head, error, summary);
   const send = async (body, method = "POST", more = "") => { error.textContent = ""; try { show(await api(`/api/incidents/${encodeURIComponent(id)}${more}`, method === "POST" ? {body} : {method})); return true; } catch (e) { error.textContent = e.message; return false; } };
@@ -52,7 +53,7 @@ async function one(main, id) {
   function show(d) {
     const now = JSON.stringify([d, 0]).replace(/"now":[\d.]+/, "") + Math.floor(d.now / 60);
     if (now === known) return;
-    known = now; document.title = d.title + " - NetMedic";
+    known = now; titled(d.title);
     redraw(head, h("h1", null, d.title), h("p", {class: "dim"}, `Incident ${d.id}`, d.site_name && ` · ${d.site_name}`));
     summary.className = "panel verdictbox " + (d.planned ? "" : d.state === "open" ? "problem" : "healthy");
     redraw(summary, h("div", {class: "row"}, stateBadge(d), d.repeat > 1 && !d.planned && h("a", {class: "badge attention", href: "#/incidents" + queryText({days: "30", q: d.name})}, statusIcon("attention", 16), `${d.repeat} times in 30 days`)), !d.end && h("p", null, d.meaning),

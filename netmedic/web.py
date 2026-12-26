@@ -27,21 +27,25 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import accesslog, dns, early, endpoints, glpi_oauth, guide, journal, kernel, permissions, profiles, reports, results, settings, signin, sso, summaries, workflows
+from . import accesslog, boards, dns, early, endpoints, glpi_oauth, guide, journal, kernel, lookroutes, permissions, profiles, reports, results, settings, signin, sso, summaries, wallboards, workflows
 from .access import Access
 from .backup import Backups
 from .connections import installed
 from .baselines import Baselines
 from .core import VERSION, UserError, ui
+from .dashstore import Desk as Look
 from .history import History
 from .monitoring import PERIODS, Monitor
 from .permissions import MAIN, allowed
+from .profile import Recorder
 from .privacy import HIDDEN, display_target, safe_text, safe_values
 from .wizard import Wizard
 
-SCRIPTS = ["app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "importer", "tickets", "about"]
-ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
+SCRIPTS = ["app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "importer", "tickets", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "map", "mapdraw", "mapside", "maplayout"]
+STYLES = ["style", "frame", "boards", "wall", "map"]
+ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/wall": ("wall.html", "text/html; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
 ASSETS.update({"/%s.js" % n: (n + ".js", "text/javascript; charset=utf-8") for n in SCRIPTS})
+ASSETS.update({"/%s.css" % n: (n + ".css", "text/css; charset=utf-8") for n in STYLES})
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 HIDDEN_COMMANDS = {"web", "completion", "tools", "solve", "history"}
@@ -342,7 +346,8 @@ class App:
         self.comparing, self.compared = threading.Lock(), (None, 0.0, None)
         self._load_runs()
         self.clean_up()
-        self.links = installed(self.monitor, data, self.log)
+        self.links, self.look = installed(self.monitor, data, self.log), Look(data)
+        self.links.ports.told = Recorder(self.look)
         self.backups = Backups(self)
         self.monitor.chores += [self.backups.tick, self.signin.look_again, lambda s, now: self.log.clean(self.access.rules["log_days"], now), self.links.tick]
 
@@ -668,7 +673,7 @@ class App:
         """What the page needs to know once after signing in."""
         s, here = settings.current(), who.get("here", True)              # here: may this person see this location, or only others?
         return {"name": who["name"], "label": who.get("label", ""), "role": who["role"], "how": who.get("how", ""), "must": who.get("must", ""), "role_text": who.get("role_text") or dict(r[:2] for r in permissions.ROLES)[who["role"]], "can": [k for k in permissions.NEEDS if allowed(who, k)], "here": here, "version": VERSION,
-                "host": socket.gethostname() if here else "", "site_name": s["site_name"] if here else "", "setup": self.wizard.state if allowed(who, "setup") else None, "locations": len([k for k in self.monitor.names() if k and (who.get("sites") is None or k in who["sites"])]), "sites": who.get("sites"), "links": [x.name for x in self.links.all() if x.on], "widgets": [x.name for x in self.links.services.values() if x.on and x.set.get("widget")] if here and allowed(who, "technical details") else [], "password_min": self.access.rules["password_min"], "settings": {k: s[k] for k in ("mode", "theme", "timezone", "time_format", "duration", "offline", "website_access", "redact_reports", "score")},
+                "host": socket.gethostname() if here else "", "site_name": s["site_name"] if here else "", "setup": self.wizard.state if allowed(who, "setup") else None, "locations": len([k for k in self.monitor.names() if k and (who.get("sites") is None or k in who["sites"])]), "sites": who.get("sites"), "links": [x.name for x in self.links.all() if x.on], "widgets": [x.name for x in self.links.services.values() if x.on and x.set.get("widget")] if here and allowed(who, "technical details") else [], "password_min": self.access.rules["password_min"], **lookroutes.about(self, who), "settings": {k: s[k] for k in ("mode", "theme", "timezone", "time_format", "duration", "offline", "website_access", "redact_reports", "score")},
                 "workflows": workflows.WORKFLOWS, "services": sorted((profiles.public(x) for x in (self.services().values() if here else ())), key=lambda x: (x["category"].lower(), x["name"].lower())), "statuses": results.STATUS}
 
     def report(self, who, job, query):
@@ -904,6 +909,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.command != "HEAD":
                 self.wfile.write(body)
             return
+        if get and path.startswith("/brand") and lookroutes.public(self, app, path):
+            return None
         if get and path == "/healthz":
             return self._json({"ok": True})
         if self.command == "POST" and path == "/api/login":
@@ -928,9 +935,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._enter(result)
         if self.command == "POST" and path == "/api/sites/report":
             return endpoints.site_report(self, app)        # another NetMedic: its signature is checked there
+        if path.startswith("/api/wall/"):
+            return wallboards.screen(self, app, path)      # a screen: it has a cookie of its own, which opens nothing else
         who = app.who(self._token())
         if get and path == "/api/session":                 # the only thing told to strangers: is a name needed to sign in?
-            return self._json(app.about(who) if who else {"accounts": app.names_needed(), "sso": sso.button(app.access.sso) if app.access.sso["on"] else ""})
+            return self._json(app.about(who) if who else {"accounts": app.names_needed(), "sso": sso.button(app.access.sso) if app.access.sso["on"] else "", **lookroutes.about(app, None)})
         if not who:
             raise Reply(401, {"error": "Please sign in"})
         self.actor = who
@@ -1151,6 +1160,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 app.monitor.refresh()
             else:
                 app.accounts.delete(name)
+                if app.look.usable():
+                    boards.gone(app.look.db, name)
                 app.signin.end_all(name)
             return self._json({"ok": True})
         if self.command == "DELETE" and path == "/api/history":

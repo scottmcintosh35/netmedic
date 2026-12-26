@@ -29,6 +29,7 @@ class Everything(Installation):
         self.monitor.stop() if hasattr(self.monitor, "stop") else None
         self.app = web.App("a long password", self.folder.name)
         self.addCleanup(self.app.links.stop)
+        self.addCleanup(self.app.look.close)
         self.monitor, self.links = self.app.monitor, self.app.links
         self.links.hurry = lambda x: None
         self.box, self.zab, self.zoho = sim.NetBox(), sim.Zabbix(), sim.Desk()

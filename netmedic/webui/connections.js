@@ -1,6 +1,6 @@
 // Settings > Connections: other systems, how NetMedic signs in there, and what it may do. A stored password never comes back to this page.
-import {ago, api, button, check, choose, confirmButton, errorLine, h, input, linkButton, plural, say, state, statusIcon, table, when} from "/api.js";
-import {preferences} from "/app.js";
+import {ago, api, button, check, choose, confirmButton, errorLine, h, input, linkButton, loading, plural, say, state, statusIcon, table, when} from "/api.js";
+import {preferences} from "/frame.js";
 import {icon} from "/icons.js";
 
 const PARTS = {
@@ -84,7 +84,7 @@ export function fieldsForm(d, devices = [], after = {}) {
 }
 
 export async function connections(box, query) {
-  const wanted = query.get("show") || "", here = wanted in PARTS ? wanted : "", body = h("div", {class: "stack"}, h("p", {class: "dim"}, "Loading…")), error = errorLine();
+  const wanted = query.get("show") || "", here = wanted in PARTS ? wanted : "", body = h("div", {class: "stack"}, loading()), error = errorLine();
   box.append(h("nav", {class: "tabs second", "aria-label": "Connections"}, [["", ["Overview"]], ...Object.entries(PARTS)].map(([id, [text]]) => h("a", {href: "#/settings/connections" + (id ? "?show=" + id : ""), "aria-current": id === here ? "page" : null}, text))), error, body);
   try { await (here ? one(body, here) : overview(body)); } catch (e) { if (e.status !== 401) { error.textContent = e.message; body.replaceChildren(); } }
 }

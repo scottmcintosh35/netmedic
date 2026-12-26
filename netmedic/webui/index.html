@@ -4,14 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NetMedic</title>
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="icon" id="favicon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/frame.css">
+<link rel="stylesheet" href="/boards.css">
+<link rel="stylesheet" href="/map.css">
+<link rel="stylesheet" href="/wall.css">
+<link rel="stylesheet" href="/brand.css" id="brand-css">
 <script type="module" src="/app.js"></script>
 </head>
 <body>
 <form id="login" class="panel" hidden>
-  <div class="brand"><img src="/icon.svg" alt="" width="40" height="40"><h1>NetMedic</h1></div>
-  <p class="dim">Network troubleshooting in plain English</p>
+  <div class="brand"><img src="/icon.svg" alt="" data-logo><h1 data-app>NetMedic</h1></div>
+  <p class="dim" id="welcome">Network troubleshooting in plain English</p>
   <div class="field" id="name-field" hidden>
     <label for="name">Name</label>
     <input id="name" name="username" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" aria-describedby="name-help">
@@ -25,6 +30,7 @@
   <a id="sso" class="button big" href="/sso/start" hidden></a>
   <p id="login-error" class="error" role="alert"></p>
   <p class="dim small">No password set? The first start printed one in the container log.</p>
+  <div class="support" id="login-support"></div>
 </form>
 <form id="second" class="panel" hidden>
   <div class="brand"><img src="/icon.svg" alt="" width="40" height="40"><h1>One more step</h1></div>
@@ -43,31 +49,53 @@
 </div>
 <div id="shell" hidden>
   <a class="skip" href="#main" id="skip">Skip to the content</a>
-  <header id="top">
-    <button id="menu" type="button" aria-label="Menu" aria-expanded="false" aria-controls="side"></button>
-    <a href="#/" class="brand"><img src="/icon.svg" alt="" width="28" height="28"><span>NetMedic</span></a>
-    <p id="hostbox"><b id="site"></b><span id="host" class="mono"></span><span id="version" class="dim"></span></p>
-    <div id="mode" role="group" aria-label="Interface">
-      <button type="button" data-mode="simple" aria-pressed="true">Simple</button>
-      <button type="button" data-mode="advanced" aria-pressed="false">Advanced</button>
-    </div>
-    <a id="bell" class="button quiet square" href="#/notices" aria-label="Notifications" hidden></a>
-    <a id="open-settings" class="button quiet" href="#/settings"><span>Settings</span></a>
-    <button id="theme" type="button" class="quiet square"></button>
-    <button id="logout" type="button" class="quiet"><span>Sign out</span></button>
-  </header>
   <div id="side">
+    <a href="#/" class="brand"><img src="/icon.svg" alt="" data-logo><span data-app>NetMedic</span></a>
     <nav id="nav" aria-label="Main menu"></nav>
     <div id="tools" hidden>
       <label for="search" class="offscreen">Find a tool</label>
       <input id="search" type="search" placeholder="Find a tool" autocomplete="off">
       <nav id="toolnav" aria-label="Tools"></nav>
     </div>
-    <button id="side-logout" type="button" class="quiet"><span>Sign out</span></button>
-    <p id="side-host" class="dim small"></p>
+    <div id="sidefoot">
+      <button id="collapse" type="button" class="quiet" aria-pressed="false"><span>Collapse the menu</span></button>
+      <p id="side-host" class="dim small"></p>
+    </div>
   </div>
+  <div id="veil" hidden></div>
+  <header id="top">
+    <button id="menu" type="button" class="quiet square" aria-label="Menu" aria-expanded="false" aria-controls="side"></button>
+    <nav id="trail" aria-label="You are here"></nav>
+    <button id="find" type="button" aria-label="Search" aria-haspopup="dialog" aria-keyshortcuts="Control+K"><span>Search</span><kbd>Ctrl K</kbd></button>
+    <div id="mode" role="group" aria-label="Interface">
+      <button type="button" data-mode="simple" aria-pressed="true">Simple</button>
+      <button type="button" data-mode="technician" aria-pressed="false">Technician</button>
+      <button type="button" data-mode="advanced" aria-pressed="false">Advanced</button>
+    </div>
+    <button id="theme" type="button" class="quiet square"></button>
+    <a id="bell" class="button quiet square" href="#/notices" aria-label="Notifications" hidden></a>
+    <div id="who">
+      <button id="account-button" type="button" class="quiet" aria-expanded="false" aria-controls="account"><span class="face" aria-hidden="true"></span><span class="label"></span></button>
+      <div id="account" class="menubox" hidden>
+        <p class="whoami"><b id="who-name"></b><span id="who-role" class="dim small"></span></p>
+        <div id="mode-slot"></div>
+        <div class="segments" id="theme-choice" role="group" aria-label="Theme"><button type="button" data-theme-choice="system">Device</button><button type="button" data-theme-choice="light">Light</button><button type="button" data-theme-choice="dark">Dark</button></div>
+        <div class="links">
+          <a id="open-settings" class="button" href="#/settings"><span>Your settings</span></a>
+          <a id="open-help" class="button" href="#/help"><span>Help</span></a>
+          <a id="open-about" class="button" href="#/about"><span>About NetMedic</span></a>
+          <button id="logout" type="button"><span>Sign out</span></button>
+        </div>
+      </div>
+    </div>
+  </header>
   <main id="main" tabindex="-1"></main>
 </div>
+<dialog id="finder" aria-label="Search">
+  <form class="finderbar" method="dialog" role="search"><label for="finder-text" class="offscreen">Search for</label><input id="finder-text" type="text" role="combobox" aria-expanded="true" aria-controls="finder-list" aria-autocomplete="list" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100" placeholder="Device, address, incident, ticket, tool or help"><button type="button" id="finder-close" class="quiet square" aria-label="Close"></button></form>
+  <div id="finder-list" role="listbox" aria-label="Results"></div>
+  <p class="finderfoot"><span><kbd>↑</kbd> <kbd>↓</kbd> choose</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></p>
+</dialog>
 <div id="live" class="offscreen" role="status" aria-live="polite"></div>
 <noscript>NetMedic needs JavaScript.</noscript>
 </body>

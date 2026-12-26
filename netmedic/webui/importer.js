@@ -1,5 +1,5 @@
 // Taking over records of another system into the list of devices, and which record belongs to which device. Used by Zabbix and NetBox.
-import {api, button, errorLine, h, input, linkButton, plural, redraw, say, table} from "/api.js";
+import {api, button, errorLine, h, input, linkButton, loading, plural, redraw, say, table} from "/api.js";
 
 /** What an import would do, with a choice for each record. send({rows, location, department}) carries it out. */
 export function importTable(box, d, word, help, send) {
@@ -22,7 +22,7 @@ export function importTable(box, d, word, help, send) {
 
 /** Which record is which device, with a way to correct it. */
 export function pairTable(name, word, title) {
-  const body = h("div", null, h("p", {class: "dim"}, "Loading…")), error = errorLine();
+  const body = h("div", null, loading()), error = errorLine();
   let open = false;
   async function load() {
     const [d, all] = await Promise.all([api(`/api/connections/${name}/hosts`), api("/api/devices")]), known = all.devices.filter(x => x.state === "known").map(x => [String(x.id), x.name]);

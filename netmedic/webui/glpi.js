@@ -1,5 +1,5 @@
 // GLPI: which asset belongs to which device, both sides next to each other, what would be taken over, and undoing it. And the way to connect to GLPI in the settings.
-import {api, ago, button, can, choose, confirmButton, copy, deviceTabs, errorLine, h, linkButton, pager, plural, poll, queryText, redraw, say, state, statusIcon, table, when} from "/api.js";
+import {ago, api, button, can, choose, confirmButton, copy, deviceTabs, errorLine, h, linkButton, loading, pager, plural, poll, queryText, redraw, say, state, statusIcon, table, when} from "/api.js";
 import {extend, stateLine} from "/connections.js";
 import {icon} from "/icons.js";
 
@@ -86,7 +86,7 @@ function list(main, query) {
 // --- one device and one asset -----------------------------------------------------------------------------------------------
 const WORDS = {missing: ["attention", "Missing here"], update: ["attention", "Newer in GLPI"], weaker: ["attention", "GLPI counts more"], differs: ["problem", "Different"], other: ["untested", "Another name"], ignored: ["untested", "Left as it is"], same: ["healthy", "Same"], only: ["untested", "Only here"]};
 async function pair(main, query) {
-  const device = Number(query.get("device")) || null, ref = query.get("ref") || "", error = errorLine(), body = h("div", {class: "stack"}, h("p", {class: "dim"}, "Loading…")), preview = h("div");
+  const device = Number(query.get("device")) || null, ref = query.get("ref") || "", error = errorLine(), body = h("div", {class: "stack"}, loading()), preview = h("div");
   main.append(h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/glpi"}, icon("back", 16), "Compare with GLPI")), error);
   if (!device || !ref) return pick(main, device, ref, error);
   main.append(body, preview);
