@@ -95,6 +95,8 @@ _e("TCP_TROUBLE", "This server had trouble with its connections", "The connectio
 _e("TCP_TABLE_FULL", "The server's connection table is nearly full", "When it is full, new connections fail.", ["Ask IT to raise the limit or find out who opens so many connections."], True)
 _e("HOST_PROXY", "This server is set up to use a proxy")
 _e("HOST_NOTE", "Additional information")
+_e("HOST_BLOCKED", "NetMedic may not read the network settings of its own server", "The system on which NetMedic runs does not allow it, so its cable, its address and its router could not be looked at. This is not a fault of the network.",
+   ["Ask IT to allow it if these parts matter; the administrator guide explains how."], False, "unknown")
 _e("CLOCK_OK", "The clock is right")
 _e("CLOCK_WRONG", "The clock of this server is wrong", "Secure websites and sign-ins can fail when the clock is wrong.", ["Ask IT to turn on automatic time."], True)
 _e("CLOCK_OFF", "The clock of this server is a few seconds off", "Websites and sign-ins still work. Times in log files are inaccurate, and the difference can grow.", ["Ask IT to turn on automatic time."], False)

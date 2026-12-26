@@ -94,7 +94,7 @@ function liveNetwork(main, error, failed) {
     if (now === known) return;
     known = now;
     picker.replaceChildren(...names.map(x => h("option", {value: x, selected: x === chosen}, x)));
-    facts.replaceChildren(...[["Gateway", d.gateway ? `${d.gateway} on ${d.gateway_iface}` : "none"], ["DNS", d.dns.join(", ") || "none"], ["Privileges", d.root ? "full" : "limited: some tools need root"]].map(([k, v]) => h("div", null, h("dt", null, k), h("dd", null, v))));
+    facts.replaceChildren(...[["Gateway", d.gateway ? `${d.gateway} on ${d.gateway_iface}` : d.blocked ? "not known" : "none"], ["DNS", d.dns.join(", ") || "none"], ["Privileges", d.root ? "full" : "limited: some tools need root"]].map(([k, v]) => h("div", null, h("dt", null, k), h("dd", null, v))));
   }
   return poll(async alive => {
     const d = await api("/api/overview");

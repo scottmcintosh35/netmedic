@@ -266,6 +266,7 @@ class CommandLine(unittest.TestCase):
         p = subprocess.run("%s -m netmedic cheat | head -1" % sys.executable, shell=True, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.assertEqual(p.stderr, b"")
 
+    @unittest.skipIf(kernel.blocked(), "this environment does not let programs read the network settings: %s" % kernel.blocked())
     def test_kernel_reads(self):
         self.assertTrue(any(l["loopback"] for l in kernel.links()))
         self.assertEqual(kernel.route_get("127.0.0.1")["iface"], "lo")

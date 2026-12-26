@@ -15,6 +15,7 @@ import re
 import secrets
 import threading
 import time
+from urllib.parse import urlsplit
 
 from . import journal, profiles, tickettext, unify, workflows
 from .connections import Refused, Service, Unsure, patience, request, without
@@ -222,7 +223,9 @@ class Desk(Service):
             if not (status == 401 and code in ("INVALID_OAUTH", "UNAUTHORIZED", "")) or again:
                 break
         if 200 <= status < 300:
-            return answer if isinstance(answer, dict) else {}
+            if isinstance(answer, dict) or status == 204:                                    # 204: there is nothing
+                return answer or {}
+            raise (Refused if method == "GET" else Unsure)("%s does not answer like Zoho Desk" % urlsplit(url).hostname)
         wait = patience(headers)
         if status == 429:
             wait = wait or 60
@@ -235,7 +238,10 @@ class Desk(Service):
 
     def rows(self, path, s, query=(), org=True):
         got = self.call("GET", path, query, s=s, org=org)
-        return [x for x in got.get("data") or got.get("teams") or [] if isinstance(x, dict)]
+        found = got.get("data", got.get("teams", None if got else []))
+        if not isinstance(found, list) or any(not isinstance(x, dict) or not x for x in found):
+            raise Refused("Zoho Desk sent a list that NetMedic does not understand")          # never take it for an empty one: a ticket could be made twice
+        return found
 
     def read_lists(self, s, now):
         """Organizations, departments, technicians and what a ticket can have. Fills in what is clear without asking anybody."""
@@ -293,6 +299,8 @@ class Desk(Service):
     def look_at(self, t, now):
         try:
             got = self.call("GET", "/tickets/" + t["ref"], [("include", "assignee")])
+            if str(got.get("id")) != t["ref"]:
+                raise Refused("Zoho Desk sent something else instead of the ticket")
         except Refused as e:
             if e.status != 404:
                 raise

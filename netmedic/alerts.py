@@ -29,6 +29,7 @@ from .parts import ORDER, plain
 from .privacy import safe_text
 from .reports import when
 from .settings import host_name, web_url, write_json
+from .timelimit import Whole
 
 FORMATS = [("json", "JSON, for a program of your own"), ("text", "Slack, Mattermost or Google Chat"), ("discord", "Discord"), ("teams", "Microsoft Teams (workflow)"), ("plain", "Plain text, for example ntfy")]
 SECURITY = [("starttls", "STARTTLS (usually port 587)"), ("tls", "TLS (usually port 465)"), ("none", "None (only inside your own network)")]
@@ -236,7 +237,7 @@ def send_email(c, title, body, report=None):
         server = smtplib.SMTP_SSL(c["host"], c["port"], local_hostname=name, timeout=TIMEOUT, context=_context(c["verify"]))
     else:
         server = smtplib.SMTP(c["host"], c["port"], local_hostname=name, timeout=TIMEOUT)
-    with server:
+    with Whole(server, 8 * TIMEOUT), server:
         if c["security"] == "starttls":
             server.starttls(context=_context(c["verify"]))
         if c["user"]:
@@ -253,11 +254,9 @@ def send_webhook(c, title, body, facts, host):
     if c["format"] == "plain":
         head["Title"] = title.encode("ascii", "replace").decode()
     con = http.client.HTTPSConnection(u.hostname, u.port, timeout=TIMEOUT, context=_context(c["verify"])) if u.scheme.lower() == "https" else http.client.HTTPConnection(u.hostname, u.port, timeout=TIMEOUT)
-    try:
+    with Whole(con, 3 * TIMEOUT):
         con.request("POST", (u.path or "/") + ("?" + u.query if u.query else ""), data, head)
         status = con.getresponse().status
-    finally:
-        con.close()
     if not 200 <= status < 300:                            # a redirect is not followed: it could lead anywhere
         raise UserError("the receiver answered with status %d" % status)
 
@@ -374,6 +373,7 @@ class Alerts:
         return {"email": dict({k: v for k, v in e.items() if k != "password"}, password_set=bool(e["password"])), "damaged": self.damaged, "zone": localtime.zone_name(now), "link": self.link, "details": self.details,
                 "webhook": {"on": w["on"], "format": w["format"], "verify": w["verify"], "secret_set": bool(w["secret"]), "url_set": bool(w["url"]), "url_host": urlsplit(w["url"]).hostname if w["url"] else None},
                 "formats": FORMATS, "security": SECURITY, "repeat": REPEAT, "windows": sorted(shown, key=lambda x: x["next"][0] if x["next"] else 0),
+                "sites": [{"key": "site:%d" % r["id"], "name": r["name"]} for r in self.store.all("SELECT id, name FROM site ORDER BY name COLLATE NOCASE")] if self.store else [],
                 "messages": self.store.all("SELECT id, created, channel, kind, title, tries, next, sent, error FROM message ORDER BY id DESC LIMIT 50") if self.store else []}
 
     def windows_now(self, now):
@@ -383,13 +383,13 @@ class Alerts:
         return [{"name": w["name"], "start": o[0], "end": o[1], "targets": w["targets"]} for w, o in found if o and o[0] <= now]
 
     def maintenance(self, key, now):
-        """The maintenance window in which this target is right now, or None."""
+        """The maintenance window in which this target is right now, with its end as "until", or None."""
         with self.lock:
             for w in self.windows:
                 if not w["targets"] or key in w["targets"]:
                     o = occurrences(w, now)
                     if o and o[0] <= now:
-                        return w
+                        return dict(w, until=o[1])
         return None
 
     def channels(self):

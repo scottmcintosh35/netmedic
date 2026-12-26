@@ -345,13 +345,16 @@ def doctor(f, offline, internet, port, name, portal_url, ntp, parts=PARTS, pings
         f.plan(doctor_steps(offline, parts))
     f.path, f.site = ["host", "local", "gateway"] + ([] if offline else ["internet", "dns", "destination"]), name
     counters = kernel.proto_counters()
-    links, addrs, routes = kernel.links(), kernel.addresses(), kernel.routes()
+    try:
+        links, addrs, routes, blind = kernel.links(), kernel.addresses(), kernel.routes(), None
+    except kernel.Blocked as e:                            # what this server is connected to cannot be seen, but the way through it can still be tried
+        links, addrs, routes, blind = [], [], [], str(e)
     before = {l["name"]: l["stats"] for l in links}
     defaults = sorted((r for r in routes if r["dst"] == "default" and r["type"] == "unicast"), key=lambda r: (r["family"], r["metric"]))
     important = {r["iface"] for r in defaults}
 
     def new_errors():
-        for l in kernel.links():
+        for l in kernel.links() if not blind else ():
             new = sum(l["stats"].get(k, 0) - before.get(l["name"], {}).get(k, 0) for k in ("rx_errors", "tx_errors"))
             if new > 0:
                 f.layer = "1. Link"
@@ -363,15 +366,22 @@ def doctor(f, offline, internet, port, name, portal_url, ntp, parts=PARTS, pings
         f.add("skip", "skipped, because " + why, code="STEP_SKIPPED")
     try:
         f.step("link")
-        if not check_links(f, links, important):
+        if blind:
+            f.section("1. Link")
+            f.add("skip", "the cable, the address and the router were not tested: %s" % blind, code="HOST_BLOCKED")
+            v6 = None
+        elif not check_links(f, links, important):
             return skip("no link is up")
-        f.step("address")
-        v4, v6 = check_addresses(f, addrs, links)
-        f.step("gateway")
-        f.section("3. Routing")
-        for p in route_problems(routes):
-            f.problem(p, "ROUTE_AMBIGUOUS")
-        if not defaults:
+        if not blind:
+            f.step("address")
+            v4, v6 = check_addresses(f, addrs, links)
+            f.step("gateway")
+            f.section("3. Routing")
+            for p in route_problems(routes):
+                f.problem(p, "ROUTE_AMBIGUOUS")
+        if blind:
+            pass
+        elif not defaults:
             f.add("info" if offline else "bad", "no default route: only directly connected networks can be reached",
                   "DHCP did not supply a gateway, or: ip route add default via <router>", "ROUTE_LOCAL_ONLY" if offline else "ROUTE_NONE")
         else:
@@ -384,13 +394,16 @@ def doctor(f, offline, internet, port, name, portal_url, ntp, parts=PARTS, pings
                 f.step("transport")
                 check_transport(f, counters)
             return None
-        if not defaults:
+        if not defaults and not blind:
             return skip("there is no way out of this network")
         found = dns_ok = None
         if "internet" in parts:
             f.step("internet")
             found = check_internet(f, internet, port, pings)
-            if found and "ipv6" in parts:
+            if found and blind:
+                for stage in ("local", "gateway"):
+                    f.passed(stage, "Traffic to the internet passed through it")
+            if found and "ipv6" in parts and not blind:
                 check_ipv6(f, v6, routes)
         if "dns" in parts:
             f.step("dns")
@@ -531,11 +544,16 @@ def check_target(f, host, port=None, scheme=None, path=None, family=0, all_addre
 
     f.step("route")
     f.section("2. Route")
-    route = None
+    route, blind = None, False
     for candidate in ips:
         try:
             route = kernel.route_get(candidate)
             ip = candidate
+            break
+        except kernel.Blocked as e:
+            route = {"iface": None, "gateway": None, "source": None}
+            blind = True
+            f.add("info", "the route was not looked up: %s" % e, code="HOST_BLOCKED")
             break
         except OSError as e:
             last = candidate == ips[-1]
@@ -544,12 +562,13 @@ def check_target(f, host, port=None, scheme=None, path=None, family=0, all_addre
         return None
     if len(ips) > 1:
         f.add("info", "testing %s" % ip, code="TARGET_ADDRESS")
-    local = any(a["address"] == ip for a in kernel.addresses())
-    f.add("ok", "leaves by %s from %s, next hop %s" % (route["iface"], route["source"], route["gateway"] or "this host itself" if local else route["gateway"] or "direct"), code="TARGET_ROUTE")
+    local = any(a["address"] == ip for a in kernel.attempt(kernel.addresses)) or blind and ipaddress.ip_address(ip.split("%")[0]).is_loopback
+    if not blind:
+        f.add("ok", "leaves by %s from %s, next hop %s" % (route["iface"], route["source"], route["gateway"] or "this host itself" if local else route["gateway"] or "direct"), code="TARGET_ROUTE")
     outside = ipaddress.ip_address(ip.split("%")[0]).is_global
     if local:
         f.path = [x for x in f.path if x in ("host", "dns", "destination")]
-    elif not route["gateway"]:
+    elif not route["gateway"] and not blind:
         f.path = [x for x in f.path if x not in ("gateway", "internet")]
     elif not outside:
         f.path.remove("internet")
@@ -563,7 +582,7 @@ def check_target(f, host, port=None, scheme=None, path=None, family=0, all_addre
     f.section("3. Reachability")
     hop = route["gateway"] or ip
     st = probe.ping(ip, 5, 0.2, 1.5) if want("ping") or not port else probe.PingStats(ip)
-    n = None if local else kernel.neighbour(hop)
+    n = None if local else kernel.attempt(kernel.neighbour, hop)
     dead_hop = bool(n) and n["state"] in ("FAILED", "INCOMPLETE")
     if st.received:
         answered()
@@ -608,7 +627,7 @@ def check_target(f, host, port=None, scheme=None, path=None, family=0, all_addre
     elif all_addresses and len(ips) > 1:
         compare_addresses(f, [x for x in ips if x != ip], None, {"state": "open" if st.received else "filtered"}, timeout)
     failed = (r and r["state"] == "filtered") or (not port and not st.received)
-    if failed and not local and route["gateway"]:
+    if failed and not local and (route["gateway"] or blind):
         f.section("5. Where it stops")
         try:
             t = probe.trace(ip, "tcp" if port else "icmp", 25, 2, 1.0, port)
@@ -662,6 +681,8 @@ def compare_addresses(f, ips, port, first, timeout):
     def one(ip):
         try:
             kernel.route_get(ip)
+        except kernel.Blocked:
+            pass
         except OSError:
             return None                              # this host has no way there, for example no IPv6: says nothing about the server
         if port:

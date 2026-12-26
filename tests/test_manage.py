@@ -19,7 +19,7 @@ import zipfile
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from netmedic import alerts, backup, daybook, devices, early, health, incidents, journal, localtime, monitoring, notices, profiles, reports, settings, sites, store, summaries, system, web, wizard
+from netmedic import alerts, backup, daybook, devices, early, health, incidents, journal, localtime, monitoring, notices, profiles, reports, settings, sites, store, summaries, system, uptime, web, wizard
 from netmedic.core import UserError  # noqa: E402
 from test_monitor import BAD, GOOD, START, Base  # noqa: E402
 
@@ -796,13 +796,121 @@ class Calendar(Base):
         for key in ("gateway", "internet"):
             m.store.write(("INSERT INTO span (target, planned, start, end) VALUES (?, 0, ?, ?)", (m.targets[key].id, start, start + hours * 3600)))
 
+    def test_every_page_counts_the_same(self):
+        """The calendar, the monthly report, the monitoring page, the summary and the page Locations, for the same outages."""
+        m, net, gw = self.monitor(self.DAY), None, None
+        net, gw = m.targets["internet"].id, m.targets["gateway"].id
+        first = daybook.bounds("2027-01-01")[0]
+        def incident(t, start, end, planned=0):
+            return ("INSERT INTO incident (target, kind, start, end, seen, planned) VALUES (?, 'down', ?, ?, 0, ?)", (t, start, end, planned))
+        def span(t, start, end, planned=0):
+            return ("INSERT INTO span (target, planned, start, end) VALUES (?, ?, ?, ?)", (t, planned, start, end))
+        steps, day = [], lambda n, hour=0.0: first + n * 86400 + hour * 3600
+        for t in (net, gw):
+            steps += [span(t, day(0), day(5)), span(t, day(5, 12), day(8, 6)), span(t, day(8, 6), day(8, 8), 1), span(t, day(8, 8), day(12))]            # nobody watched on the 6th before noon; maintenance on the 9th
+        steps += [incident(net, day(1, 23.5), day(2, 0.5)),                                 # over midnight
+                  incident(net, day(3, 10), day(3, 11)), incident(gw, day(3, 10.5), day(3, 11.5)),              # two at the same time
+                  incident(net, day(4, 23), day(5, 13)),                                    # NetMedic was off for 12 hours of it
+                  incident(net, day(8, 7), day(8, 9), 1)]                                   # it began in maintenance and went on for an hour
+        m.store.write(*steps)
+        now = day(12)
+        daybook.make_due(m.store, now)
+        cal = daybook.month(m.store, m.names(), 0, "2027-01", now)
+        report = {t["name"]: t for t in summaries.collect(m.store, "month", *summaries.bounds("month", now), now=now)["targets"]}
+        page = {t["name"]: t for t in m.view("30d", True, now)["targets"]}
+        self.assertEqual((report["Internet"]["down_seconds"], report["Router"]["down_seconds"]), (5 * 3600, 3600))        # 1 h + 1 h + 1 h before and 1 h after the gap + 1 h after the maintenance
+        self.assertEqual({k: (t["uptime"], t["watched_seconds"], t["down_seconds"]) for k, t in page.items()}, {k: (t["uptime"], t["watched_seconds"], t["down_seconds"]) for k, t in report.items()})
+        parts = [p for n in range(12) for p in daybook.one_day(m.store, m.names(), 0, "2027-01-%02d" % (n + 1), True, now)["parts"]]
+        for name in ("Router", "Internet"):
+            self.assertEqual((sum(p["down"] for p in parts if p["name"] == name), sum(p["watched"] for p in parts if p["name"] == name)), (report[name]["down_seconds"], report[name]["watched_seconds"]))
+        self.assertEqual(cal["down"], int(5.5 * 3600))                                      # what two parts missed at the same time counts once
+        own = self.sites_row(m, now)
+        self.assertEqual((own["month"], own["month_down"]), (cal["uptime"], cal["down"]))
+        self.assertAlmostEqual(cal["share"], (12 * 24 - 12 - 2) / (12 * 24.0), 3)
+        self.assertEqual({x["date"][-2:]: x["status"] for x in cal["days"][:12]}, {"01": "healthy", "02": "problem", "03": "problem", "04": "problem", "05": "problem", "06": "problem", "07": "healthy", "08": "healthy", "09": "problem", "10": "healthy", "11": "healthy", "12": "healthy"})
+        self.assertEqual(daybook.one_day(m.store, m.names(), 0, "2027-01-09", True, now)["outages"], 0)
+
+    def sites_row(self, m, now):
+        return sites.view(m, settings.current(), True, True, now)["sites"][0]
+
+    def test_today_counts(self):
+        """In 1.7.0, the page Locations left today out until midnight."""
+        m = self.monitor(self.DAY)
+        self.watch(m, self.DAY, 6)
+        m.store.write(("INSERT INTO incident (target, kind, start, end, seen) VALUES (?, 'down', ?, ?, 0)", (m.targets["internet"].id, self.DAY + 3600, self.DAY + 7200)))
+        now = self.DAY + 6 * 3600
+        own = self.sites_row(m, now)
+        self.assertEqual((own["month_down"], own["month"]), (3600, 83.333))
+        self.assertEqual(own["month"], daybook.month(m.store, m.names(), 0, "", now)["uptime"])
+
+    def test_time_that_nobody_watched_is_not_down(self):
+        """In 1.7.0, an outage went on in the calendar while NetMedic was switched off."""
+        m = self.monitor(self.DAY)
+        self.watch(m, self.DAY, 10)
+        self.watch(m, self.DAY + 20 * 3600, 4)
+        m.store.write(("INSERT INTO incident (target, kind, start, end, seen) VALUES (?, 'down', ?, ?, 0)", (m.targets["internet"].id, self.DAY + 9 * 3600, self.DAY + 21 * 3600)))
+        status, data = daybook.measure(m.store, self.DAY, self.DAY + 86400, self.DAY + 2 * 86400)
+        self.assertEqual((status, data["down"], data["watched"], data["possible"], data["outages"]), ("problem", 2 * 3600, 14 * 3600, 86400, 1))
+        self.assertEqual(data["uptime"], [p["uptime"] for p in data["parts"] if p["name"] == "Internet"][0])
+
+    def test_an_incident_over_midnight_is_one(self):
+        m = self.monitor(self.DAY)
+        self.watch(m, self.DAY, 72)
+        m.store.write(("INSERT INTO incident (target, kind, start, end, seen, cid) VALUES (?, 'down', ?, ?, 0, 7)", (m.targets["internet"].id, self.DAY + 23 * 3600, self.DAY + 49 * 3600)))
+        now = self.DAY + 3 * 86400 + 3600
+        daybook.make_due(m.store, now)
+        d = daybook.month(m.store, m.names(), 0, "2027-01", now)
+        self.assertEqual(([x["outages"] for x in d["days"][17:20]], d["incidents"], d["down"]), ([1, 1, 1], 1, 26 * 3600))
+
+    def test_another_time_zone(self):
+        """A day begins at another moment then. What can be counted again is counted again; nothing is counted twice."""
+        m = self.monitor(self.DAY)
+        self.watch(m, self.DAY, 96)
+        m.store.write(("INSERT INTO incident (target, kind, start, end, seen) VALUES (?, 'down', ?, ?, 0)", (m.targets["internet"].id, self.DAY + 86400 + 3600, self.DAY + 86400 + 7200)))       # 01:00 on the 19th in Berlin
+        now = self.DAY + 5 * 86400
+        daybook.make_due(m.store, now)
+        red = lambda: [r["date"] for r in m.store.all("SELECT date FROM day WHERE status = 'problem'")]
+        self.assertEqual(red(), ["2027-01-19"])
+        if sys.version_info >= (3, 9):
+            self.set(timezone="America/New_York")
+            daybook.make_due(m.store, now)
+            self.assertEqual(red(), ["2027-01-18"])                                        # 19:00 on the day before
+            d = daybook.month(m.store, m.names(), 0, "2027-01", now)
+            self.assertEqual((d["down"], d["incidents"]), (3600, 1))
+        m.store.write(("DELETE FROM span", ()), ("DELETE FROM incident", ()))              # what was measured from results that are gone stays
+        self.set(timezone="Europe/Berlin")
+        before = m.store.all("SELECT * FROM day")
+        daybook.make_due(m.store, now)
+        self.assertEqual(m.store.all("SELECT * FROM day"), before)
+
+    def test_days_from_the_version_before(self):
+        """Days that 1.7.0 stored are counted again while their results exist, and stay as they are afterwards."""
+        m = self.monitor(self.DAY)
+        self.watch(m, self.DAY + 86400, 24)
+        old = json.dumps({"watched": 86400, "down": 40000, "uptime": 53.7, "outages": 1, "slow": 0, "warnings": 0, "parts": []})
+        m.store.write(*[("INSERT INTO day VALUES (0, ?, 'problem', ?)", (d, old)) for d in ("2027-01-10", "2027-01-19")])
+        daybook.make_due(m.store, self.DAY + 3 * 86400)
+        self.assertEqual({r["date"]: (r["status"], json.loads(r["data"])["down"]) for r in m.store.all("SELECT * FROM day WHERE date IN ('2027-01-10', '2027-01-19')")}, {"2027-01-10": ("problem", 40000), "2027-01-19": ("healthy", 0)})
+
+    def test_days_of_23_and_25_hours(self):
+        m = self.monitor(self.DAY)
+        for date, hours in (("2027-03-28", 23), ("2027-10-31", 25)):
+            start, end = daybook.bounds(date)
+            self.assertEqual(end - start, hours * 3600)
+            self.watch(m, start, hours)
+            m.store.write(("INSERT INTO incident (target, kind, start, end, seen) VALUES (?, 'down', ?, ?, 0)", (m.targets["internet"].id, end - 3600, end + 60)))
+            status, data = daybook.measure(m.store, start, end, end + 86400)
+            self.assertEqual((status, data["watched"], data["possible"], data["down"], data["uptime"]), ("problem", hours * 3600, hours * 3600, 3600, uptime.percent(hours * 3600, 3600)))
+
     def test_the_four_colors(self):
         m = self.monitor(self.DAY)
         for n, hours in enumerate((24, 24, 24, 11, 24)):
             self.watch(m, self.DAY + n * 86400, hours)
         self.feed(m, "internet", "++---+++", self.DAY + 86400 + 7200)
         m.store.write(("INSERT INTO incident (target, kind, start, end, seen) VALUES (?, 'slow', ?, ?, ?)", (m.targets["internet"].id, self.DAY + 2 * 86400 + 100, self.DAY + 2 * 86400 + 900, 0)),
-                      ("INSERT INTO incident (target, kind, start, end, seen, planned) VALUES (?, 'down', ?, ?, ?, 1)", (m.targets["internet"].id, self.DAY + 4 * 86400 + 100, self.DAY + 4 * 86400 + 900, 0)))
+                      ("INSERT INTO incident (target, kind, start, end, seen, planned) VALUES (?, 'down', ?, ?, ?, 1)", (m.targets["internet"].id, self.DAY + 4 * 86400 + 100, self.DAY + 4 * 86400 + 900, 0)),
+                      ("UPDATE span SET start = ? WHERE target = ? AND start = ?", (self.DAY + 4 * 86400 + 900, m.targets["internet"].id, self.DAY + 4 * 86400)),
+                      ("INSERT INTO span (target, planned, start, end) VALUES (?, 1, ?, ?)", (m.targets["internet"].id, self.DAY + 4 * 86400, self.DAY + 4 * 86400 + 900)))
         now = self.DAY + 5 * 86400 + 3600
         daybook.make_due(m.store, now)
         d = daybook.month(m.store, m.names(), 0, "2027-01", now)
@@ -930,11 +1038,137 @@ class Sites(Base):
         self.report(now)
         b = self.berlin(now)
         self.assertEqual((b["status"], b["words"], b["score"]["score"], [o["title"] for o in b["open"]]), ("degraded", "The internet cannot be reached", 20, ["The internet cannot be reached"]))
-        self.assertTrue(self.berlin(now + 200)["stale"])                                   # still counted as online, but the page says how old it is
+        b = self.berlin(now + 200)                                                         # NetMedic 1.7.0 still called this "Online" or "Degraded"
+        self.assertEqual((b["status"], b["words"], b["stale"], b["score"]["score"]), ("delayed", "No report for 3 min", True, None))
         self.tick(now + 400)
         b = self.berlin(now + 400)
         self.assertEqual((b["status"], b["score"]["score"], b["stale"], b["parts"][1]["name"]), ("offline", None, True, "Internet"))
         self.assertEqual(self.m.overall()[0], "untested")                                  # that Berlin is silent says nothing about this network
+
+    def states(self, start, minutes):
+        return [self.berlin(start + 60 * n)["status"] for n in minutes]
+
+    def test_every_state_and_every_way_between_them(self):
+        for key in ("gateway", "internet"):
+            now = self.feed(self.far, key, "+++++")
+        self.assertEqual(self.berlin(now)["status"], "unknown")                            # it has never reported
+        self.report(now)
+        self.assertEqual(self.states(now, (0, 2, 3, 3.1, 5, 5.1, 600)), ["online", "online", "online", "delayed", "delayed", "offline", "offline"])
+        late = self.berlin(now + 200)
+        self.assertEqual((late["seen"], late["current"], late["status_text"]), (now, False, "Delayed reporting"))
+        now += 240                                                                         # delayed, and back
+        self.assertEqual(self.berlin(now)["status"], "delayed")
+        self.report(now)
+        self.assertEqual(self.berlin(now)["status"], "online")
+        now += 1200                                                                        # offline, and back
+        self.assertEqual(self.berlin(now)["status"], "offline")
+        self.report(now)
+        self.assertEqual(self.berlin(now)["status"], "online")
+        now = self.feed(self.far, "internet", "----", now)                                 # degraded, and back
+        self.report(now)
+        self.assertEqual((self.berlin(now)["status"], self.berlin(now + 200)["status"], self.berlin(now + 400)["status"]), ("degraded", "delayed", "offline"))
+        now = self.feed(self.far, "internet", "+++", now)
+        self.report(now)
+        self.assertEqual(self.berlin(now)["status"], "online")
+        self.report(now + 60, change=lambda d: d.update(watching=False))                   # somebody turned the monitoring off there, and on again
+        b = self.berlin(now + 60)
+        self.assertEqual((b["status"], b["status_text"], b["score"]["score"], b["open"]), ("disabled", "Monitoring disabled", None, []))
+        self.assertEqual(self.states(now + 60, (4, 6)), ["delayed", "offline"])
+        self.report(now + 120, change=lambda d: d.update(status="untested", headline="The first results will be here in a moment"))
+        self.assertEqual(self.berlin(now + 120)["status"], "unknown")
+        self.report(now + 180)
+        self.assertEqual(self.berlin(now + 180)["status"], "online")
+
+    def test_maintenance_of_a_location(self):
+        now = self.feed(self.far, "gateway", "+++++")
+        self.report(now)
+        begin = now + 60
+        self.m.alerts.windows = [{"id": "a" * 12, "name": "Move", "repeat": "once", "start": localtime.parts(begin).strftime("%Y-%m-%dT%H:%M"), "days": [], "minutes": 60, "targets": ["site:%d" % self.id]}]
+        begin = localtime.moment(*[int(x) for x in re.findall(r"\d+", self.m.alerts.windows[0]["start"])])
+        self.assertEqual(self.berlin(begin - 1)["status"], "online")
+        b = self.berlin(begin + 5)
+        self.assertEqual((b["status"], b["status_text"], b["current"]), ("maintenance", "Maintenance", True))
+        self.assertIn("Planned maintenance until ", b["words"])
+        b = self.berlin(begin + 1800)                                                      # it is switched off meanwhile: still maintenance, but the words say what is known
+        self.assertEqual((b["status"], b["current"], b["score"]["score"]), ("maintenance", False, None))
+        self.assertIn("No report for ", b["words"])
+        self.tick(begin + 1800)
+        self.tick(begin + 1900)
+        self.assertEqual([(c["planned"], c["name"]) for c in self.m.store.all("SELECT * FROM cases")], [(1, "Berlin")])
+        self.assertEqual(self.m.store.all("SELECT * FROM notice WHERE severity = 'problem'"), [])
+        self.assertEqual(self.berlin(begin + 3600)["status"], "offline")                   # the window is over
+        self.assertEqual(self.view(begin + 5)["sites"][0]["status"], "unknown")            # only Berlin; here, there are no results
+        self.report(begin + 3700, change=lambda d: d.update(maintenance=begin + 7200))     # maintenance that was planned in Berlin itself
+        self.assertEqual((self.berlin(begin + 3700)["status"], self.berlin(begin + 7300)["status"]), ("maintenance", "offline"))
+        self.m.alerts.windows = [dict(self.m.alerts.windows[0], targets=[], minutes=600)]  # for everything: this location, too
+        self.assertEqual([r["status"] for r in self.view(begin + 3700)["sites"]], ["maintenance", "maintenance"])
+
+    def test_the_limits_can_be_set(self):
+        now = self.feed(self.far, "gateway", "+++++")
+        self.report(now)
+        self.set(site_late_after=10, site_offline_after=30)
+        self.assertEqual(self.states(now, (10, 11, 30, 31)), ["online", "delayed", "delayed", "offline"])
+        self.set(site_late_after=5, site_offline_after=5)                                  # without a time in between
+        self.assertEqual(self.states(now, (5, 5.1)), ["online", "offline"])
+        self.assertRaises(UserError, self.set, site_late_after=20, site_offline_after=10)
+        self.assertRaises(UserError, self.set, site_late_after=1)
+        self.assertEqual(settings.validate({"site_offline_after": 3})["site_late_after"], 3)          # what somebody chose in 1.7.0 stays possible
+
+    def test_after_a_start_of_the_main_one(self):
+        """In 1.7.0, the page said "Offline" although nobody could have reported."""
+        now = self.feed(self.far, "gateway", "+++++")
+        self.report(now)
+        self.m.sites.since = now + 8000
+        b = self.berlin(now + 8060)
+        self.assertEqual((b["status"], b["current"]), ("delayed", False))
+        self.assertIn("This NetMedic was started 1 min ago", b["words"])
+        self.assertEqual(self.berlin(now + 8000 + 301)["status"], "offline")
+        self.report(now + 8100)
+        self.assertEqual(self.berlin(now + 8100)["status"], "online")
+
+    def test_old_values_are_marked_everywhere(self):
+        now = self.feed(self.far, "internet", "+++---")
+        self.report(now)
+        case = self.m.store.one("SELECT id FROM cases WHERE site = ?", self.id)["id"]
+        self.assertNotIn("asof", incidents.load(self.m.store, case, self.m.names(), True, now + 60))
+        self.assertEqual(incidents.load(self.m.store, case, self.m.names(), True, now + 3600)["asof"], now)
+        self.assertEqual([x["title"] for x in self.view(now + 60)["spread"]], ["The internet cannot be reached"])
+        self.assertEqual([x["title"] for x in self.view(now + 3600)["spread"]], ["Berlin does not report"])          # not that its internet is still down
+        r = sites.state_of(self.m, self.id, settings.current(), now + 200)
+        self.assertEqual((r["name"], r["status"], r["seen"]), ("Berlin", "delayed", now))
+        self.assertIsNone(sites.state_of(self.m, 0, settings.current(), now))
+        text = notices.digest_text(self.m, now - 86400, now + 600, 1)[2]
+        self.assertIn("- Berlin: Offline", text)
+
+    def test_the_days_of_a_silent_location(self):
+        """In 1.7.0, a location that stopped at 6 o'clock in the morning had a green day."""
+        noon = daybook.bounds("2027-01-20")[0] + 12 * 3600
+        t = self.far.targets["gateway"].id
+        for day, hours in (("2027-01-19", 24), ("2027-01-20", 12)):
+            self.far.store.write(("INSERT INTO span (target, planned, start, end) VALUES (?, 0, ?, ?)", (t, daybook.bounds(day)[0], daybook.bounds(day)[0] + hours * 3600)))
+        self.report(noon, True)
+        day = lambda now, date="2027-01-20": daybook.days(self.m.store, self.id, "2027-01-01", "2027-01-31", now)[date]
+        self.assertEqual((day(noon)[0], day(noon + 11 * 3600)[0], day(noon + 40 * 3600)[0]), ("healthy", "healthy", "healthy"))          # 12 of 24 hours are just enough
+        self.far.store.write(("UPDATE span SET end = ? WHERE start = ?", (noon - 5 * 3600, daybook.bounds("2027-01-20")[0])))
+        self.report(noon + 60)                                                             # a short report also carries today
+        self.assertEqual((day(noon + 60)[0], day(noon + 7 * 3600)[0], day(noon + 40 * 3600)[0]), ("healthy", "untested", "untested"))
+        self.assertEqual(day(noon + 40 * 3600, "2027-01-19")[0], "healthy")
+        b = self.berlin(noon + 60)
+        self.assertEqual((b["month"], round(b["month_share"], 2)), (100.0, round(31 * 3600 / (noon + 60 - daybook.bounds("2026-12-22")[0]), 2)))
+
+    def test_a_location_with_the_version_before(self):
+        """1.7.0 sends no day between its full reports, no share and no maintenance."""
+        def older(d):
+            d.pop("days")
+            d.pop("maintenance")
+            for p in d["parts"]:
+                p.pop("share")
+        now = self.feed(self.far, "gateway", "+++++")
+        self.assertTrue(self.report(now, change=older)["ok"])
+        b = self.berlin(now)
+        self.assertEqual((b["status"], b["parts"][0]["share"], b["month"]), ("online", None, None))
+        self.assertTrue(self.report(now + 60, True, change=lambda d: [x.pop(k) for x in d["days"] for k in ("possible", "begun", "start", "zone", "rule")])["ok"])
+        self.assertEqual(self.berlin(now + 60)["month"], 100.0)
 
     def test_a_silent_location_is_an_outage(self):
         for key in ("gateway", "internet"):
@@ -1045,7 +1279,7 @@ class Sites(Base):
         self.tick(START + 600)
         self.assertEqual(self.m.store.one("SELECT name FROM cases")["name"], "Berlin")
         rows = self.view(START + 600)["sites"]
-        self.assertEqual([(r["name"], r["status"]) for r in rows], [("Main office", "unknown"), ("Berlin", "offline")])
+        self.assertEqual([(r["name"], r["status"]) for r in rows], [("Main office", "disabled"), ("Berlin", "offline")])
         self.assertIsNone(summaries.collect(self.m.store, "week", START - 86400, START + 86400, START + 700))
         self.assertIn("Berlin", notices.digest_text(self.m, START, START + 700, 1)[2])
 

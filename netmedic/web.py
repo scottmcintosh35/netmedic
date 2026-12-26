@@ -331,7 +331,7 @@ class App:
         os.makedirs(self.folder, mode=0o700, exist_ok=True)
         os.environ["NETMEDIC_DATA"] = data             # and they read the settings and saved services here
         self.jobs = {}
-        self.lock = threading.Lock()
+        self.lock, self.saving = threading.Lock(), threading.Lock()          # who needs both takes saving first
         self.commands = describe_commands()
         self.favorites = self._load_favorites()
         self.access, self.log = Access(data), accesslog.AccessLog(data)
@@ -384,7 +384,9 @@ class App:
         return job.events
 
     def finished(self, job):
-        if self.history.finish(job.record(), job.events):
+        with self.saving:                              # somebody may delete it as soon as it has ended: then it must not be written any more
+            kept = self.jobs.get(job.id) is job and self.history.finish(job.record(), job.events)
+        if kept:
             with self.lock:                            # keep the output of the latest runs in memory, read the others from disk
                 mine = sorted((j for j in self.jobs.values() if j.ended and j.process and j.events is not None and not getattr(j, "stored", False)), key=lambda j: -j.started)
                 for old in mine[KEEP_JOBS:]:
@@ -393,7 +395,7 @@ class App:
     def clean_up(self):
         """Apply the settings for how long runs and files are kept."""
         s = settings.current()
-        with self.lock:
+        with self.saving, self.lock:
             for j in self.history.too_old(list(self.jobs.values())):
                 self.history.delete(j.id)
                 self.jobs.pop(j.id, None)
@@ -412,7 +414,7 @@ class App:
     def forget(self, job):
         if not job.ended:
             raise UserError("stop the test first")
-        with self.lock:
+        with self.saving, self.lock:
             self.history.delete(job.id)
             self.jobs.pop(job.id, None)
 
@@ -694,10 +696,13 @@ class App:
         return "application/json", json.dumps(report, indent=2, default=str), name + ".json" if get("download") == "1" else None, ()
 
     def overview(self):
-        links = kernel.links()
-        addrs = kernel.addresses()
-        gateway = next((r for r in sorted(kernel.routes(), key=lambda r: (r["family"], r["metric"])) if r["dst"] == "default"), None)
-        return {"host": socket.gethostname(), "version": VERSION, "time": time.time(), "root": os.geteuid() == 0,
+        blocked = None
+        try:
+            links, addrs, routes = kernel.links(), kernel.addresses(), kernel.routes()
+        except kernel.Blocked as e:                        # tests can still be run; only what this server is connected to is not known
+            links, addrs, routes, blocked = [], [], [], str(e)
+        gateway = next((r for r in sorted(routes, key=lambda r: (r["family"], r["metric"])) if r["dst"] == "default"), None)
+        return {"blocked": blocked, "host": socket.gethostname(), "version": VERSION, "time": time.time(), "root": os.geteuid() == 0,
                 "gateway": gateway and gateway["gateway"], "gateway_iface": gateway and gateway["iface"],
                 "dns": [ip for ip, _ in dns.resolvers()], "links": [{
                     "name": l["name"], "up": l["admin_up"] and l["carrier"], "kind": l["kind"], "loopback": l["loopback"], "member": l["master"],
@@ -716,6 +721,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version, sys_version = "netmedic", ""
     timeout = 30
+    disable_nagle_algorithm = True                         # head and body are two writes; otherwise the second one waits 40 ms for the receipt of the first
     app = None
     reply = Reply
 
@@ -732,6 +738,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _head(self, code, kind, length=None, extra=()):
         if code < 400:
             self._log_change()
+        self.begun = True
         self.send_response(code)
         self.send_header("Content-Type", kind)
         headers = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": CSP, "Cache-Control": "no-store", "X-Frame-Options": "DENY"}
@@ -832,7 +839,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise Reply(400, {"error": "bad request"})
 
     def _dispatch(self):
-        url, self.actor, self.sent = urlsplit(self.path), None, {}
+        url, self.actor, self.sent, self.begun = urlsplit(self.path), None, {}, False
         try:
             if self.command in ("POST", "DELETE") and self.headers.get("X-Netmedic") != "1":
                 raise Reply(403, {"error": "missing request header"})
@@ -843,6 +850,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._json(*((e.data, e.code) if isinstance(e, Reply) else ({"error": str(e)}, 400)))
         except (BrokenPipeError, ConnectionError, socket.timeout, ssl.SSLError):
             self.close_connection = True
+        except Exception as e:
+            self._failed(e)
+
+    def _failed(self, e):
+        """Something that nobody expected. The visitor gets an answer in any case, and the reason is noted for the administrator."""
+        journal.trouble("browser interface")
+        self.close_connection = True                       # the request may not have been read to its end
+        if self.begun:
+            return
+        text = str(e) if isinstance(e, kernel.Blocked) else "the server says \"%s\"" % e.strerror if isinstance(e, OSError) and e.strerror else "an internal error"
+        try:
+            self._json({"error": "NetMedic could not do this: %s. The page System health shows more to an administrator." % text}, 503 if isinstance(e, kernel.Blocked) else 500)
+        except OSError:
+            pass
 
     do_GET = do_HEAD = do_POST = do_DELETE = _dispatch
 

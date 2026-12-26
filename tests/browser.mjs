@@ -4,7 +4,8 @@
 // --links: the pages of Zabbix, NetBox, Zoho Desk, SNMP and traps instead, against simulated ones (browser_links.mjs).
 // Needs Node 22 and Chrome, Chromium or Edge; no packages. It starts a NetMedic of its own with made-up history on this
 // computer. NETMEDIC_URL uses a running one instead (password in NETMEDIC_PASSWORD), CHROME another browser, and
-// SCREENSHOTS a folder for pictures of the pages. NETMEDIC_SIM is the folder of the data of a running one with --links.
+// SCREENSHOTS a folder for pictures of the pages, and PART=2/3 runs only the second third of the tests. NETMEDIC_SIM is the folder of the data of a running one with --links.
+// SLOW=400 makes every answer 400 ms slower, as on a busy computer.
 import {spawn, spawnSync} from "node:child_process";
 import {createHmac} from "node:crypto";
 import {existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync} from "node:fs";
@@ -42,19 +43,20 @@ async function open({width = 1366, height = 900, dark = false, session = true} =
   const made = await (await fetch(debug + "/json/version")).json(), root = new WebSocket(made.webSocketDebuggerUrl);
   await new Promise(r => { root.onopen = r; });
   let n = 0;
-  const wait = new Map(), errors = [], outside = [], call = (method, params = {}, sessionId) => new Promise((ok, no) => { wait.set(++n, [ok, no, method]); root.send(JSON.stringify({id: n, method, params, sessionId})); });
+  const wait = new Map(), errors = [], outside = [], asked = [], call = (method, params = {}, sessionId) => new Promise((ok, no) => { wait.set(++n, [ok, no, method]); root.send(JSON.stringify({id: n, method, params, sessionId})); });
   root.onmessage = m => {
     const d = JSON.parse(m.data), w = wait.get(d.id);
     if (w) { wait.delete(d.id); if (d.error) w[1](new Error(w[2] + ": " + d.error.message)); else w[0](d.result); }
     else if (d.method === "Runtime.exceptionThrown") errors.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text);
     else if (d.method === "Log.entryAdded" && d.params.entry.level === "error" && !/status of (401|400|403|409)/.test(d.params.entry.text)) errors.push(d.params.entry.text);
+    else if (d.method === "Network.requestWillBeSent" && d.params.request.url.startsWith(URL_ + "/api/")) asked.push(d.params.request.method + " " + d.params.request.url.slice(URL_.length));
     else if (d.method === "Network.requestWillBeSent" && !d.params.request.url.startsWith(URL_) && !/^(data|about):/.test(d.params.request.url)) outside.push(d.params.request.url);
   };
   const {browserContextId} = await call("Target.createBrowserContext"), {targetId} = await call("Target.createTarget", {url: "about:blank", browserContextId}), {sessionId} = await call("Target.attachToTarget", {targetId, flatten: true}), cmd = (method, params) => call(method, params, sessionId);
   for (const x of ["Runtime", "Log", "Network", "Page"]) await cmd(x + ".enable");
   await cmd("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: width < 700});
   await cmd("Emulation.setEmulatedMedia", {features: [{name: "prefers-color-scheme", value: dark ? "dark" : "light"}]});
-  const page = {cmd, errors, outside,
+  const page = {cmd, errors, outside, asked,
     async js(text) {
       const r = await cmd("Runtime.evaluate", {expression: `(async () => {const wait = ms => new Promise(r => setTimeout(r, ms)), $ = x => document.querySelector(x), $$ = x => [...document.querySelectorAll(x)]; ${text}\n})()`, awaitPromise: true, returnByValue: true});
       if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
@@ -69,17 +71,18 @@ async function open({width = 1366, height = 900, dark = false, session = true} =
     go: async hash => { await page.js(`location.hash = ${JSON.stringify("#/" + hash)}; await wait(60)`); },
     /** Click like a person: with the mouse, in the middle of the element. */
     async click(selector, text) {
-      const find = `$$(${JSON.stringify(selector)}).find(e => e.getClientRects().length && ${text ? `e.textContent.trim().includes(${JSON.stringify(text)})` : "true"})`;
+      const find = `$$(${JSON.stringify(selector)}).find(e => e.getClientRects().length && !e.disabled && ${text ? `e.textContent.trim().includes(${JSON.stringify(text)})` : "true"})`;
       await page.until(find, `${selector} ${text || ""}`);
       const p = await page.js(`const e = ${find}; e.scrollIntoView({block: "center"}); await wait(60); const r = e.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}`);
       for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await cmd("Input.dispatchMouseEvent", {type, ...p, button: type === "mouseMoved" ? "none" : "left", clickCount: type === "mouseMoved" ? 0 : 1});
       await sleep(40);
     },
-    fill: (selector, value) => page.js(`const e = $(${JSON.stringify(selector)}); if (!e) throw new Error("no field " + ${JSON.stringify(selector)}); e.focus(); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event("input", {bubbles: true})); e.dispatchEvent(new Event("change", {bubbles: true}))`),
+    fill: async (selector, value) => { await page.until(`$(${JSON.stringify(selector)})`, "the field " + selector); return page.js(`const e = $(${JSON.stringify(selector)}); if (!e) throw new Error("no field " + ${JSON.stringify(selector)}); e.focus(); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event("input", {bubbles: true})); e.dispatchEvent(new Event("change", {bubbles: true}))`); },
     text: (selector = "#main") => page.js(`return ($(${JSON.stringify(selector)}) || {innerText: ""}).innerText`),
     async signIn(name, password) { if (name) await page.fill("#name", name); await page.fill("#password", password); await page.click("#login button"); await page.until('!$("#shell").hidden', "the page after signing in"); },
     async shot(name) { if (!process.env.SCREENSHOTS) return; mkdirSync(process.env.SCREENSHOTS, {recursive: true}); const {data} = await cmd("Page.captureScreenshot", {format: "png", captureBeyondViewport: true}); writeFileSync(join(process.env.SCREENSHOTS, name + ".png"), Buffer.from(data, "base64")); },
     close: () => { root.close(); }};
+  if (process.env.SLOW) await cmd("Network.emulateNetworkConditions", {offline: false, latency: Number(process.env.SLOW), downloadThroughput: -1, uploadThroughput: -1});          // every answer takes this many milliseconds longer: finds tests that only pass on a fast computer
   await cmd("Page.navigate", {url: URL_ + "/"});
   await page.until('$("#login") && (!$("#login").hidden || !$("#shell").hidden)', "the sign-in page");
   if (session) await page.signIn(null, PASSWORD);
@@ -231,7 +234,34 @@ const links = linked && await import("./browser_links.mjs"), TESTS = {
     await p.click(".checks label", "Lisbon"); await p.until('$$(".sidebyside thead th").length === 3', "three of them side by side");
     await p.click("button", "Add a location"); await p.fill("#t-name", "Test branch"); await p.click("button", "Add and show the code"); await p.until('$("#t-code")', "the code"); must(/^NM1-/.test(await p.js('return $("#t-code").value')), "no code");
     await p.click("button", "Done"); await p.until('$$(".sitecard").length === 5 && !$("#t-code")', "the new card"); has(await p.text(), "Waiting for the first report");
-    await p.click('button[aria-label="Remove Test branch"]'); await p.click('button[aria-label="Remove Test branch"]'); await p.until('$$(".sitecard").length === 4', "its removal"); return p;
+    await p.click('button[aria-label="Remove Test branch"]'); await p.click('button[aria-label="Remove Test branch"]'); await p.until('$$(".sitecard").length === 4', "its removal");
+    const card = name => `$$(".sitecard").find(e => e.innerText.includes("${name}")).innerText`; must(/Offline|Delayed reporting/.test(await p.js("return " + card("Lisbon"))), "a silent location looks as if it reported"); has(await p.js("return " + card("Berlin")), "Online");
+    await p.go("settings/alerts"); await p.click("button", "Start maintenance now"); await p.fill("#p-name", "New lines"); await p.click(".editor label", "Location Berlin"); await p.click(".editor button.primary"); await p.until('$$("td").some(e => e.textContent.includes("Going on"))', "the maintenance"); has(await p.text(), "Location Berlin");
+    await p.go("sites"); await p.until(card("Berlin") + '.includes("Maintenance")', "the state of Berlin"); await p.shot("location-maintenance"); await p.go("settings/alerts");
+    await p.click('button[aria-label="Delete New lines"]'); await p.click('button[aria-label="Delete New lines"]'); await p.until('!$$("td").some(e => e.textContent.includes("New lines"))', "its end"); return p;
+  },
+  async "no page asks the server for the same thing twice"() {
+    const p = await open(), bad = [], many = [];
+    for (const page of PAGES.filter(x => !x.startsWith("help?"))) {
+      await p.go("help"); await sleep(120); p.asked.length = 0;
+      await p.go(page); await p.until('!$("#main").innerText.includes("Loading…") && $("#main").innerText.length > 40', page, 25); await sleep(350);
+      const twice = [...new Set(p.asked.filter((x, i) => p.asked.indexOf(x) !== i))];
+      if (twice.length) bad.push(`${page || "home"}: ${twice.join(", ")}`);
+      if (p.asked.length > 8) many.push(`${page || "home"}: ${p.asked.length} requests`);
+    }
+    must(!bad.length && !many.length, [...bad, ...many].join("\n    "));
+    return p;
+  },
+  async "a page that stays open for a while asks calmly, and a page that was left asks for nothing"() {
+    const p = await open(), out = [];
+    for (const page of ["", "monitor?period=24h", "sites", "incidents", "devices", "notices"]) {
+      await p.go(page); await sleep(1500); p.asked.length = 0; await sleep(4500);
+      if (p.asked.length > 4) out.push(`${page || "home"}: ${p.asked.length} requests in 4.5 seconds: ${[...new Set(p.asked)].slice(0, 6).join(", ")}`);
+    }
+    await p.go("help"); await sleep(400); p.asked.length = 0; await sleep(6000);
+    const left = p.asked.filter(x => !/notices\/count|session/.test(x)); if (left.length) out.push("pages that were left still ask: " + left.join(", "));
+    must(!out.length, out.join("\n    "));
+    return p;
   },
   async "a backup: made, checked, restored, and deleted"() {
     const p = await open(); await p.go("settings/backup"); await p.until('$("#b-password")', "the page"); await p.click("button", "Make a backup now"); await p.until('$$("#main tbody tr").length === 1', "the backup");
@@ -350,7 +380,7 @@ for (const [n, width] of WIDTHS.entries()) for (const mode of ["simple", "advanc
 };
 
 // --- running them ------------------------------------------------------------------------------------------------
-const start = Date.now(), word = process.argv[linked ? 3 : 2] || "", names = Object.keys(TESTS).filter(n => word[0] === "!" ? !n.includes(word.slice(1)) : n.includes(word)), failed = [], passed = [];
+const [PART, OF] = (process.env.PART || "1/1").split("/").map(Number), start = Date.now(), word = process.argv[linked ? 3 : 2] || "", names = Object.keys(TESTS).filter(n => word[0] === "!" ? !n.includes(word.slice(1)) : n.includes(word)).filter((_, i) => i % OF === PART - 1), failed = [], passed = [];
 async function run(name) {
   const t = Date.now();
   try {

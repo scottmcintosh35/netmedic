@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Run every test in parallel, each in its own private network.   python3 tests/run.py [WORD in test name]"""
+"""Run every test in parallel, each in its own private network.   python3 tests/run.py [WORD in test name]
+
+PART=2/3 in the environment runs only the second third of them."""
+import ast
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -21,15 +23,22 @@ if os.geteuid() == 0:
 
 
 def tests():
-    for name in ("test_unit.py", "test_results.py", "test_web.py", "test_access.py", "test_signin.py", "test_monitor.py", "test_manage.py", "test_connect.py", "test_snmp.py", "test_zabbix.py", "test_netbox.py", "test_desk.py", "test_about.py", "test_ui.py", "test_lab.py"):
+    for name in ("test_unit.py", "test_results.py", "test_web.py", "test_access.py", "test_signin.py", "test_monitor.py", "test_manage.py", "test_connect.py", "test_snmp.py", "test_zabbix.py", "test_netbox.py", "test_desk.py", "test_about.py",
+                 "test_restricted.py", "test_integrations.py", "test_large.py", "test_ui.py", "test_lab.py"):
         path = os.path.join(HERE, name)
-        cls = None
-        for line in open(path) if os.path.exists(path) else ():
-            m = re.match(r"class (\w+)", line)
-            cls = m.group(1) if m else cls
-            m = re.match(r"    def (test_\w+)", line)
-            if m:
-                yield path, "%s.%s" % (cls, m.group(1))
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding="utf-8") as f:
+            classes = {c.name: c for c in ast.parse(f.read()).body if isinstance(c, ast.ClassDef)}
+
+        def names(c):                                      # also what a class takes over from others in this file
+            for base in c.bases:
+                if isinstance(base, ast.Name) and base.id in classes:
+                    yield from names(classes[base.id])
+            yield from (f.name for f in c.body if isinstance(f, ast.FunctionDef) and f.name.startswith("test_"))
+        for c in classes.values():
+            for test in dict.fromkeys(names(c)) if c.bases else ():            # without a base, it only lends its tests
+                yield path, "%s.%s" % (c.name, test)
 
 
 def one(job):
@@ -44,7 +53,8 @@ def one(job):
     return job[1], p.returncode, time.time() - t0, out.decode("utf-8", "replace")
 
 
-jobs = [t for t in tests() if len(sys.argv) < 2 or sys.argv[1] in t[1]]
+PART, OF = map(int, os.environ.get("PART", "1/1").split("/"))
+jobs = [t for t in tests() if len(sys.argv) < 2 or sys.argv[1] in t[1]][PART - 1::OF]
 start, failed, skipped = time.time(), [], []
 with ThreadPoolExecutor(min(10, max(3, (os.cpu_count() or 2) // 2))) as pool:
     results = list(pool.map(one, jobs))

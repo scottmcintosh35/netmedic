@@ -4,7 +4,7 @@ import platform
 import shutil
 import time
 
-from . import journal, settings, sites
+from . import journal, kernel, settings, sites
 from .core import VERSION
 from .localtime import lasting
 
@@ -36,15 +36,9 @@ def last_checks(monitor):
     """(when a scheduled test last ended, when one last had a good result). After a restart, the history knows it."""
     if not monitor.store:
         return None, None
-    last, good = monitor.tested or 0, 0
-    for t in monitor.store.all("SELECT id FROM target WHERE kind != 'site'"):
-        for key, more in (("last", ""), ("good", " AND ok = 1")):
-            r = monitor.store.one("SELECT time FROM sample WHERE target = ?%s ORDER BY time DESC LIMIT 1" % more, t["id"])
-            if r and key == "last":
-                last = max(last, r["time"])
-            elif r:
-                good = max(good, r["time"])
-    return last or None, good or None
+    newest = "SELECT time FROM sample WHERE target = t.id%s ORDER BY time DESC LIMIT 1"
+    r = monitor.store.one("SELECT max((%s)) AS last, max((%s)) AS good FROM target t WHERE kind != 'site'" % (newest % "", newest % " AND ok = 1"))
+    return max(monitor.tested or 0, r["last"] or 0) or None, r["good"]
 
 
 def view(app, now=None):
@@ -71,6 +65,9 @@ def view(app, now=None):
     if s["monitor"] or last:
         behind = bool(s["monitor"] and last and now - last > late and now - STARTED > late)
         row("check", "Last scheduled check", "attention" if behind else "healthy" if s["monitor"] and last else "untested", ago(last) if last else "None yet", ("The last one with a good result: %s." % ago(good)) if good else "None had a good result in the last two days." if last else "", "#/monitor")
+    why = kernel.blocked()
+    if why:
+        row("kernel", "Network settings of this server", "attention", "Cannot be read", "%s. The network cards, the router, the neighbours and which port of a switch leads here are not known, and these parts are not tested. Everything else goes on." % (why[:1].upper() + why[1:]))
     # --- the disk
     size = m.store.size() if m.store else None
     full = bool(size and size > .95 * s["monitor_max_mb"] * (1 << 20))
@@ -89,10 +86,12 @@ def view(app, now=None):
         old = now - made > (max(2 * every, every + 2) if every else 90) * 86400
         row("backup", "Last successful backup", "attention" if old else "healthy", ago(made), "That is long ago." if old else "" if every else "Backups by schedule are turned off.", "#/settings/backup")
     # --- the other locations
-    there = [x for x in sites.view(m, s, True, False, now)["sites"] if not x["own"]] if m.store else []
+    others = [i for i in m.names() if i]
+    there = sites.view(m, s, True, False, now, others)["sites"] if m.store and others else []
     if there:
-        lost = [x["name"] for x in there if x["stale"] or not x["seen"]]
-        row("sites", "Connected locations", "attention" if lost else "healthy", "%d of %d" % (len(there) - len(lost), len(there)), "No current report from %s." % ", ".join(lost[:5]) if lost else "All of them send their reports.", "#/sites")
+        lost = [x for x in there if x["stale"] or not x["seen"]]
+        named = ", ".join("%s (%s)" % (x["name"], x["status_text"].lower() if x["seen"] else "never reported") for x in lost[:5]) + (" and %d more" % (len(lost) - 5) if len(lost) > 5 else "")
+        row("sites", "Connected locations", "attention" if lost else "healthy", "%d of %d" % (len(there) - len(lost), len(there)), "No current report from %s." % named if lost else "All of them send their reports.", "#/sites")
     r = m.sites.state()
     if r["on"] or r["damaged"]:
         row("reporting", "Reports to the main NetMedic", "problem" if r["damaged"] else "attention" if r["error"] else "healthy" if r["last"] else "untested", ago(r["last"]) if r["last"] else "None yet", r["error"] or "", "#/sites")

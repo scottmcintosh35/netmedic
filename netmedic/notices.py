@@ -5,7 +5,7 @@ person has their own marks for what they have read. Acknowledging counts for eve
 """
 import time
 
-from . import localtime, results
+from . import localtime, results, settings
 from .core import UserError
 from .parts import plain
 
@@ -127,7 +127,7 @@ def digest(monitor, alerts, s, now):
 
 def digest_text(monitor, start, end, days):
     """(status, title, text) of a time, or None if nobody watched."""
-    from .monitoring import availability
+    from .uptime import availability
     from .reports import when
     from .summaries import percent
     store, names = monitor.store, monitor.names()
@@ -153,6 +153,10 @@ def digest_text(monitor, start, end, days):
     warnings = store.all("SELECT title FROM warning WHERE ended IS NULL AND dismissed IS NULL ORDER BY first")
     if warnings:
         lines += ["Early warnings:"] + ["- " + w["title"] for w in warnings[:20]] + [""]
+    from . import sites
+    silent = [x for x in sites.view(monitor, settings.current(), False, False, end)["sites"] if not x["own"] and not x["current"]]
+    if silent:
+        lines += ["Locations without current values:"] + ["- %s: %s" % (x["name"], x["status_text"]) for x in silent[:20]] + [""]
     status = results.PROBLEM if any(not c["end"] for c in cases) else results.ATTENTION if cases or warnings else results.HEALTHY
     title = "%s summary: %s" % ("Daily" if days == 1 else "Weekly", "%d incident%s in %s" % (len(cases), "" if len(cases) == 1 else "s", span) if cases else "no interruption in %s" % span)
     return status, title, "\n".join(lines or ["Everything that was watched worked without an interruption.", ""]).rstrip("\n")

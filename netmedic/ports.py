@@ -203,7 +203,7 @@ class Ports(Service):
     def __init__(self, links):
         self.profiles, self.live, self.agents, self.targets = {}, {}, None, []
         super().__init__(links)
-        self.monitor = links.monitor
+        self.monitor, self.again, self.blind = links.monitor, False, None        # again: gather() has to be repeated; blind: why the own network cards are not known
         self.monitor.ports = lambda: self.targets if self.on else []
 
     # --- settings
@@ -227,8 +227,7 @@ class Ports(Service):
     def save(self, data):
         with self.lock:
             self._write(self.cleaned(data), self.profiles)
-        self.gather()
-        self.links.wake()
+        self.follow()
 
     def for_backup(self, private):
         out = super().for_backup(private)
@@ -314,7 +313,15 @@ class Ports(Service):
             db.write(("INSERT INTO agent (device, born, setup) VALUES (?, ?, ?) ON CONFLICT (device) DO UPDATE SET born = excluded.born, setup = excluded.setup, error = NULL, kind = NULL, fails = 0", (device, born[device], json.dumps(new))))
             self.setups()[device] = new
             self.live.pop(device, None)
-        self.gather()
+        self.follow()
+
+    def follow(self):
+        """Apply what was just saved to the monitoring. It is saved already, so a failure here must not look as if it were not: it is noted and tried again."""
+        try:
+            self.gather()
+        except (UserError, OSError) as e:
+            self.again = True
+            journal.note("SNMP", "the important ports could not be passed on to the monitoring yet: %s" % e, "warning")
         self.links.wake()
 
     def gone(self, device):
@@ -324,7 +331,7 @@ class Ports(Service):
         self.setups().pop(device, None)
         self.live.pop(device, None)
         self._warn(device, {}, time.time())
-        self.gather()
+        self.follow()
 
     def setup_port(self, nic, data):
         """What somebody chose for one port."""
@@ -338,8 +345,7 @@ class Ports(Service):
         if isinstance(high, bool) or not isinstance(high, int) or high and not 10 <= high <= 100:
             raise UserError("the limit must be from 10 to 100 %, or 0 for the usual one")
         db.write(("UPDATE nic SET role = ?, watch = ?, important = ?, note = ?, setup = ? WHERE id = ?", (role, int(watch), important, note.strip(), json.dumps({"high": high}), nic)))
-        self.gather()
-        self.links.wake()
+        self.follow()
 
     # --- which ports count
 
@@ -349,6 +355,15 @@ class Ports(Service):
     def is_important(self, r, state):
         return r["important"] == 1 or r["important"] == 0 and self.set["uplinks"] and self.uplink(r, state)
 
+    def own_cards(self):
+        """The network cards of this server. Without them, it is only not known which port leads here."""
+        try:
+            self.blind = None
+            return kernel.links()
+        except OSError as e:
+            self.blind = str(e) if isinstance(e, kernel.Blocked) else e.strerror or str(e)
+            return []
+
     def gather(self):
         """The important ports as targets of the monitoring, and what is connected to them."""
         out, behind = [], {}
@@ -356,7 +371,7 @@ class Ports(Service):
             store, setups = self.monitor.store, self.setups()
             devices = {d["id"]: d for d in store.all("SELECT id, name, mac, tell FROM device WHERE state = 'known'")} if store else {}
             macs = {d["mac"]: i for i, d in devices.items() if d["mac"]}
-            own = {l.get("mac") for l in kernel.links() if l.get("mac")}
+            own = {l["mac"] for l in self.own_cards() if l.get("mac")}
             where = {}
             for r in self.links.db.all("SELECT * FROM nic ORDER BY device, id"):
                 setup, state = setups.get(r["device"]), json.loads(r["state"] or "{}")
@@ -374,7 +389,7 @@ class Ports(Service):
                 for x in rows:
                     if not isinstance(x, int) and mine and x[0] not in mine:
                         behind.update({d: x[1] for d in x[2]})
-        self.targets, self.monitor.behind = out, behind
+        self.targets, self.monitor.behind, self.again = out, behind, False
 
     # --- when
 
@@ -384,7 +399,7 @@ class Ports(Service):
 
     def tick(self, s, now):
         mono = time.monotonic()
-        if not self.targets and not self.live:
+        if self.again or not self.targets and not self.live:
             self.gather()
         for n, (device, setup) in enumerate(self.setups().items()):
             if not setup["on"] or setup["every"] < 0:
@@ -763,7 +778,7 @@ class Ports(Service):
         store = self.monitor.store
         names = {d["id"]: d["name"] for d in store.all("SELECT id, name FROM device")} if store else {}
         rows = {r["device"]: r for r in self.links.db.all("SELECT device, worked, error FROM agent")} if self.links.used() else {}
-        return dict(super().view(), profiles=[shown(k, p) for k, p in sorted(self.profiles.items(), key=lambda x: x[1]["name"].lower())], auth=[["", "None (not recommended)"]] + [[k, v[0]] for k, v in snmp.AUTH.items()], priv=[["", "None"]] + [[k, v[0]] for k, v in snmp.PRIV.items()], library=bool(snmp.Cipher),
+        return dict(super().view(), blind=self.blind if self.setups() else None, profiles=[shown(k, p) for k, p in sorted(self.profiles.items(), key=lambda x: x[1]["name"].lower())], auth=[["", "None (not recommended)"]] + [[k, v[0]] for k, v in snmp.AUTH.items()], priv=[["", "None"]] + [[k, v[0]] for k, v in snmp.PRIV.items()], library=bool(snmp.Cipher),
                     devices=[dict(id=k, name=names.get(k, "?"), on=a["on"], profile=a["profile"], worked=rows.get(k, {}).get("worked"), error=rows.get(k, {}).get("error")) for k, a in sorted(self.setups().items(), key=lambda x: names.get(x[0], "").lower())])
 
 

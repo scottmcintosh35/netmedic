@@ -6,13 +6,17 @@ import shutil
 import subprocess
 import sys
 
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 
 OK, INFO, WARN, BAD, SKIP = "ok", "info", "warn", "bad", "skip"
 
 
 class UserError(Exception):
     """A problem to show the user as one line, without a traceback (exit code 2)."""
+
+
+class CannotTest(UserError):
+    """This server cannot do the test at all, for example because it has no permission. That says nothing about what was to be tested."""
 
 
 class NeedRoot(UserError):

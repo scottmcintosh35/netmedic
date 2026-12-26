@@ -1,5 +1,5 @@
 // Monitoring: how things are now, when something failed, how fast it was, and the weekly and monthly reports.
-import {advanced, api, button, can, duration, errorLine, h, linkButton, monitorTabs, percentText, plural, poll, say, state, statusIcon, statusText, table, upper, when} from "/api.js";
+import {advanced, api, button, can, duration, errorLine, h, linkButton, monitorTabs, percentText, shareText, plural, poll, say, state, statusIcon, statusText, table, upper, when} from "/api.js";
 import {historyCharts, timeAxis, timeline} from "/charts.js";
 import {explain} from "/help.js";
 import {icon} from "/icons.js";
@@ -78,7 +78,7 @@ export function monitorPage(main, _, query) {
     rows.classList.toggle("wide-rows", wide);
     rows.replaceChildren(...d.targets.map(t => {
       const box = h("div", {class: "chart"}), st = t.watched_now ? t.status : "stopped";
-      const numbers = t.uptime === null ? h("span", {class: "dim"}, t.planned.length ? "Only planned maintenance in this time" : t.watched.length ? "Watched since a moment ago" : "Nothing was recorded in this time") : [h("b", null, percentText(t.uptime)), " available", t.outages ? h("span", {class: "dim"}, ` · ${plural(t.outages, "interruption")}, ${duration(t.down_seconds)} in total`) : h("span", {class: "dim"}, t.down_seconds ? ` · down for ${duration(t.down_seconds)}` : " · no interruption")];
+      const numbers = t.uptime === null ? h("span", {class: "dim"}, t.planned.length ? "Only planned maintenance in this time" : t.watched.length ? "Watched since a moment ago" : "Nothing was recorded in this time") : [h("b", null, percentText(t.uptime)), " available", t.outages ? h("span", {class: "dim"}, ` · ${plural(t.outages, "interruption")}, ${duration(t.down_seconds)} in total`) : h("span", {class: "dim"}, t.down_seconds ? ` · down for ${duration(t.down_seconds)}` : " · no interruption"), shareText(t.share) && h("span", {class: "dim"}, " · " + shareText(t.share))];
       const row = h("article", {class: "watchrow"}, h("div", {class: "watchhead"}, icon(PIC[t.kind] || t.icon || "app", 22), h("div", null, h("div", {class: "row"}, h("h4", null, t.name), WORD[t.kind] && explain(WORD[t.kind]), h("span", {class: "badge " + (st === "stopped" ? "untested" : st)}, statusIcon(st, 16), st === "stopped" ? "No longer watched" : st === "healthy" ? "Working" : st === "problem" ? "Down" : st === "attention" ? "Unsteady" : "No result yet")),
         h("p", null, numbers), t.detail && t.status !== "healthy" && advanced() ? h("p", {class: "dim small"}, upper(t.detail)) : null)), box);
       box.draw = () => timeline(box, t, d.period);

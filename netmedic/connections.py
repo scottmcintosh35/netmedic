@@ -14,13 +14,14 @@ import re
 import socket
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlencode, urlsplit
 
 from . import journal, ldap, settings
 from .core import VERSION, UserError
 from .privacy import HIDDEN, safe_note
 from .store import Database
+from .timelimit import Whole
+from .workers import Workers
 
 FILE = "connect.db"
 TABLES = ["""
@@ -52,6 +53,7 @@ CREATE INDEX trap_last ON trap (last);
 """]
 MISSING = object()                                     # an address under /api/ that does not exist
 LIMIT, TIMEOUT = 32 << 20, 20                          # bytes of an answer; seconds
+WHOLE = 3                                              # so many times TIMEOUT may one answer take from its beginning to its end
 WAITS = [60, 120, 300, 600, 1800, 3600]                # seconds until the next try after failures in a row
 LOCAL = ("localhost", "127.0.0.1", "::1")
 
@@ -154,11 +156,11 @@ def form(fields, values):
 
 # --- talking to other systems ----------------------------------------------------------------------------------------------------
 
-def request(url, ca="", plain=False, method=None, form=None, data=None, headers=None, body=None, kind=None, timeout=TIMEOUT):
+def request(url, ca="", plain=False, method=None, form=None, data=None, headers=None, body=None, kind=None, timeout=None):
     """(status, headers, the JSON of the answer or None). A redirect is not followed. plain: http without encryption is allowed.
 
     Raises UserError if nothing was sent, and Unsure if the connection broke after a request that may have changed something."""
-    u = urlsplit(settings.web_url(url))
+    u, timeout = urlsplit(settings.web_url(url)), timeout or TIMEOUT
     if u.scheme.lower() == "http":
         if not plain and u.hostname not in LOCAL:
             raise UserError("the address begins with http://, so the password or token could be read on the way; use https://, or allow it in the settings")
@@ -175,16 +177,17 @@ def request(url, ca="", plain=False, method=None, form=None, data=None, headers=
     method = method or ("GET" if body is None else "POST")
     sent = False
     try:
-        con.connect()
-        sent = True
-        con.request(method, (u.path or "/") + ("?" + u.query if u.query else ""), body.encode() if isinstance(body, str) else body, head)
-        r = con.getresponse()
-        got = r.read(LIMIT + 1)
+        with Whole(con, WHOLE * timeout):
+            con.connect()
+            sent = True
+            con.request(method, (u.path or "/") + ("?" + u.query if u.query else ""), body.encode() if isinstance(body, str) else body, head)
+            r = con.getresponse()
+            got = r.read(LIMIT + 1)
+            if r.length and len(got) <= LIMIT:             # it announced more than it sent
+                raise http.client.IncompleteRead(b"")
     except (OSError, http.client.HTTPException) as e:
-        words = "%s: %s" % (u.hostname, ldap.why_not(e) if isinstance(e, OSError) else "it sent something that is not a web page")
+        words = "%s: %s" % (u.hostname, ldap.why_not(e) if isinstance(e, OSError) else "its answer broke off" if isinstance(e, http.client.IncompleteRead) else "it sent something that is not a web page")
         raise (Unsure if sent and method != "GET" else UserError)(words)
-    finally:
-        con.close()
     if len(got) > LIMIT:
         raise UserError("%s: the answer is too large" % u.hostname)
     if 300 <= r.status < 400:
@@ -406,7 +409,7 @@ class Connections:
             p.rest()
         with self.lock:
             if self.pool:
-                self.pool.shutdown(wait=False)
+                self.pool.stop()
         self.close()
 
     # --- the file
@@ -494,7 +497,7 @@ class Connections:
         if self.ports:
             self.ports.agents = None
             self.ports.live.clear()
-            self.ports.gather()
+            self.ports.follow()
 
     def swap(self, path):
         """The file of a backup with traffic, problems, differences and tickets takes the place of the present one. The list of what was written to other systems stays complete."""
@@ -544,8 +547,8 @@ class Connections:
 
     def submit(self, job, *args):
         with self.lock:
-            self.pool = self.pool or ThreadPoolExecutor(8)
-        return self.pool.submit(job, *args)
+            self.pool = self.pool or Workers(8, "connections")
+        self.pool.submit(job, *args)
 
     def tick(self, s, now):
         """Called every few seconds by the loop of the monitoring. Returns the seconds after which it wants to be called again, or None."""

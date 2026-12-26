@@ -165,9 +165,8 @@ def _calendar(c, rest):
     if not c.names:
         raise UserError("your account is limited to a location that no longer exists; ask an administrator")
     site = c.number("site", 0 if 0 in c.names else min(c.names))         # without a wish: this location, or the first one that this person may see
-    if not rest:
-        return daybook.month(c.store(), c.names, site, c.get("month"), c.now)
-    return daybook.one_day(c.store(), c.names, site, rest[1:], c.technical, c.now)
+    found = daybook.month(c.store(), c.names, site, c.get("month"), c.now) if not rest else daybook.one_day(c.store(), c.names, site, rest[1:], c.technical, c.now)
+    return dict(found, reporting=sites.state_of(c.monitor, site, settings.current(), c.now))
 
 
 def _sites(c, rest):

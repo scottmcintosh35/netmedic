@@ -68,6 +68,8 @@ export const lasted = x => x < 60 ? x.toFixed(x < 10 ? 1 : 0) + " s" : x < 3600 
 export const duration = x => x < 60 ? Math.round(x) + " s" : x < 3600 ? Math.round(x / 60) + " min" : x < 86400 ? Math.floor(x / 3600) + " h" + (x % 3600 >= 60 ? " " + Math.floor(x % 3600 / 60) + " min" : "") : plural(Math.floor(x / 86400), "day") + (x % 86400 >= 3600 ? " " + Math.floor(x % 86400 / 3600) + " h" : "");
 /** Availability. It is never rounded up to 100% when something was missing. */
 export const percentText = v => v === null || v === undefined ? "–" : v === 100 ? "100%" : (v > 99.99 ? Math.floor(v * 1000) / 1000 : Math.floor(v * 100) / 100) + "%";
+/** An availability is worth only as much as the time that was watched: say so when a good part of it is missing. */
+export const shareText = v => v === null || v === undefined || v >= .9 ? "" : `watched ${v < .01 ? "less than 1" : Math.floor(v * 100)}% of the time`;
 export const upper = t => t ? t[0].toUpperCase() + t.slice(1) : "";
 export const plural = (n, word) => `${n} ${n === 1 ? word : word.replace(/([^aeiou])y$/, "$1ie") + "s"}`;
 

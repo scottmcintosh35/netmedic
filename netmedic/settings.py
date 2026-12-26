@@ -79,7 +79,8 @@ SCHEMA = [
     ("devices", "device_networks", "networks", [], "Networks that may be scanned for devices", "For example 192.168.1.0/24. Only enter networks that you are responsible for: a scan sends a message to every address in them. At most 4096 addresses in each.", None),
     ("devices", "device_scan", "choice", 0, "Scan them by itself", "", [(0, "Never, only when somebody starts it"), (1, "Every hour"), (6, "Every 6 hours"), (24, "Every day")]),
     ("devices", "device_unknown", "flag", True, "Tell when a scan finds an unknown device", "In the notification center.", None),
-    ("sites", "site_offline_after", "number", 5, "A location counts as offline after so many minutes without a report", "Each location reports once a minute.", (3, 1440)),
+    ("sites", "site_late_after", "number", 3, "A location counts as reporting late after so many minutes without a report", "Its values are shown as old from then on, and no message is sent. Each location reports once a minute.", (2, 1440)),
+    ("sites", "site_offline_after", "number", 5, "A location counts as offline after so many minutes without a report", "This is an outage: it appears under Incidents, and a message is sent if you want messages.", (3, 1440)),
     ("storage", "monitor_days", "number", 90, "Keep the history for (days)", "Every single test is kept for 2 days, and quarter-hour values after that.", (7, 1100)),
     ("storage", "monitor_max_mb", "number", 200, "Size of the history at most (MB)", "If it grows larger, the oldest part is deleted.", (10, 5000)),
     ("storage", "report_months", "number", 24, "Keep weekly and monthly reports for (months)", "", (1, 120)),
@@ -244,6 +245,8 @@ def validate(changes, base=None):
     for low, high, what in (("latency_good_ms", "latency_warn_ms", "delay"), ("dns_good_ms", "dns_warn_ms", "name lookup")):
         if out[low] >= out[high]:
             raise UserError("the \"good\" limit for %s must be below the \"warn\" limit" % what)
+    if out["site_late_after"] > out["site_offline_after"]:
+        raise UserError("a location must not count as offline before it counts as reporting late")
     if not out["internet_targets"]:
         raise UserError("enter at least one address that proves internet access")
     if out["speed_on"] and not out["speed_url"]:
@@ -282,7 +285,7 @@ def current():
             try:
                 out = validate({key: value}, out)
             except UserError:
-                if key in ("dns_policy", "latency_good_ms", "latency_warn_ms", "dns_good_ms", "dns_warn_ms", "speed_on"):
+                if key in ("dns_policy", "latency_good_ms", "latency_warn_ms", "dns_good_ms", "dns_warn_ms", "speed_on", "site_late_after", "site_offline_after"):
                     try:                               # these depend on one another: try them together
                         out = validate({k: v for k, v in stored.items() if k in DEFAULTS}, out)
                     except UserError:

@@ -11,7 +11,7 @@ import socket
 import struct
 import time
 
-from .core import UserError, run
+from .core import CannotTest, UserError, run
 
 IP_TTL, IP_TOS, IP_MTU_DISCOVER, IP_RECVERR, IP_RECVTTL = 2, 1, 10, 11, 12
 IPV6_UNICAST_HOPS, IPV6_MTU_DISCOVER, IPV6_RECVERR, IPV6_RECVHOPLIMIT, IPV6_HOPLIMIT, IPV6_TCLASS = 16, 23, 25, 51, 52, 67
@@ -52,6 +52,20 @@ def reverse(ip):
         return socket.getnameinfo((ip, 0), socket.NI_NAMEREQD)[0]
     except (OSError, UnicodeError):
         return None
+
+
+def own_addresses(networks):
+    """The addresses that this server uses to reach these networks, without asking the kernel for its list. Nothing is sent."""
+    out = set()
+    for net in networks:
+        n = ipaddress.ip_network(net)
+        with socket.socket(socket.AF_INET6 if n.version == 6 else socket.AF_INET, socket.SOCK_DGRAM) as s:
+            try:
+                s.connect((str(n[1] if n.num_addresses > 1 else n[0]), 9))
+                out.add(s.getsockname()[0])
+            except OSError:
+                pass
+    return out
 
 
 def family_of(ip):
@@ -372,10 +386,12 @@ def _system_ping(ip, count, interval, timeout, size, st):
     code, out, err = run(["ping", "-n", "-c", str(count), "-i", str(max(0.2, interval)), "-W",
                           str(max(1, int(timeout))), "-s", str(size), ip], timeout=count * (interval + 1) + timeout + 5)
     if code == 127:
-        raise UserError("no permission for ICMP and no `ping` program; re-run with sudo")
+        raise CannotTest("no permission for ICMP and no `ping` program; re-run with sudo")
     st.sent = count
     st.rtts = [float(x) for x in re.findall(r"time[=<]([\d.]+) ?ms", out)][:count]
     st.ttls = {int(x) for x in re.findall(r"ttl=(\d+)", out)}
+    if not st.rtts and re.search(r"not permitted|permission denied", err, re.I) and "sendmsg" not in err:        # sendmsg: a firewall of this server, which is a finding
+        raise CannotTest("no permission for ICMP, neither here nor for the `ping` program; re-run with sudo")
     if not st.rtts and err.strip():
         st.errors.append(err.strip().splitlines()[0])
     return st

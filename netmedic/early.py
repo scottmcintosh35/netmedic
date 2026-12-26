@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from . import journal, kernel, localtime, notices, probe, profiles, reports, settings, workflows
 from .cmd_app import http_error, tls_inspect
 from .core import VERSION, UserError
+from .timelimit import Whole
 
 EVERY = {"links": 300, "history": 3600, "certificates": 6 * 3600, "baseline": 6 * 3600}
 TECHNICAL = ("links", "baseline", "port", "health")          # kinds that standard users do not see
@@ -65,7 +66,7 @@ def download(url, seconds, limit):
     u, start = urlsplit(url), time.perf_counter()
     try:
         con = http.client.HTTPSConnection(u.hostname, u.port, timeout=10, context=ssl.create_default_context()) if u.scheme.lower() == "https" else http.client.HTTPConnection(u.hostname, u.port, timeout=10)
-        try:
+        with Whole(con, seconds + 30):
             con.request("GET", (u.path or "/") + ("?" + u.query if u.query else ""), headers={"User-Agent": "netmedic/%s" % VERSION, "Accept": "*/*", "Cache-Control": "no-cache"})
             r = con.getresponse()
             if r.status != 200:
@@ -79,8 +80,6 @@ def download(url, seconds, limit):
                 if mark is None and time.perf_counter() - began >= 1:          # the first second is slower: the connection finds its speed
                     mark, early = time.perf_counter(), total
             end = time.perf_counter()
-        finally:
-            con.close()
     except (OSError, http.client.HTTPException) as e:
         raise UserError(http_error(e))
     took, size = (end - mark, total - early) if mark and end - mark >= 1 else (end - began, total)
@@ -95,7 +94,7 @@ def trends(store, now, s):
     """{key: warning} from the quarter-hour values of the last two weeks. Only days that were watched for at least half count."""
     shift = localtime.offset(now)
     today, out, by = int((now + shift) // 86400), {}, {}
-    for r in store.all("SELECT target, CAST((start + ?) / 86400 AS INTEGER) AS day, count(*) AS n, sum(ms_sum) / nullif(sum(ms_count), 0) AS ms, sum(loss_sum) / nullif(sum(loss_count), 0) AS loss FROM slot WHERE start > ? GROUP BY 1, 2 ORDER BY 1, 2", shift, now - (DAYS + 1) * 86400):
+    for r in store.all("SELECT s.target, CAST((s.start + ?) / 86400 AS INTEGER) AS day, count(*) AS n, sum(ms_sum) / nullif(sum(ms_count), 0) AS ms, sum(loss_sum) / nullif(sum(loss_count), 0) AS loss FROM target t CROSS JOIN slot s ON s.target = t.id AND s.start > ? GROUP BY t.id, 2 ORDER BY t.id, 2", shift, now - (DAYS + 1) * 86400):
         if r["n"] >= 48 and r["day"] < today:
             by.setdefault(r["target"], []).append(r)
     limits = {"gateway": s["gateway_warn_ms"], "internet": s["latency_warn_ms"], "dns": s["dns_warn_ms"]}
@@ -239,6 +238,8 @@ class Early:
             self.busy.discard(name)
 
     def _links(self, s, now):
+        if kernel.blocked():
+            return                                         # the page System health says so
         self.put(("link:", "errors:"), links(self.monitor.store, now, self.last) if "links" in s["early_checks"] else {}, s, now)
 
     def _history(self, s, now):
