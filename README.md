@@ -8,12 +8,13 @@ something fails, and warns before some of it does. Network engineers get 34 tool
 
 ![The result of a test, with the failing part marked](docs/result.jpg)
 
-It needs Python 3.8+ and nothing else: no packages and no internet access (only [encrypted backups](docs/administrator-guide.md#backup-and-restore) need one, which the Docker image contains). It talks to the kernel
+It needs Python 3.8+ and nothing else: no packages and no internet access (only [encrypted backups](docs/administrator-guide.md#backup-and-restore) and encrypted SNMPv3 need one, which the Docker image contains). It talks to the kernel
 and the wire directly, so it works on minimal servers where `dig`, `mtr`, `tcpdump` and `nmap` are missing.
 
 * **[Quick start](docs/quick-start.md)**: for everybody who has a problem and no networking knowledge.
 * **[Administrator guide](docs/administrator-guide.md)**: accounts, Active Directory, single sign-on, services, monitoring, devices, locations, alerts, backups, settings, upgrading, troubleshooting.
-* **[Changelog](CHANGELOG.md)**: what is new in 1.6.0.
+* **[Connections](docs/connections.md)**: Zabbix, NetBox, Zoho Desk, and switches, UPSs and servers over SNMP.
+* **[Changelog](CHANGELOG.md)**: what is new in 1.7.0.
 
 ## Install with Portainer
 
@@ -53,7 +54,7 @@ the source can stay.
 | `NETMEDIC_PASSWORD` | made up | Left empty, a password is made up at the first start and printed in the container log. |
 | `NETMEDIC_PORT` | `8787` | Choose another one if this port is taken. |
 | `NETMEDIC_BIND` | `0.0.0.0` | One address of the server, to listen only there. |
-| `NETMEDIC_VERSION` | `latest` | For example `1.6.0`, to stay on one version. |
+| `NETMEDIC_VERSION` | `latest` | For example `1.7.0`, to stay on one version. |
 | `TZ` | `UTC` | Time zone of the times in the output, for example `America/Chicago`. |
 
 To update, open the stack, choose **Pull and redeploy**, turn on **Re-pull image and redeploy**, then **Update**. Without
@@ -78,11 +79,19 @@ The command line is there too: `docker exec -it netmedic netmedic doctor`.
 * What fails together is one **incident**, with notes, a solution and a printable report. A **calendar** shows good and bad days at a glance.
 * **Early warnings** find certificates that expire soon, connections that get slower from day to day, damaged cables, and faults that come back.
 * **What Changed?** compares the network with a baseline that you saved while everything worked.
-* **Devices** is a list of what is in the network, by hand, from a CSV file, or from a scan of the networks that you allow.
+* **Devices** is a list of what is in the network, by hand, from a CSV file, from Zabbix or NetBox, or from a scan of the networks that you allow.
+* **Ports of a switch**, drawn as they are: what is connected, how fast, how busy, with errors, VLAN and power; and the health of switches, UPSs and servers. Read with SNMP, encrypted with version 3. Devices can also report by themselves (traps).
+* **Zabbix**: its problems, explained in plain words next to the incidents of NetMedic, and a test that starts from there. NetMedic can send its measurements back; a template is included.
+* **NetBox**: the inventory next to the device, and a list of what does not fit reality. You decide about each difference.
+* **Zoho Desk**: a ticket from what was found, which you read before it is sent. One problem makes one ticket.
 * **Locations**: other installations report to this one, signed, once a minute. You see whether an outage affects one location or several.
 * **Backups** by hand or by schedule, without passwords or encrypted. Before a restore you see what would change.
 
 ![Monitoring: uptime, and a timeline of the interruptions](docs/monitoring.jpg)
+
+![A switch: one square for each port, and the traffic of one of them](docs/ports.jpg)
+
+![One device: inventory, monitoring, incidents and tickets together](docs/device.jpg)
 
 ![Locations side by side, and whether an outage affects one or several](docs/locations.jpg)
 
@@ -90,9 +99,9 @@ The command line is there too: `docker exec -it netmedic netmedic doctor`.
 
 ![Active Directory: groups decide the role, and the test explains each step](docs/directory.jpg)
 
-All of this is optional. What contacts others or sends something is off until an administrator turns it on. There is no connection to NetBox yet; its CSV export can be imported.
+All of this is optional. What contacts others or sends something is off until an administrator turns it on, and other systems are only read until an administrator allows more.
 
-Upgrading from 1.5.0 or earlier keeps everything that is stored: see [Upgrading](docs/administrator-guide.md#upgrading).
+Upgrading from 1.6.0 or earlier keeps everything that is stored: see [Upgrading](docs/administrator-guide.md#upgrading).
 
 ### Keep it private
 
@@ -144,7 +153,7 @@ failure is usually the cause of the later ones, so that is the one it tells you 
 | No address from DHCP, or a wrong one | `sudo netmedic dhcp` |
 | Which switch port is this? | `sudo netmedic lldp` |
 | Who is on this subnet? | `netmedic sweep` |
-| Errors on a switch port | `netmedic snmp SWITCH -c COMMUNITY` |
+| Errors on a switch port | `netmedic snmp SWITCH -u USER --auth sha256 --priv aes`, or `-c COMMUNITY` for older versions |
 | Slow link, bufferbloat | `netmedic perf -s` on one host, `netmedic perf HOST` on the other |
 | Website is slow: network or server? | `netmedic http URL` |
 | Certificate problems | `netmedic tls HOST` |
@@ -168,6 +177,7 @@ Also included: `links` `watch` `neigh` `route` `trace` `subnet` `sockets` `tcp` 
   public resolvers. Nothing else sends names to public DNS servers, unless an administrator allows it. Monitoring, once it is on, tests the same
   internet addresses, your saved services and devices; messages go only to the mail server and the webhook that you enter, reports only to the main NetMedic that you connect;
   names and passwords only to the directory that you enter, over an encrypted connection.
+  Zabbix, NetBox, Zoho Desk and devices with SNMP are contacted only after an administrator has entered them.
   The speed test is off and has no address until you enter one.
 * **Secrets.** Passwords and tokens in web addresses are used for the test, but never shown, stored or reported.
 * **It changes nothing.** No command alters the configuration of this host. `dhcp` never takes a lease.
@@ -176,6 +186,8 @@ Also included: `links` `watch` `neigh` `route` `trace` `subnet` `sockets` `tcp` 
 ## Limits
 
 * SNMP only reads. Encrypted SNMPv3 needs the Python package `cryptography`; signing in without encryption works without it.
+* Zoho Desk and devices of Cisco, Meraki, Ubiquiti, APC, Eaton, Dell and Synology were only tested with simulations: see
+  [what was tested](docs/connections.md#what-was-tested-and-what-was-not).
 * Single sign-on is OpenID Connect only; SAML and Kerberos are not supported.
 * `capture` is written in Python and misses packets on busy links (it tells you when). On those, record with `tcpdump -w`
   and run `netmedic pcap` on the file.
@@ -189,6 +201,7 @@ Also included: `links` `watch` `neigh` `route` `trace` `subnet` `sockets` `tcp` 
 sh build.sh                 # makes dist/netmedic
 python3 tests/run.py        # everything, in parallel; or: python3 tests/run.py Doctor
 node tests/browser.mjs      # every page in a real browser; needs Node 22 and Chrome, Chromium or Edge
+node tests/browser.mjs --links  # the same for the connections, with a simulated Zabbix, NetBox, Zoho Desk and switches
 sh tests/persistence.sh IMAGE   # what is stored survives a new container, an update and a step back; needs Docker
 sh tests/directory.sh       # sign in with a real Samba domain controller, OpenLDAP and Keycloak in containers; needs Docker
 python3 tests/make_samples.py   # record the sample results again, after changing what a tool prints

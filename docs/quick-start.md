@@ -80,6 +80,15 @@ different now.
 The bell at the top shows what has happened since you last looked. Open an entry to read more; it is then marked as read, only for you.
 If a warning says **estimate**, NetMedic calculated what may happen if things go on like this. It has not happened, and may not.
 
+## 8. For technicians: devices, ports and tickets
+
+If your administrator has connected them, the page of a **device** shows more than whether it is there: its entry in the inventory, its problems in Zabbix, and its tickets. For a switch, **Ports and health** draws its ports.
+Green is connected, gray is free, amber is a warning, red is a fault, and a blue mark leads to the next switch. Press a port to see its traffic and what is connected.
+
+![A switch: one square for each port](ports.jpg)
+
+**Create a ticket** writes down what NetMedic has found. Read it, change what you like, then send it. If there is a ticket already, you see that one.
+
 ## Good to know
 
 * **The tests run on the NetMedic server, not on your computer.** If the server is fine and your computer is not, the cause is
