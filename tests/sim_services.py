@@ -8,6 +8,7 @@ import json
 import re
 import socket
 import socketserver
+import ssl
 import struct
 import threading
 import time
@@ -17,7 +18,8 @@ from urllib.parse import parse_qs, urlsplit
 class Site:
     """A small web server. answer(method, path, query, headers, body) -> (status, JSON or bytes or None, headers)."""
 
-    def __init__(self, port=0):
+    def __init__(self, port=0, cert=None):
+        """cert: a file with a certificate and its key, for https."""
         self.asked, self.down, self.lock = [], None, threading.RLock()          # down: a status that every request gets, as in an outage
         self.spoil = None                                  # a way to answer wrongly: see spoiled()
         site = self
@@ -71,7 +73,11 @@ class Site:
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
         self.server.daemon_threads = True
         self.port = self.server.server_address[1]
-        self.url = "http://127.0.0.1:%d" % self.port
+        self.url = "http%s://127.0.0.1:%d" % ("s" if cert else "", self.port)
+        if cert:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(cert)
+            self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
 
     def close(self):
