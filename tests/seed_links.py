@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Connect a data folder that seed_history.py has filled with simulated devices and services, for looking at the pages.
+
+    python3 tests/seed_links.py DATA [SECONDS]
+
+It stays running, because NetMedic really talks to what is simulated here. "ready" means that NetMedic can be started with
+the folder. A line in the file DATA/sim-commands changes something: "plug 3 0", "errors 5 400", "battery", "power".
+"""
+import json
+import os
+import random
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sim_devices as sim  # noqa: E402
+from netmedic import connections, devices, monitoring, ports  # noqa: E402
+
+FOLDER, H, D = sys.argv[1], 3600.0, 86400
+
+
+def snmp_devices(links, now):
+    """A switch, a UPS and a storage server, with a past."""
+    store, p, rnd = links.monitor.store, links.ports, random.Random(3)
+    switch, ups, nas = sim.Switch(ports=24), sim.Ups(), sim.Storage()
+    switch.rows[7]["in_errors"], switch.rows[9]["alias"], switch.rows[12]["admin"], switch.rows[12]["oper"], switch.rows[25]["rate_in"], switch.rows[25]["rate_out"] = 0, "Warehouse", 2, 2, 90 * 10 ** 6, 41 * 10 ** 6
+    access = p.save_profile(None, dict(sim.USERS["signed"], name="Switches and UPS", version="3"))
+    p.save_profile(None, {"name": "Old printers", "version": "2c", "community": "test-community"})
+    p.save({"on": True, "every": 30, "timeout": 1, "tries": 2})
+    name = {d["name"]: d["id"] for d in store.all("SELECT id, name FROM device")}
+    name["Backup storage"] = devices.save(store, {"name": "Backup storage", "category": "storage", "address": "192.0.2.22", "location": "Server room", "department": "IT"})
+    for n, x in (("Server room switch", switch), ("UPS server room", ups), ("Backup storage", nas)):
+        p.configure(name[n], {"profile": access, "address": "127.0.0.1", "port": x.agent.port})
+        p.read(name[n], True)
+    db, sw = links.db, name["Server room switch"]
+    nics, steps = {r["name"]: r["id"] for r in db.all("SELECT * FROM nic WHERE device = ?", sw)}, []
+    for port, speed, top in (("Te1/1/1", 1e10, 2.4e9), ("Gi1/0/1", 1e9, 6e7), ("Gi1/0/2", 1e9, 4e6), ("Gi1/0/3", 1e9, 3.5e8), ("Gi1/0/7", 1e9, 9e7)):
+        at = (now - 30 * D) // ports.SLOT * ports.SLOT
+        while at < now - ports.SLOT:
+            day = max(0.0, 1 - abs((at / H - 13) % 24 - (12 if (at / H - 13) % 24 > 12 else 0)) / 7.0) if (at // D + 4) % 7 < 5 else .1
+            a, b = (top * f * (.05 + day) * rnd.uniform(.6, 1.2) for f in (.5, .22))
+            bad = rnd.choice([0] * 40 + [rnd.randint(1, 9)]) if port == "Gi1/0/7" else 0
+            gone = port == "Gi1/0/3" and 50 * H < now - at < 57 * H
+            steps.append(("INSERT INTO traffic_slot VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (nics[port], at, 900, *((0, 0, 0, 0) if gone else (a / 8 * 900, b / 8 * 900, min(speed, a * 1.8), min(speed, b * 1.7))), bad, rnd.choice([0, 0, 0, 12]) if port == "Te1/1/1" else 0, speed, 900 if gone else 0)))
+            at += ports.SLOT
+    for back, port, kind, text in ((57, "Gi1/0/3", "down", "Gi1/0/3: link down"), (50, "Gi1/0/3", "up", "Gi1/0/3: link up, 1 Gbit/s"), (212, "Gi1/0/7", "speed", "Gi1/0/7: 1 Gbit/s instead of 100 Mbit/s")):
+        steps.append(("INSERT INTO nic_event (device, nic, time, kind, text) VALUES (?, ?, ?, ?, ?)", (sw, nics[port], now - back * H, kind, text)))
+    db.write(*steps)
+    p.setup_port(nics["Gi1/0/7"], {"note": "Access point 1st floor", "watch": True})
+    return switch, ups, nas
+
+
+def old_traps(links, now, devices_):
+    """Two messages that arrived before, as if the receiver had been on."""
+    t = links.traps
+    t.save({"on": True, "listen": "127.0.0.1", "port": 16162, "known": False})
+    links.db.write(*[("INSERT INTO trap (time, last, count, source, device, oid, title, text, category, severity, version, detail, mark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '2c', ?, ?)",
+                      (now - a * H, now - b * H, n, "192.0.2.9", devices_["UPS server room"], oid, title, text, "power", severity, json.dumps({"values": [["1.3.6.1.4.1.318.2.3.3.0", "UPS: " + title]], "uptime": 77}), "seed%d" % a))
+                     for a, b, n, oid, title, text, severity in ((30, 29.9, 3, "1.3.6.1.4.1.318.0.5", "Runs on its battery", "There is a power failure. The battery lasts for a limited time.", "problem"), (29.8, 29.8, 1, "1.3.6.1.4.1.318.0.9", "Mains power is back", "The UPS charges its battery again.", "healthy"))])
+
+
+def main():
+    now, end = time.time(), time.time() + float(sys.argv[2] if len(sys.argv) > 2 else 3600)
+    os.environ["NETMEDIC_DATA"] = FOLDER
+    monitor = monitoring.Monitor(FOLDER)
+    links = connections.installed(monitor, FOLDER)
+    switch, ups, _ = snmp_devices(links, now)
+    old_traps(links, now, {d["name"]: d["id"] for d in monitor.store.all("SELECT id, name FROM device")})
+    links.stop()
+    monitor.store.close()
+    print("ready", flush=True)
+    path = os.path.join(FOLDER, "sim-commands")
+    while time.time() < end:
+        time.sleep(0.3)
+        if not os.path.exists(path):
+            continue
+        with open(path) as f:
+            lines = [x.split() for x in f.read().split("\n") if x.strip()]
+        os.unlink(path)
+        for words in lines:
+            if words[0] == "plug":
+                switch.plug(int(words[1]), words[2] == "1")
+            elif words[0] == "errors":
+                switch.rows[int(words[1])]["in_errors"] += int(words[2])
+            elif words[0] in ("battery", "power"):
+                ups.output, ups.charge, ups.minutes = (3, 64, 17) if words[0] == "battery" else (2, 100, 42)
+            elif words[0] == "trap":
+                switch.agent.trap(16162, "1.3.6.1.6.3.1.1.5.3", [(sim.IF + "1.10103", "i", 10103)])
+
+
+if __name__ == "__main__":
+    main()

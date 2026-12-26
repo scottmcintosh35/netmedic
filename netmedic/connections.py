@@ -203,6 +203,8 @@ class Service:
     """The part of Zabbix, NetBox and Zoho Desk that is the same: settings, state, and what runs in the background."""
     name = title = ""
     fields, where = [], ("url",)                       # where: the settings that say to whom a secret belongs
+    groups = []                                        # (group, heading, text) of the fields, in their order
+    writes = False                                     # can it change anything in the other system?
 
     def __init__(self, links):
         self.links, self.lock, self.busy, self.damaged = links, threading.RLock(), False, False
@@ -268,7 +270,7 @@ class Service:
         return {"id": self.name, "title": self.title, "on": self.on, "status": status, "text": words, "worked": r.get("worked"), "tried": r.get("tried"), "error": r.get("error"), "next": r.get("next"), "busy": self.busy, "info": json.loads(r["info"]) if r.get("info") else {}}
 
     def view(self):
-        return dict(self.state(), damaged=self.damaged, fields=form(self.fields, self.set))
+        return dict(self.state(), damaged=self.damaged, groups=self.groups, testable=hasattr(self, "try_settings"), syncs=self.name in self.links.services, writes=self.writes, fields=form(self.fields, self.set))
 
     # --- in the background
 
@@ -323,6 +325,21 @@ class Connections:
     def __init__(self, monitor, data, log=None):
         self.monitor, self.data, self.log, self._db, self.lock, self.pool, self.cleaned = monitor, data, log, None, threading.RLock(), None, 0.0
         self.services, self.parts = {}, []                 # parts: what else has a tick(settings, now)
+        self.ports = self.traps = None
+
+    def all(self):
+        return list(self.services.values()) + self.parts
+
+    def named(self, name):
+        return next((x for x in self.all() if x.name == name), None)
+
+    def stop(self):
+        for p in self.parts:
+            p.rest()
+        with self.lock:
+            if self.pool:
+                self.pool.shutdown(wait=False)
+        self.close()
 
     # --- the file
 
@@ -348,7 +365,7 @@ class Connections:
     def reload(self):
         """Files were replaced by a restore."""
         self.close()
-        for x in list(self.services.values()) + self.parts:
+        for x in self.all():
             x.load()
 
     # --- devices of NetMedic
@@ -362,6 +379,11 @@ class Connections:
 
     def wake(self):
         self.monitor.refresh()
+
+    def hurry(self, x):
+        """Synchronize now instead of at the next time."""
+        self.db.write(("UPDATE service SET next = NULL WHERE name = ?", (x.name,)))
+        self.tick(settings.current(), time.time())
 
     def submit(self, job, *args):
         with self.lock:
@@ -404,7 +426,7 @@ class Connections:
             if born and born.get(r["device"]) != r["born"]:
                 db.write(("DELETE FROM link WHERE service = ? AND ref = ?", (r["service"], r["ref"])))
         db.write(("DELETE FROM problem WHERE end < ?", (old,)), ("DELETE FROM finding WHERE state != 'open' AND last < ?", (old,)), ("DELETE FROM change WHERE time < ?", (min(old, now - 730 * 86400),)))
-        for x in list(self.services.values()) + self.parts:
+        for x in self.all():
             x.clean_up(db, s, now, born) if hasattr(x, "clean_up") else None
         with db.lock:
             db.db.execute("PRAGMA incremental_vacuum").fetchall()
@@ -416,6 +438,17 @@ class Connections:
 
     def changes(self, service, limit=200):
         return self.db.all("SELECT * FROM change WHERE service = ? ORDER BY id DESC LIMIT ?", service, limit) if self.used() else []
+
+
+def installed(monitor, data, log=None):
+    """The connections that this version knows."""
+    from .ports import Ports
+    from .traps import Traps
+    links = Connections(monitor, data, log)
+    links.ports = Ports(links)
+    links.traps = Traps(links, links.ports)
+    links.parts += [links.ports, links.traps]
+    return links
 
 
 def host_of(url):

@@ -1,12 +1,13 @@
 // The device inventory: what is there, what it is, when it was last seen, and what was done to it.
 import {$, advanced, ago, api, button, check, choose, confirmButton, duration, errorLine, h, input, linkButton, plural, poll, queryText, redraw, say, state, statusIcon, table, when} from "/api.js";
 import {icon} from "/icons.js";
+import {portsPage} from "/ports.js";
 
 const PIC = {server: "server", workstation: "browser", laptop: "browser", printer: "printer", switch: "local", router: "gateway", access_point: "gateway", phone: "phone", ups: "heart", storage: "archive", camera: "app", other: "cube"};
 const STATE = {online: ["healthy", "healthy", "Online"], offline: ["problem", "problem", "Offline"], resting: ["untested", "stopped", "Off, as expected"], unknown: ["untested", "untested", "Not known"]}, DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const badge = d => { const [cls, pic, text] = STATE[d.status]; return h("span", {class: "badge " + cls, title: d.status_text}, icon(pic, 16), text); };
 const planText = p => p ? `${p.days.length === 7 ? "Every day" : p.days.map(x => DAYS[x]).join(", ")}, ${p.from} to ${p.to}` : "Always";
-export const devicesPage = (main, id, query) => id && /^\d+$/.test(id) ? one(main, id) : list(main, query);
+export const devicesPage = (main, id, query, part) => id && /^\d+$/.test(id) ? part === "ports" ? portsPage(main, id, query) : one(main, id) : list(main, query);
 
 /** The form for a new or a known device. */
 function form(d, categories, places, save, cancel) {
@@ -89,7 +90,7 @@ async function one(main, id) {
     if (now === known) return;
     known = now; document.title = d.name + " - NetMedic";
     const kind = Object.fromEntries(d.categories)[d.category], target = d.address || d.ip;
-    redraw(head, h("div", {class: "iconhead"}, h("span", {class: "bubble"}, icon(PIC[d.category] || "cube", 28)), h("div", null, h("h1", null, d.name), h("p", {class: "dim"}, [kind, d.text].filter(Boolean).join(" · ")))));
+    redraw(head, h("div", {class: "iconhead"}, h("span", {class: "bubble"}, icon(PIC[d.category] || "cube", 28)), h("div", null, h("h1", null, d.name), h("p", {class: "dim"}, [kind, d.text].filter(Boolean).join(" · ")))), h("nav", {class: "tabs", "aria-label": d.name}, h("a", {href: "#/devices/" + id, "aria-current": "page"}, "Overview"), h("a", {href: `#/devices/${id}/ports`}, "Ports and health")));
     redraw(facts, h("div", {class: "row"}, badge(d), h("span", null, d.status_text), d.important && h("span", {class: "badge running"}, "Important")), h("dl", {class: "kv"}, [["Address", target && h("span", {class: "mono"}, target)], ["Hardware address", d.mac && h("span", null, h("span", {class: "mono"}, d.mac), d.vendor && ` (${d.vendor})`)], ["Location", d.location], ["Department", d.department], ["Expected to be on", planText(d.schedule)], ["First seen", d.first ? when(d.first) : "Never"], ["Last seen", d.last ? `${when(d.last)} (${ago(d.last, d.now)})` : "Never"], ["Added", when(d.created) + {manual: " by hand", csv: " from a CSV file", found: " by a scan"}[d.source]], ["Messages", d.important ? d.tell ? "Sent when it fails" : "Not sent" : "Only for important devices"], ["Notes", d.notes && h("span", {class: "pre"}, d.notes)]].filter(r => r[1]).map(([k, v]) => [h("dt", null, k), h("dd", null, v)])),
       h("div", {class: "row"}, button("Change", "settings", async () => { const all = await api("/api/devices").catch(() => ({devices: []})), u = k => [...new Set(all.devices.map(x => x[k]).filter(Boolean))].sort(); place(editor, form(d, d.categories, {locations: u("location"), departments: u("department")}, async body => { show(await api("/api/devices/" + id, {body})); editor.replaceChildren(); }, () => editor.replaceChildren())); }), d.important && h("a", {class: "button", href: "#/monitor?period=7d&target=device:" + d.id}, icon("pulse", 18), h("span", null, "Time line")), target && advanced() && linkButton("Ping it", "gauge", "#/run/ping" + queryText({targets: target})), h("a", {class: "button", href: "#/notices" + queryText({device: d.id})}, icon("bell", 18), h("span", null, "Notifications")),
         confirmButton("Delete", "Delete it with its history?", async () => { try { await api("/api/devices/" + id, {method: "DELETE"}); say("Deleted"); location.hash = "#/devices"; } catch (e) { error.textContent = e.message; } })));

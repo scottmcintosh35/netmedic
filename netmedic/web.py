@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from . import accesslog, dns, early, endpoints, guide, journal, kernel, permissions, profiles, reports, results, settings, signin, sso, summaries, workflows
 from .access import Access
 from .backup import Backups
+from .connections import installed
 from .baselines import Baselines
 from .core import VERSION, UserError, ui
 from .history import History
@@ -38,7 +39,7 @@ from .permissions import MAIN, allowed
 from .privacy import HIDDEN, display_target, safe_text, safe_values
 from .wizard import Wizard
 
-SCRIPTS = ["app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "sites", "system", "setup"]
+SCRIPTS = ["app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "sites", "system", "setup", "connections", "ports", "traps"]
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
 ASSETS.update({"/%s.js" % n: (n + ".js", "text/javascript; charset=utf-8") for n in SCRIPTS})
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
@@ -317,7 +318,7 @@ SSO_PAGE = """<!DOCTYPE html>
 <body><main id="login" class="panel"><div class="brand"><img src="/icon.svg" alt="" width="40" height="40"><h1>NetMedic</h1></div><h2>%s</h2><p>%s</p><p><a class="button primary" href="/">Continue</a></p></main></body></html>
 """
 SSO_DONE = (SSO_PAGE % ('<meta http-equiv="refresh" content="0; url=/">', "You are signed in", "One moment, NetMedic opens.")).encode()
-HERE = tuple("/api/" + x for x in ("solve", "status", "jobs", "commands", "overview", "favorites", "files", "monitor", "changes", "baselines", "warnings", "devices", "services", "system"))       # what is about this installation itself
+HERE = tuple("/api/" + x for x in ("solve", "status", "jobs", "commands", "overview", "favorites", "files", "monitor", "changes", "baselines", "warnings", "devices", "services", "system", "connections", "ports", "traps", "zabbix", "netbox", "tickets", "about"))       # what is about this installation itself
 
 
 class App:
@@ -339,8 +340,9 @@ class App:
         self.comparing, self.compared = threading.Lock(), (None, 0.0, None)
         self._load_runs()
         self.clean_up()
+        self.links = installed(self.monitor, data, self.log)
         self.backups = Backups(self)
-        self.monitor.chores += [self.backups.tick, self.signin.look_again, lambda s, now: self.log.clean(self.access.rules["log_days"], now)]
+        self.monitor.chores += [self.backups.tick, self.signin.look_again, lambda s, now: self.log.clean(self.access.rules["log_days"], now), self.links.tick]
 
     def _load_runs(self):
         for d in self.history.load():
@@ -358,6 +360,7 @@ class App:
                 del self.jobs[key]
         self._load_runs()
         self.compared, self.monitor.cleaned = (None, 0.0, None), 0.0
+        self.links.reload()
         self.monitor.refresh()
 
     def _restore(self, d):
@@ -661,7 +664,7 @@ class App:
         """What the page needs to know once after signing in."""
         s, here = settings.current(), who.get("here", True)              # here: may this person see this location, or only others?
         return {"name": who["name"], "label": who.get("label", ""), "role": who["role"], "how": who.get("how", ""), "must": who.get("must", ""), "role_text": who.get("role_text") or dict(r[:2] for r in permissions.ROLES)[who["role"]], "can": [k for k in permissions.NEEDS if allowed(who, k)], "here": here, "version": VERSION,
-                "host": socket.gethostname() if here else "", "site_name": s["site_name"] if here else "", "setup": self.wizard.state if allowed(who, "setup") else None, "locations": len([k for k in self.monitor.names() if k and (who.get("sites") is None or k in who["sites"])]), "sites": who.get("sites"), "password_min": self.access.rules["password_min"], "settings": {k: s[k] for k in ("mode", "theme", "timezone", "time_format", "duration", "offline", "website_access", "redact_reports", "score")},
+                "host": socket.gethostname() if here else "", "site_name": s["site_name"] if here else "", "setup": self.wizard.state if allowed(who, "setup") else None, "locations": len([k for k in self.monitor.names() if k and (who.get("sites") is None or k in who["sites"])]), "sites": who.get("sites"), "links": [x.name for x in self.links.all() if x.on] if here and allowed(who, "technical details") else [], "password_min": self.access.rules["password_min"], "settings": {k: s[k] for k in ("mode", "theme", "timezone", "time_format", "duration", "offline", "website_access", "redact_reports", "score")},
                 "workflows": workflows.WORKFLOWS, "services": sorted((profiles.public(x) for x in (self.services().values() if here else ())), key=lambda x: (x["category"].lower(), x["name"].lower())), "statuses": results.STATUS}
 
     def report(self, who, job, query):
@@ -1277,6 +1280,7 @@ def cmd_web(args):
     except KeyboardInterrupt:
         pass
     Handler.app.monitor.stop()
+    Handler.app.links.stop()
     for j in Handler.app.jobs.values():
         if not j.ended and j.process:
             try:

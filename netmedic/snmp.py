@@ -234,7 +234,7 @@ class Snmp:
     """One device. access: {"version": "1", "2c" or "3", "community", "user", "auth", "auth_password", "priv", "priv_password", "context"}."""
 
     def __init__(self, ip, access, port=161, timeout=2.0, tries=3):
-        self.ip, self.access, self.timeout, self.tries, self.version = ip, access, timeout, max(1, tries), VERSIONS[access["version"]]
+        self.ip, self.port, self.access, self.timeout, self.tries, self.version = ip, port, access, timeout, max(1, tries), VERSIONS[access["version"]]
         self.engine, self.boots, self.clock, self.anchor, self.keys, self.asked = b"", 0, 0, 0.0, (None, None), 0
         self.sock = socket.socket(probe.family_of(ip), socket.SOCK_DGRAM)
         try:
