@@ -290,6 +290,11 @@ class NetBox(Site):
     def nic(self, device, name, vm=False, **more):
         return self.put("virtualization/interfaces" if vm else "dcim/interfaces", **dict({"virtual_machine" if vm else "device": {"id": device["id"], "name": device["name"]}, "name": name, "label": "", "description": "", "enabled": True, "type": {"value": "1000base-t", "label": "1000BASE-T (1GE)"}, "connected_endpoints": None, "link_peers": [], "untagged_vlan": None, "tagged_vlans": []}, **more))
 
+    def cable(self, a, b, label=""):
+        """Connect two interfaces, as NetBox shows it at both ends."""
+        for x, y in ((a, b), (b, a)):
+            x.update(connected_endpoints=[{"id": y["id"], "name": y["name"], "device": y["device"]}], cable={"id": 1, "label": label})
+
     def _end(self, kind, n):
         x = self.tables["virtualization/interfaces" if kind == "virtualization.vminterface" else "dcim/interfaces"].get(n)
         return x and {k: x[k] for k in ("id", "name", "device", "virtual_machine") if k in x}
@@ -348,6 +353,8 @@ class NetBox(Site):
             ids = {int(v) for v in want if v.isdigit()}
             if key in ("site_id", "tenant_id", "role_id", "device_id", "virtual_machine_id"):
                 rows = [x for x in rows if (x.get(key[:-3]) or {}).get("id") in ids]
+            elif key == "connected":
+                rows = [x for x in rows if bool(x.get("connected_endpoints")) == (want == ["true"])]
             elif key == "status":
                 rows = [x for x in rows if x["status"]["value"] in want]
             elif key == "tag":

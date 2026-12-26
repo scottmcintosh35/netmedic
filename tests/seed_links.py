@@ -29,6 +29,12 @@ def snmp_devices(links, now):
     store, p, rnd = links.monitor.store, links.ports, random.Random(3)
     switch, ups, nas = sim.Switch(ports=24), sim.Ups(), sim.Storage()
     switch.rows[7]["in_errors"], switch.rows[9]["alias"], switch.rows[12]["admin"], switch.rows[12]["oper"], switch.rows[25]["rate_in"], switch.rows[25]["rate_out"] = 0, "Warehouse", 2, 2, 90 * 10 ** 6, 41 * 10 ** 6
+    macs = {d["name"]: (d["mac"] or "").replace(":", "") for d in store.all("SELECT name, mac FROM device")}
+    switch.neighbour(7, "Access point 1st floor", "eth0", b"\x10\x00", "Wi-Fi 6")
+    for port, names in ((3, ("Front office PC 1",)), (4, ("Reception phone",)), (6, ("Front office PC 2", "Label printer")), (7, ("Camera entrance",))):
+        for one in names:
+            if macs.get(one):
+                switch.learned(macs[one], port)
     access = p.save_profile(None, dict(sim.USERS["signed"], name="Switches and UPS", version="3"))
     p.save_profile(None, {"name": "Old printers", "version": "2c", "community": "test-community"})
     p.save({"on": True, "every": 30, "timeout": 1, "tries": 2})
@@ -110,6 +116,12 @@ def netbox(links, now):
     pc = n.device("Front office PC 2", "192.0.2.162/24", role="Workstation", model="PC-5", tenant="Sales")
     n.device("pc-visitors", "192.0.2.62/24", role="Workstation", model="PC-5", status="offline")
     sw = next(x for x in n.tables["dcim/devices"].values() if x["name"] == "sw-core-1")
+    by = {x["name"]: x for x in n.tables["dcim/devices"].values()}
+    n.cable(n.nic(sw, "GigabitEthernet1/0/2"), n.nic(by["srv-books-1"], "eth1"), "C-0101")
+    printer = n.device("Copier 2nd floor", "192.0.2.163/24", role="Printer", model="PRN-9", tenant="Sales")
+    n.cable(n.nic(sw, "GigabitEthernet1/0/9"), n.nic(by["Label printer"], "lan"), "C-0144")
+    n.cable(n.nic(sw, "GigabitEthernet1/0/11"), n.nic(pc, "nic1"))
+    n.cable(n.nic(by["ap-warehouse"], "eth1"), n.nic(printer, "lan"))
     for port, text, far, vlan in (("GigabitEthernet1/0/1", "File server", ("srv-files-1", "eth0"), (20, "Servers")), ("GigabitEthernet1/0/7", "Access point 1st floor", None, (30, "Wireless")), ("TenGigabitEthernet1/1/1", "Uplink", ("rt-main", "sfp1"), None)):
         n.nic(sw, port, description=text, connected_endpoints=[{"id": 1, "name": far[1], "device": {"id": 99, "name": far[0]}}] if far else None, untagged_vlan={"id": 1, "vid": vlan[0], "name": vlan[1]} if vlan else None)
     x = links.services["netbox"]

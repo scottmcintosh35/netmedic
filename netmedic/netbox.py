@@ -56,6 +56,14 @@ def number(text):
     return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
 
 
+def nic_speed(x):
+    """Bits per second that NetBox gives for an interface: as entered, otherwise from its type, such as 10gbase-x-sfpp."""
+    if isinstance(x.get("speed"), int) and x["speed"] > 0:
+        return x["speed"] * 1000.0                         # NetBox has kbit/s
+    m = re.match(r"^(\d+(?:\.\d+)?)(g?)base-", str(_value(x.get("type")) or ""))
+    return float(m.group(1)) * (1e9 if m.group(2) else 1e6) if m else None
+
+
 def lines(text):
     return list(dict.fromkeys(x.strip() for x in text.split("\n") if x.strip()))
 
@@ -186,6 +194,7 @@ class NetBox(Service):
         vms = self.pages("vm", vm_only + [("exclude", "config_context")]) if s["vms"] and not (s["statuses"] == ["inventory"]) else {}
         ips = self.pages("ip", [("fields", "id,address,vrf,status,role,assigned_object_type,assigned_object_id,assigned_object,dns_name,description")], 1000)
         macs = self.pages("mac", size=1000) if number(version) >= (4, 2) else {}
+        paths = self.pages("nic", [("connected", "true")] + [q for q in only if q[0] == "site_id"], 500)
         types = self.pages("type", [("fields", "id,model,manufacturer")], 500) if s["write"] else {}
         rows = [self.record("device", x) for x in there.values()] + [self.record("vm", x) for x in vms.values()]
         known, by_owner = {r["ref"]: r for r in rows}, {}
@@ -207,6 +216,7 @@ class NetBox(Service):
         keep += [("tenant", "tenant:%d" % i, x["name"], {"group": _name(x.get("group")), "text": safe_note(x.get("description") or "")[:300]}) for i, x in tenants.items()]
         keep += [("role", "role:%d" % i, x["name"], {"text": safe_note(x.get("description") or "")[:300]}) for i, x in roles.items()]
         keep += [("type", "type:%d" % i, x["model"], {"maker": _name(x.get("manufacturer"))}) for i, x in types.items()]
+        keep += [("path", "path:%d-%d" % ends, "", x) for ends, x in self.cables(paths).items()]
         if only:                                           # what the choice leaves out is documented all the same
             for kind in ("device", "vm"):
                 keep += [("other", "%s:%d" % (kind, i), x.get("name") or "", {}) for i, x in self.pages(kind, [("brief", "true")], 1000).items() if "%s:%d" % (kind, i) not in known and x.get("name")]
@@ -217,6 +227,19 @@ class NetBox(Service):
         self.read_ports(now)
         found = self.compare(now) if s["compare"] else self.drop()
         return {"version": version, "devices": len(there), "vms": len(vms), "addresses": len(ips), "sites": len(sites), "linked": len(unify.linked(self.links, "netbox")[0]), "open": found, "hidden": self.hidden, "chosen": bool(only), "cut": max(len(there), len(vms), len(ips)) >= MANY}
+
+    @staticmethod
+    def cables(nics):
+        """{(interface, interface): what is written about it} for two interfaces that are connected, however many patch panels are in between. From NetBox's own search for the way."""
+        out = {}
+        for i, x in nics.items():
+            for e in x.get("connected_endpoints") or []:
+                here, there = x.get("device") or {}, e.get("device") if isinstance(e, dict) else None
+                if not isinstance(there, dict) or not isinstance(there.get("id"), int) or not isinstance(e.get("id"), int) or not isinstance(here.get("id"), int):
+                    continue                               # a provider's line or a socket for power
+                out.setdefault((min(i, e["id"]), max(i, e["id"])), {"a": "device:%d" % here["id"], "port": safe_note(x.get("name") or "")[:60], "b": "device:%d" % there["id"], "far": safe_note(e.get("name") or "")[:60],
+                                                                    "speed": nic_speed(x), "label": safe_note((x.get("cable") or {}).get("label") or "")[:80]})
+        return out
 
     @staticmethod
     def owner(x):
@@ -238,7 +261,7 @@ class NetBox(Service):
         words = lambda v, n=200: safe_note(str(v or ""))[:n]
         return {"ref": "%s:%d" % (kind, x["id"]), "kind": kind, "name": words(x.get("name") or x.get("display")), "address": unify.plain_ip((x.get("primary_ip4") or x.get("primary_ip") or {}).get("address", "")), "addresses": [], "macs": [], "status": _value(x.get("status")), "state": _label(x.get("status")),
                 "site": _name(x.get("site")), "site_id": (x.get("site") or {}).get("id"), "room": _name(x.get("location")), "rack": _name(x.get("rack")), "position": x.get("position"), "face": _label(x.get("face")), "department": _name(x.get("tenant")), "role": _name(x.get("role")), "maker": _name(t.get("manufacturer")), "model": words(t.get("model")),
-                "serial": words(x.get("serial")), "asset": words(x.get("asset_tag")), "platform": _name(x.get("platform")), "cluster": _name(x.get("cluster")), "cpus": x.get("vcpus"), "memory": x.get("memory"), "tags": [_name(t) for t in x.get("tags") or []][:20], "text": words(x.get("description"), 300), "changed": str(x.get("last_updated") or "")[:19]}
+                "serial": words(x.get("serial")), "asset": words(x.get("asset_tag")), "platform": _name(x.get("platform")), "host": "device:%d" % x["device"]["id"] if kind == "vm" and isinstance(x.get("device"), dict) and x["device"].get("id") else None, "cluster": _name(x.get("cluster")), "cpus": x.get("vcpus"), "memory": x.get("memory"), "tags": [_name(t) for t in x.get("tags") or []][:20], "text": words(x.get("description"), 300), "changed": str(x.get("last_updated") or "")[:19]}
 
     def read_ports(self, now):
         """The interfaces of those devices whose ports NetMedic reads as well."""
