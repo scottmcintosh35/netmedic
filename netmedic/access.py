@@ -10,7 +10,7 @@ import re
 import secrets
 import threading
 
-from . import journal, permissions
+from . import directory, journal, permissions
 from .core import UserError
 from .settings import write_json
 
@@ -73,7 +73,7 @@ def clean_rules(data, old):
 class Access:
     def __init__(self, folder):
         self.path, self.lock, self.damaged = os.path.join(folder, "access.json"), threading.Lock(), False
-        self.roles, self.rules, self.blocked = {}, dict(RULES), []
+        self.roles, self.rules, self.blocked, self.directory = {}, dict(RULES), [], dict(directory.EMPTY)
         self.load()
 
     def load(self):
@@ -102,10 +102,12 @@ class Access:
         blocked = d.get("blocked", [])
         if not isinstance(blocked, list) or any(not isinstance(b, str) for b in blocked):
             raise ValueError
-        self.roles, self.rules, self.blocked = roles, rules, blocked[:MAX_BLOCKED]
+        people = directory.clean(d.get("directory", {}), directory.EMPTY, lambda r: r in permissions.RANK or r in roles)
+        self.roles, self.rules, self.blocked, self.directory = roles, rules, blocked[:MAX_BLOCKED], people
 
     def dump(self):
-        out = {"roles": [dict(r, id=i) for i, r in self.roles.items()], "rules": {k: v for k, v in self.rules.items() if v != RULES[k]}, "blocked": self.blocked}
+        out = {"roles": [dict(r, id=i) for i, r in self.roles.items()], "rules": {k: v for k, v in self.rules.items() if v != RULES[k]}, "blocked": self.blocked,
+               "directory": {k: v for k, v in self.directory.items() if v != directory.EMPTY[k]}}
         return {k: v for k, v in out.items() if v}
 
     def _store(self):
@@ -158,6 +160,27 @@ class Access:
             if users:
                 raise UserError("the role is still used by %s" % ", ".join(users[:5]) + (" and %d more" % (len(users) - 5) if len(users) > 5 else ""))
             self._change(roles={i: r for i, r in self.roles.items() if i != key})
+
+    def users_of(self, role):
+        """What else has this role: groups of the directory."""
+        return ["the group " + g["dn"] for g in self.directory["groups"] if g["role"] == role]
+
+    # --- directory
+
+    def view_directory(self):
+        """The settings without the password."""
+        return dict({k: v for k, v in self.directory.items() if k != "password"}, password_set=bool(self.directory["password"]), kinds=directory.KINDS, securities=directory.SECURITY)
+
+    def save_directory(self, data):
+        with self.lock:
+            self._change(directory=directory.clean(data, self.directory, self.known))
+
+    def try_directory(self, data, name):
+        """The settings as they are on the page, saved or not. They do not have to be complete enough to be turned on."""
+        c = directory.clean(dict(data, on=False), self.directory, self.known)
+        if not c["servers"] or not c["base"]:
+            raise UserError("enter a server and the place to search first")
+        return directory.Directory(c).try_out(name if isinstance(name, str) else "")
 
     # --- rules and blocked people
 

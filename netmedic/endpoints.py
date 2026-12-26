@@ -236,7 +236,7 @@ def _access(c, rest):
     c.need("accounts")
     access, m = c.app.access, re.match(r"^/(sessions|roles)/([\w-]{1,40})$", rest)
     page = lambda: {"roles": access.describe_roles(), "permissions": [{"id": k, "label": permissions.LABELS[k], "own": k not in permissions.RESERVED, "always": k in permissions.ALWAYS, "needs": list(permissions.IMPLIED.get(k, ()))} for k in permissions.NEEDS],
-                    "rules": access.rules, "limits": {k: v[1:] for k, v in NUMBERS.items()}, "second": SECOND, "blocked": access.blocked, "damaged": access.damaged, "locations": [{"id": k, "name": v or "This location"} for k, v in c.names.items()]}
+                    "rules": access.rules, "limits": {k: v[1:] for k, v in NUMBERS.items()}, "second": SECOND, "blocked": access.blocked, "directory": access.view_directory(), "damaged": access.damaged, "locations": [{"id": k, "name": v or "This location"} for k, v in c.names.items()]}
     if c.method == "GET" and not rest:
         return page()
     if c.method == "GET" and rest == "/sessions":
@@ -253,6 +253,13 @@ def _access(c, rest):
     if c.method == "POST" and rest == "/rules":
         access.save_rules(c.body())
         return page()
+    if c.method == "POST" and rest == "/directory":
+        access.save_directory(c.body(200000))
+        c.app.signin.look_again_soon()
+        return page()
+    if c.method == "POST" and rest == "/directory/test":
+        r = c.body(200000)
+        return {"steps": [dict(s, **({"role_text": access.label(s["role"])} if "role" in s else {})) for s in access.try_directory(r.get("directory") or {}, r.get("name"))]}
     if c.method == "POST" and rest == "/block":
         r = c.body()
         if not isinstance(r.get("on"), bool):
@@ -260,7 +267,7 @@ def _access(c, rest):
         access.block(r.get("name"), r["on"])
         return page()
     if c.method == "DELETE" and m and m.group(1) == "roles":
-        access.delete_role(m.group(2), [a["name"] for a in c.app.accounts.list() if a["role"] == m.group(2)])
+        access.delete_role(m.group(2), [a["name"] for a in c.app.accounts.list() if a["role"] == m.group(2)] + access.users_of(m.group(2)))
         return page()
     if c.method == "DELETE" and m:
         name = c.app.signin.end(m.group(2))

@@ -20,12 +20,12 @@ ACTIONS = [("signin", "Signed in"), ("refused", "Refused"), ("signout", "Signed 
 WAYS = {"main": "Main password", "own": "Account of NetMedic", "directory": "Directory", "sso": "Single sign-on", "": ""}
 # (method, address, action, text) of what people change. The first that fits counts. No action: it is not worth an entry, or it writes one itself.
 CHANGES = [(m, re.compile("^/api/" + p + "$"), a, t) for m, p, a, t in (
-    ("POST", "(login.*|logout|sso/.*|solve|favorites|alerts/test|backup/check|sites/report|setup/test|notices/.*|jobs(/\\w+/(stop|again|note))?|jobs|incidents/\\d+|warnings/\\d+|devices/import/check)", "", ""),
+    ("POST", "(login.*|logout|sso/.*|solve|favorites|alerts/test|backup/check|sites/report|setup/test|notices/.*|access/directory/test|jobs(/\\w+/(stop|again|note))?|jobs|incidents/\\d+|warnings/\\d+|devices/import/check)", "", ""),
     ("POST", "settings", "settings", "Settings changed"), ("POST", "alerts", "settings", "Email or webhook changed"), ("POST", "alerts/windows", "settings", "Maintenance window saved"), ("DELETE", "alerts/windows/.*", "settings", "Maintenance window deleted"),
     ("POST", "sites/reporting", "settings", "Connected to a main NetMedic"), ("DELETE", "sites/reporting", "settings", "Disconnected from the main NetMedic"), ("POST", "sites.*", "settings", "Location saved"), ("DELETE", "sites/.*", "settings", "Location removed"),
     ("POST", "setup.*", "settings", "Setup assistant"), ("POST", "accounts", "account", "Account saved"), ("DELETE", "accounts/.*", "account", "Account deleted"), ("POST", "me/password", "account", "Changed their own password"),
     ("DELETE", "me/sessions/.*", "ended", "Ended a session of their own"), ("DELETE", "access/sessions/.*", "ended", "Ended a session"), ("POST", "access/block", "account", "Name blocked or released"),
-    ("POST", "access/roles", "access", "Role saved"), ("DELETE", "access/roles/.*", "access", "Role deleted"), ("POST", "access/rules", "access", "Rules for signing in changed"),
+    ("POST", "access/roles", "access", "Role saved"), ("DELETE", "access/roles/.*", "access", "Role deleted"), ("POST", "access/rules", "access", "Rules for signing in changed"), ("POST", "access/directory", "access", "Settings of the directory changed"),
     ("POST", "services", "data", "Saved service changed"), ("DELETE", "services/.*", "data", "Saved service deleted"), ("DELETE", "history", "data", "All stored runs deleted"), ("DELETE", "jobs/.*", "data", "Stored run deleted"),
     ("DELETE", "monitor", "data", "The history of the monitoring was deleted"), ("POST", "baselines", "data", "Baseline saved"), ("DELETE", "baselines/.*", "data", "Baseline deleted"), ("DELETE", "files/.*", "data", "File deleted"),
     ("POST", "files/.*", "data", "File uploaded"), ("DELETE", "incidents/.*", "data", "Note of an incident deleted"), ("DELETE", "system/journal", "data", "The list of errors was emptied"), ("POST", "devices.*", "data", "Device saved"), ("DELETE", "devices.*", "data", "Device or entry deleted"),
@@ -51,7 +51,7 @@ def change_of(method, path, sent):
         if isinstance(sent.get(k), (str, int)) and not isinstance(sent.get(k), bool) and str(sent[k]) not in detail:
             detail.append(str(sent[k])[:100])
             break
-    if path in ("/api/settings", "/api/alerts", "/api/access/rules"):
+    if path in ("/api/settings", "/api/alerts", "/api/access/rules", "/api/access/directory"):
         detail.append(", ".join(sorted("%s.%s" % (k, x) if isinstance(v, dict) else k for k, v in sent.items() for x in (v if isinstance(v, dict) else [0]))))
     elif path == "/api/accounts":
         for k, words in (("role", "role %s"), ("password", "new password"), ("blocked", "blocked"), ("change", "has to choose a new password"), ("until", "until %s"), ("sites", "only the locations %s")):

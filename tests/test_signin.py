@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 from test_web import PASSWORD, ROOT, Base  # noqa: F401  (also sets the import path)
-from netmedic import access, accesslog, permissions, signin, web
+from netmedic import access, accesslog, directory, permissions, signin, web
 from netmedic.core import UserError
 
 
@@ -193,6 +193,139 @@ class Limited(Base):
                 self.assertEqual(self.call("GET", "/api/" + path, cookie=cookie)[0], 403, path)
         self.call("POST", "/api/notices/read", {"all": 5}, berta)
         self.assertEqual(db.execute("SELECT count(*) FROM notice_read WHERE user = 'Berta'").fetchone()[0], 2)
+
+
+class Directories(unittest.TestCase):
+    """How NetMedic uses a directory. The directory itself is replaced here; tests/directory.sh asks real ones."""
+    CONFIG = {"on": True, "servers": ["dc1.example.test"], "user": "reader@example.test", "password": "of the reader", "base": "DC=example,DC=test", "groups": [{"dn": "CN=Help,DC=example,DC=test", "role": "technician"}]}
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.dir)
+        self.app = Pieces.app(self, self.dir)
+        self.now, self.people, self.asked = time.time(), {"sam": ("secret of sam", "technician", None)}, []
+        test = self
+
+        class Fake(directory.Directory):
+            def check(self, name, password, now=None):
+                test.asked.append((name, password))
+                known = test.people.get(name)
+                if isinstance(known, Exception):
+                    raise known
+                if not known or password != known[0]:
+                    e = directory.Refused("Wrong password" if known else "Unknown name")
+                    e.name = name + "@example.test" if known else ""
+                    raise e
+                return {"name": name + "@example.test", "how": "directory", "label": name.title(), "dn": "CN=" + name, "role": known[1], "sites": known[2], "group": "g", "checked": now}
+
+            def reader(self):
+                if isinstance(test.people.get("sam"), directory.ldap.Unreachable):
+                    raise test.people["sam"]
+                return __import__("contextlib").nullcontext()
+
+            def again(self, d, dn, name, now=None):
+                if name not in test.people:
+                    raise directory.Refused("The account is disabled")
+                return dict(self.check(name, test.people[name][0], now))
+        p = mock.patch.object(signin.directory, "Directory", Fake)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def enter(self, name="sam", password="secret of sam"):
+        return self.app.login(password, "192.0.2.1", name)
+
+    def later(self, minutes):
+        """Some minutes pass, and NetMedic looks again."""
+        self.now += minutes * 60
+        for p in [mock.patch.object(signin.time, "time", return_value=self.now)]:
+            p.start()
+            self.addCleanup(p.stop)
+        self.app.signin.look_again(None, self.now)
+        for _ in range(200):
+            if not self.app.signin.busy:
+                return
+            time.sleep(0.01)
+        self.fail("it is still busy")
+
+    def test_off_until_it_is_turned_on(self):
+        self.assertIsNone(self.enter())
+        self.assertEqual(self.asked, [])
+        self.assertFalse(self.app.names_needed())
+        self.app.access.save_directory(self.CONFIG)
+        self.assertTrue(self.app.names_needed())
+        who = self.app.who(self.enter())
+        self.assertEqual((who["name"], who["role"], who["how"], who["label"], who["sites"]), ("sam@example.test", "technician", "directory", "Sam", None))
+        for name, password in (("sam", "wrong"), ("sam", ""), ("eve", "x")):
+            self.assertIsNone(self.enter(name, password))
+        self.assertEqual([(e["name"], e["text"], e["count"]) for e in self.app.log.search(action="refused")["events"]][:2], [("", "Unknown name", 2), ("sam@example.test", "Wrong password", 2)])
+        self.app.access.save_directory({"on": False})
+        self.assertIsNone(self.app.who(self.app.login(PASSWORD, "192.0.2.1") and self.enter() or ""))
+
+    def test_own_accounts_and_the_main_password_do_not_need_it(self):
+        self.app.access.save_directory(self.CONFIG)
+        self.app.accounts.save("Sam", "standard", "own secret of Sam")
+        self.people["sam"] = directory.ldap.Unreachable("dc1.example.test: it did not answer in time")
+        with mock.patch("sys.stderr"):
+            self.assertEqual(self.app.who(self.app.login(PASSWORD, "192.0.2.1"))["role"], "administrator")
+            self.assertEqual(self.app.who(self.enter("Sam", "own secret of Sam"))["how"], "own")
+            self.assertIsNone(self.enter("sam", "secret of sam"))
+            self.assertEqual(self.asked, [])                                               # the password of an own account is never sent away
+            self.people["tess"] = self.people["sam"]
+            self.assertIsNone(self.enter("tess", "x"))
+        self.assertIn("did not answer in time", self.app.log.search(action="refused")["events"][0]["text"])
+
+    def test_who_leaves_is_signed_out(self):
+        self.app.access.save_directory(self.CONFIG)
+        a, b = self.enter(), self.enter()
+        self.later(5)
+        self.assertEqual(len(self.asked), 2)                                               # not yet
+        self.people["sam"] = ("secret of sam", "standard", [0, 3])
+        self.later(11)
+        self.assertEqual((self.app.who(a)["role"], self.app.who(b)["sites"]), ("standard", [0, 3]))
+        del self.people["sam"]
+        self.later(16)
+        self.assertEqual((self.app.who(a), self.app.who(b)), (None, None))
+        e = self.app.log.search(action="ended")["events"][0]
+        self.assertEqual((e["name"], e["detail"]), ("sam@example.test", "The account is disabled"))
+
+    def test_when_the_directory_is_silent(self):
+        self.app.access.save_directory(dict(self.CONFIG, recheck=10, grace=60))
+        a = self.enter()
+        self.people["sam"] = directory.ldap.Unreachable("dc1.example.test: it did not answer in time")
+        with mock.patch("sys.stderr"):
+            self.later(11)
+            self.assertTrue(self.app.who(a))
+            self.later(50)
+            self.assertTrue(self.app.who(a))
+            self.later(15)
+        self.assertIsNone(self.app.who(a))
+
+    def test_blocked_here(self):
+        self.app.access.save_directory(self.CONFIG)
+        a = self.enter()
+        self.app.access.block("Sam@example.test", True)
+        self.assertIsNone(self.app.who(a))
+        self.assertIsNone(self.enter())
+        self.app.access.block("sam@example.test", False)
+        self.assertTrue(self.app.who(self.enter()))
+
+    def test_settings(self):
+        save, view = self.app.access.save_directory, self.app.access.view_directory
+        for bad in ({"groups": []}, {"servers": []}, {"base": ""}, {"password": ""}, {"user": ""}, {"servers": ["a b"]}, {"servers": ["dc1:99999"]}, {"ca": "x"}, {"groups": [{"dn": "Help", "role": "technician"}]}, {"groups": [{"dn": "CN=a,DC=b", "role": "root"}]},
+                    {"groups": [{"dn": "CN=a,DC=b", "role": "standard"}, {"dn": "cn=A, dc=b", "role": "technician"}]}, {"groups": [{"dn": "CN=a,DC=b", "role": "standard", "sites": []}]}, {"recheck": 1}, {"security": "none"}, {"kind": "x"}, {"verify": False}):
+            self.assertRaises(UserError, save, dict(self.CONFIG, **bad))
+        save(self.CONFIG)
+        self.assertNotIn("of the reader", json.dumps(view()))
+        self.assertTrue(view()["password_set"])
+        self.assertEqual(oct(os.stat(self.app.access.path).st_mode & 0o777), "0o600")
+        save({"recheck": 30})
+        self.assertEqual(self.app.access.directory["password"], "of the reader")
+        for moved in ({"servers": ["evil.example.test"]}, {"user": "other@example.test"}):
+            self.assertRaisesRegex(UserError, "enter the password", save, moved)          # the stored password is not sent to another server
+        self.assertEqual(access.Access(self.dir).directory, self.app.access.directory)
+        role = self.app.access.save_role({"name": "Help desk", "can": ["incidents"]})
+        save({"groups": [{"dn": "CN=Help,DC=example,DC=test", "role": role}]})
+        self.assertRaisesRegex(UserError, "used by the group CN=Help", self.app.access.delete_role, role, self.app.access.users_of(role))
 
 
 class Pieces(unittest.TestCase):

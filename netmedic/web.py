@@ -333,7 +333,7 @@ class App:
         self._load_runs()
         self.clean_up()
         self.backups = Backups(self)
-        self.monitor.chores += [self.backups.tick, lambda s, now: self.log.clean(self.access.rules["log_days"], now)]
+        self.monitor.chores += [self.backups.tick, self.signin.look_again, lambda s, now: self.log.clean(self.access.rules["log_days"], now)]
 
     def _load_runs(self):
         for d in self.history.load():
@@ -439,6 +439,10 @@ class App:
 
     def who(self, token, touch=True):
         return self.signin.who(token, touch)
+
+    def names_needed(self):
+        """Does somebody who signs in have to say who they are?"""
+        return bool(self.accounts.all or self.access.directory["on"])
 
     def _launch(self, who, again=None, **job):
         with self.lock:
@@ -649,7 +653,7 @@ class App:
     def about(self, who):
         """What the page needs to know once after signing in."""
         s = settings.current()
-        return {"name": who["name"], "role": who["role"], "how": who.get("how", ""), "must": who.get("must", ""), "role_text": who.get("role_text") or dict(r[:2] for r in permissions.ROLES)[who["role"]], "can": [k for k in permissions.NEEDS if allowed(who, k)], "here": who.get("here", True), "version": VERSION,
+        return {"name": who["name"], "label": who.get("label", ""), "role": who["role"], "how": who.get("how", ""), "must": who.get("must", ""), "role_text": who.get("role_text") or dict(r[:2] for r in permissions.ROLES)[who["role"]], "can": [k for k in permissions.NEEDS if allowed(who, k)], "here": who.get("here", True), "version": VERSION,
                 "host": socket.gethostname(), "site_name": s["site_name"], "setup": self.wizard.state if allowed(who, "setup") else None, "locations": len(self.monitor.names()) - 1, "sites": who.get("sites"), "settings": {k: s[k] for k in ("mode", "theme", "timezone", "time_format", "duration", "offline", "website_access", "redact_reports", "score")},
                 "workflows": workflows.WORKFLOWS, "services": sorted((profiles.public(x) for x in (self.services().values() if who.get("here", True) else ())), key=lambda x: (x["category"].lower(), x["name"].lower())), "statuses": results.STATUS}
 
@@ -797,11 +801,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if get and path == "/healthz":
             return self._json({"ok": True})
         if self.command == "POST" and path == "/api/login":
-            r = self._request_json()
+            r, began = self._request_json(), time.monotonic()
             result = app.login(str(r.get("password", "")), self.visitor(), str(r.get("name") or ""), signin.browser_of(self.headers.get("User-Agent")))
             if result is None:
-                time.sleep(0.5)
-                raise Reply(401, {"error": "Wrong name or password" if app.accounts.all else "Wrong password"})
+                time.sleep(max(0.5, 1.5 - (time.monotonic() - began)) if app.access.directory["on"] else 0.5)          # whether there is such a person cannot be told from the time it takes
+                raise Reply(401, {"error": "Wrong name or password" if app.names_needed() else "Wrong password"})
             if isinstance(result, int):
                 raise Reply(429, {"error": "Too many attempts. Try again in %d seconds." % result})
             cookie = "netmedic_session=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d%s" % (result, 7 * 86400, "; Secure" if app.secure or self.over_https() else "")
@@ -810,7 +814,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return endpoints.site_report(self, app)        # another NetMedic: its signature is checked there
         who = app.who(self._token())
         if get and path == "/api/session":                 # the only thing told to strangers: is a name needed to sign in?
-            return self._json(app.about(who) if who else {"accounts": bool(app.accounts.all)})
+            return self._json(app.about(who) if who else {"accounts": app.names_needed()})
         if not who:
             raise Reply(401, {"error": "Please sign in"})
         self.actor = who

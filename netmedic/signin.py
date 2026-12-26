@@ -11,7 +11,8 @@ import secrets
 import threading
 import time
 
-from . import localtime
+from . import directory, journal, localtime
+from .core import UserError
 from .permissions import ADMINISTRATOR, MAIN, person
 
 WAIT, LONGEST, REMEMBER = 30, 900, 900                 # seconds: the first wait, the longest one, and how long a wrong try counts
@@ -47,7 +48,7 @@ def client(peer, forwarded, proxies):
 class SignIn:
     def __init__(self, app, password):
         self.app, self.password, self.lock = app, hashlib.sha256(password.encode()).digest(), threading.Lock()
-        self.sessions, self.failures = {}, {}
+        self.sessions, self.failures, self.busy, self.tried = {}, {}, False, 0.0
 
     # --- throttle
 
@@ -90,23 +91,33 @@ class SignIn:
         if wait:
             log.add("refused", "Too many wrong tries", key if key == MAIN or self.app.accounts.all.get(key) else "", address=address, now=now)
             return wait
-        got, why = self._check(key, name, password, now)
+        got, why, known = self._check(key, name, password, now)
+        if got and got["how"] != "main" and self.app.access.is_blocked(got["name"]):
+            got, why, known = None, "The name is blocked", got["name"]
         if not got:
-            log.add("refused", why, key if key == MAIN or self.app.accounts.all.get(key) else "", address=address, now=now)
+            log.add("refused", why, known, address=address, now=now)
             return None
         self._forgive(keys)
         return self.begin(got, address, browser, now)
 
     def _check(self, key, name, password, now):
-        """({"name", "how"} or None, why not)."""
+        """({"name", "how"...} or None, why not, the name if there is somebody with it)."""
         if key == MAIN:
-            return ({"name": MAIN, "how": "main"}, "") if hmac.compare_digest(hashlib.sha256(password.encode("utf-8", "replace")).digest(), self.password) else (None, "Wrong password")
-        known = self.app.accounts.all.get(key)
+            return ({"name": MAIN, "how": "main"}, "", MAIN) if hmac.compare_digest(hashlib.sha256(password.encode("utf-8", "replace")).digest(), self.password) else (None, "Wrong password", MAIN)
+        known, c = self.app.accounts.all.get(key), self.app.access.directory
+        if not known and c["on"]:                          # an own account comes first; its password is never sent to the directory
+            try:
+                return directory.Directory(c).check(name, password, now), "", ""
+            except directory.Refused as e:
+                return None, str(e), e.name
+            except UserError as e:
+                journal.note("directory", "Nobody can sign in with the directory: %s" % e)
+                return None, "The directory cannot be used: %s" % e, ""
         a = self.app.accounts.check(name, password)
         if not a:
-            return None, "Wrong password" if known else "Unknown name"
+            return None, "Wrong password" if known else "Unknown name", known["name"] if known else ""
         why = self.closed(a, now)
-        return (None, why) if why else ({"name": a["name"], "how": "own"}, "")
+        return (None, why, a["name"]) if why else ({"name": a["name"], "how": "own"}, "", a["name"])
 
     def confirm(self, address, name, password):
         """Somebody who is signed in enters their password once more. Returns what is wrong, or nothing. It counts like signing in."""
@@ -147,7 +158,59 @@ class SignIn:
         if s["how"] == "own":
             a = self.app.accounts.all.get(s["name"].lower())
             return None if not a or self.closed(a, now) else person(a["name"], a["role"], self.app.access.roles, a.get("sites"), how="own", must="password" if a.get("change") else "")
+        if s["how"] == "directory":
+            c = self.app.access.directory
+            if not c["on"] or self.app.access.is_blocked(s["name"]) or now - s["checked"] > (c["recheck"] + c["grace"]) * 60 + 120:
+                return None
+            return person(s["name"], s["role"], self.app.access.roles, s["sites"], how="directory", label=s["label"])
         return None
+
+    # --- is everybody from the directory still allowed in?
+
+    def look_again(self, _, now):
+        """Called every few seconds: ask the directory about those who were not checked for a while, in a thread of its own."""
+        c = self.app.access.directory
+        with self.lock:
+            due = [s for s in self.sessions.values() if s["how"] == "directory" and now - s["checked"] >= c["recheck"] * 60]
+            if not c["on"] or not due or self.busy or 0 <= now - self.tried < 60:
+                return
+            self.busy, self.tried = True, now
+        threading.Thread(target=self._look_again, args=(c, now), daemon=True).start()
+
+    def look_again_soon(self):
+        """The settings have changed: check everybody as soon as possible."""
+        with self.lock:
+            self.tried = 0.0
+            for s in self.sessions.values():
+                if s["how"] == "directory":
+                    s["checked"] = min(s["checked"], time.time() - self.app.access.directory["recheck"] * 60)
+
+    def _look_again(self, c, now):
+        try:
+            with self.lock:
+                people = {s["dn"]: s["name"] for s in self.sessions.values() if s["how"] == "directory" and now - s["checked"] >= c["recheck"] * 60}
+            look = directory.Directory(c)
+            with look.reader() as d:
+                for dn, name in people.items():
+                    try:
+                        got, why = look.again(d, dn, name.split("@")[0], now), ""
+                    except directory.Refused as e:
+                        got, why = None, str(e)
+                    with self.lock:
+                        for k, s in list(self.sessions.items()):
+                            if s.get("dn") == dn and got:
+                                s.update({f: got[f] for f in ("role", "sites", "group", "checked", "label")})
+                            elif s.get("dn") == dn:
+                                del self.sessions[k]
+                    if not got:
+                        self.app.log.add("ended", "The directory no longer lets this person in", name, "directory", detail=why, now=now)
+        except UserError as e:
+            journal.note("directory", "The directory cannot be asked whether people may still use NetMedic: %s. They stay signed in for up to %d minutes." % (str(e).rstrip("."), c["grace"]), "warning")
+        except Exception:
+            journal.trouble("directory")
+        finally:
+            with self.lock:
+                self.busy = False
 
     def who(self, token, touch=True):
         """The person of a session as permissions.person() describes one, or None."""

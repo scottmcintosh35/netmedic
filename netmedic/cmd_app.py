@@ -13,6 +13,7 @@ from urllib.parse import urljoin, urlsplit
 
 from . import dns, probe, settings
 from .cmd_path import _family
+from .ber import ber, ber_int, ber_items, ber_read
 from .core import UserError, clean, human_time, ms, run, ui
 from .privacy import safe_url
 from .results import Problem, classify_response
@@ -416,16 +417,6 @@ def cmd_ntp(args):
 
 # --- snmp (v1/v2c, read only) -----------------------------------------------------------
 
-def _ber(tag, body):
-    n = len(body)
-    head = bytes([n]) if n < 128 else bytes([0x80 | (n.bit_length() + 7) // 8]) + n.to_bytes((n.bit_length() + 7) // 8, "big")
-    return bytes([tag]) + head + body
-
-
-def _ber_int(v):
-    return _ber(2, v.to_bytes(v.bit_length() // 8 + 1, "big", signed=True))
-
-
 def _ber_oid(oid):
     parts = [int(x) for x in oid.strip(".").split(".")]
     out = bytes([parts[0] * 40 + parts[1]])
@@ -435,26 +426,7 @@ def _ber_oid(oid):
             p >>= 7
             chunk.append(p & 127 | 128)
         out += bytes(reversed(chunk))
-    return _ber(6, out)
-
-
-def _ber_read(b, off=0):
-    tag, n = b[off], b[off + 1]
-    off += 2
-    if n & 128:
-        size = n & 127
-        n = int.from_bytes(b[off:off + size], "big")
-        off += size
-    if off + n > len(b):
-        raise IndexError("short")
-    return tag, b[off:off + n], off + n
-
-
-def _ber_items(b):
-    off = 0
-    while off < len(b):
-        tag, body, off = _ber_read(b, off)
-        yield tag, body
+    return ber(6, out)
 
 
 def _oid_text(b):
@@ -490,25 +462,25 @@ class Snmp:
 
     def request(self, pdu, oids, a=0, b=0):
         rid = int.from_bytes(os.urandom(3), "big")
-        binds = b"".join(_ber(0x30, _ber_oid(o) + b"\x05\x00") for o in oids)
-        body = _ber(pdu, _ber_int(rid) + _ber_int(a) + _ber_int(b) + _ber(0x30, binds))
-        msg = _ber(0x30, _ber_int(self.version) + _ber(4, self.community) + body)
+        binds = b"".join(ber(0x30, _ber_oid(o) + b"\x05\x00") for o in oids)
+        body = ber(pdu, ber_int(rid) + ber_int(a) + ber_int(b) + ber(0x30, binds))
+        msg = ber(0x30, ber_int(self.version) + ber(4, self.community) + body)
         for _ in range(3):
             self.sock.send(msg)
             end = time.monotonic() + self.timeout
             while select.select([self.sock], [], [], max(0, end - time.monotonic()))[0]:
                 try:
                     data = self.sock.recv(65535)
-                    _, inner, _ = _ber_read(data)
-                    _, _, (_, reply) = list(_ber_items(inner))
-                    got, err, _, binds = list(_ber_items(reply))
+                    _, inner, _ = ber_read(data)
+                    _, _, (_, reply) = list(ber_items(inner))
+                    got, err, _, binds = list(ber_items(reply))
                     if int.from_bytes(got[1], "big") != rid:
                         continue
                     if int.from_bytes(err[1], "big") == 2:
                         return []
                     out = []
-                    for _, vb in _ber_items(binds[1]):
-                        (_, oid), (tag, val) = list(_ber_items(vb))
+                    for _, vb in ber_items(binds[1]):
+                        (_, oid), (tag, val) = list(ber_items(vb))
                         out.append((_oid_text(oid), tag, _snmp_value(tag, val)))
                     return out
                 except ConnectionRefusedError:

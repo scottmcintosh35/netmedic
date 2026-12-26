@@ -96,7 +96,7 @@ class Parsing(unittest.TestCase):
 
     def test_snmp_encoding(self):
         self.assertEqual(cmd_app._ber_oid("1.3.6.1.4.1.8072").hex(), "06072b06010401bf08")
-        self.assertEqual([cmd_app._ber_int(v).hex() for v in (0, 127, 128, -1)], ["020100", "02017f", "02020080", "0201ff"])
+        self.assertEqual([cmd_app.ber_int(v).hex() for v in (0, 127, 128, -1)], ["020100", "02017f", "02020080", "0201ff"])
         self.assertEqual(cmd_app._oid_text(bytes.fromhex("2b06010401bf08")), "1.3.6.1.4.1.8072")
 
     def test_table_and_json(self):
