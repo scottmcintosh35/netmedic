@@ -166,10 +166,17 @@ def _device(c, rest):
     """The page of one device."""
     c.need("devices")
     c.store()
-    m = re.match(r"^/(\d{1,12})(?:/(performance|history))?$", rest)
-    if not m or c.method != "GET":
+    m = re.match(r"^/(\d{1,12})(?:/(performance|history|notes)(?:/(\d{1,12}))?)?$", rest)
+    if not m or (c.method == "GET") != (m.group(2) != "notes") or m.group(3) and c.method != "DELETE":
         return MISSING
     key, what = int(m.group(1)), m.group(2)
+    if what == "notes":
+        if c.method == "POST":
+            profile.remark(c.app, c.who, key, c.body(), c.now)
+        elif m.group(3):
+            profile.unremark(c.app, c.who, key, int(m.group(3)))
+        else:
+            return MISSING
     if what == "performance":
         return profile.performance(c.app, c.who, key, c.get("period", "24h"), c.now)
     if what == "history":

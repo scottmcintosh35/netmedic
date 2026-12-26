@@ -58,7 +58,7 @@ export async function mapPage(main, id, query) {
     try {
       const x = await api("/api/map" + queryText({group: S.group, have: d && !all ? d.mark : ""}), {patience: 20000}); if (gone) return;
       lateSince = 0; error.textContent = ""; fresh.classList.remove("late"); fresh.replaceChildren(icon("healthy", 16), `As of ${when(x.now, true)}`);
-      if (x.nodes) { const first = !d; d = x; if (Object.keys(waiting).length) Object.assign(d.places, waiting); if (!S.closed) S.closed = folded(); bar(); legend(); draw(first); panel(); if (first && id) go(id); if (first && query.get("find")) go(query.get("find")); }
+      if (x.nodes) { const first = !d; d = x; if (Object.keys(waiting).length) Object.assign(d.places, waiting); if (!S.closed) S.closed = folded(); bar(); legend(); draw(first); panel(); if (first && id) go(id); if (first && id && query.get("connect") && d.may) addConnection(d, id, () => look(true)); if (first && query.get("find")) go(query.get("find")); }
     } catch (e) {
       if (e.status === 401 || gone) return; if (!d) { canvas.replaceChildren(failure(e, () => look(true))); return; }
       lateSince = lateSince || d.now; fresh.classList.add("late"); fresh.replaceChildren(icon("attention", 16), `Not up to date: this is from ${when(lateSince, true)}. ${e.message}`);

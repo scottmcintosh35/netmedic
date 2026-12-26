@@ -8,7 +8,7 @@ import re
 import time
 from urllib.parse import unquote
 
-from . import backup, daybook, devices, early, incidents, inventory, journal, linkroutes, lookroutes, notices, permissions, settings, sites, system, totp, wizard
+from . import backup, daybook, devices, early, incidents, inventory, journal, linkroutes, lookroutes, notices, permissions, profile, settings, sites, system, totp, wizard
 from .access import NUMBERS, SECOND
 from .core import UserError
 from .permissions import Names, allowed
@@ -146,6 +146,7 @@ def _devices(c, rest):
             devices.save(store, c.body(), key, now=c.now)
         elif c.method == "DELETE" and not what:
             devices.delete(store, key)
+            profile.forget(c.app, key)
             c.monitor.refresh()
             return {"ok": True}
         elif c.method == "POST" and what == "state" and not entry:

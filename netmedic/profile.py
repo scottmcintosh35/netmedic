@@ -7,17 +7,19 @@ from . import devices, inventory, unify
 from . import ports as portpages
 from .alerts import occurrences
 from .core import UserError
+from .dashstore import only, words
 from .monitoring import PERIODS
 from .parts import plain
 from .permissions import allowed
+from .privacy import safe_note
 from .widgets import Round, off
 from .widgetsnet import latency, loss
 
 HALF = 1800                                            # seconds of one stored value of the health
 KEEP = 31 * 86400
 GAUGES = {"cpu": ("Processor load", "%"), "memory": ("Memory in use", "%"), "temperature": ("Temperature", "°C"), "battery": ("Battery charge", "%"), "power": ("Load of the power supply", "%")}
-PAGE = 50
-KINDS = {"incident": "Incidents", "zabbix": "Problems in Zabbix", "port": "Ports", "trap": "Messages of the device", "test": "Tests", "note": "Notes", "ticket": "Tickets", "inventory": "Inventory"}
+PAGE, MOST_REMARKS = 50, 500
+KINDS = {"incident": "Incidents", "zabbix": "Problems in Zabbix", "port": "Ports", "trap": "Messages of the device", "test": "Tests", "work": "Maintenance", "note": "Notes", "ticket": "Tickets", "inventory": "Inventory"}
 FROM = dict(inventory.SOURCES, netmedic="Read with SNMP", mac="Guessed from the hardware address", watch="Monitoring")
 
 
@@ -106,12 +108,13 @@ def build(app, who, key, now):
     r = Round(app, who, now)
     d = devices.load(app.monitor, key, r.s, now)
     facts, target = _facts(app, r, d, now), app.monitor.targets.get("device:%d" % key)
-    checked, up, up_from = d["last"], None, None
-    if target and target.time:
-        checked = max(checked or 0, target.worked or 0) or None
+    checked, by, up, up_from = d["last"], "seen in the network", None, None
+    if target and target.time and target.last and target.last["ok"] and target.time > (checked or 0):
+        checked, by = target.time, "by the monitoring"
     agent = r.links.db.one("SELECT worked, up, state, error FROM agent WHERE device = ? AND born = ?", key, d["created"]) if r.links.used() and r.links.ports and r.links.ports.on else None
     if agent and agent["worked"]:
-        checked = max(checked or 0, agent["worked"])
+        if agent["worked"] > (checked or 0):
+            checked, by = agent["worked"], "read with SNMP"
         since = (unify.stored_json(agent["state"]).get("who") or {}).get("uptime")
         if since is not None and not agent["error"]:
             up, up_from = since + max(0.0, now - agent["worked"]), "netmedic"
@@ -126,12 +129,44 @@ def build(app, who, key, now):
     rows = [row("category", "Category", kind), from_("maker", "Manufacturer"), from_("model", "Model"), from_("serial", "Serial number"), from_("asset", "Asset tag"), row("location", "Location", d["location"]), row("department", "Department", d["department"]), from_("rack", "Rack location")]
     if "os" in facts:
         rows.insert(3, from_("os", "Operating system"))
-    systems = _systems(r, d)
+    systems, notes = _systems(r, d), remarks(app, d)
     db = r.links.db if r.links.used() else None
-    counts = {"incidents": app.monitor.store.one("SELECT count(*) AS n FROM cases WHERE site = 0 AND root = ? AND end IS NULL", "device:%d" % key)["n"], "notes": len(d["log"]) + bool(d["notes"]),
+    counts = {"incidents": app.monitor.store.one("SELECT count(*) AS n FROM cases WHERE site = 0 AND root = ? AND end IS NULL", "device:%d" % key)["n"], "notes": len(notes) + bool(d["notes"]),
               "tickets": db.one("SELECT count(DISTINCT t.id) AS n FROM ticket t JOIN ticket_about a ON a.ticket = t.id WHERE a.kind = 'device' AND a.ref = ? AND t.closed = 0 AND t.state != 'dropped'", str(key))["n"] if db and r.service("desk") else 0}
-    return {"now": now, "device": {k: v for k, v in d.items() if k not in ("log", "incidents", "categories", "now")}, "categories": d["categories"], "log": d["log"], "kind": kind, "rows": rows, "checked": checked, "up": up, "up_from": FROM.get(up_from), "watched": bool(target), "interfaces": bool(agent), "systems": systems, "counts": counts,
-            "windows": windows(app.monitor, "device:%d" % key, now), "may": {"maintenance": allowed(who, "alerts"), "ticket": bool(r.service("desk")) and allowed(who, "tickets"), "test": allowed(who, "solve"), "tools": allowed(who, "tools"), "map": True, "report": allowed(who, "technical details"), "connections": allowed(who, "connections")}}
+    return {"now": now, "device": {k: v for k, v in d.items() if k not in ("log", "incidents", "categories", "now")}, "categories": d["categories"], "log": d["log"], "remarks": notes, "badges": inventory.badges(r.links).get(key, []), "kind": kind, "rows": rows, "checked": checked, "checked_by": by if checked else "", "up": up, "up_from": FROM.get(up_from), "watched": bool(target), "interfaces": bool(agent), "systems": systems, "counts": counts,
+            "windows": windows(app.monitor, "device:%d" % key, now), "may": {"me": who["name"], "all": allowed(who, "accounts"), "maintenance": allowed(who, "alerts"), "ticket": bool(r.service("desk")) and allowed(who, "tickets"), "test": allowed(who, "solve"), "tools": allowed(who, "tools"), "report": allowed(who, "technical details"), "connections": allowed(who, "connections")}}
+
+
+def remarks(app, d):
+    """What people have written about it, the newest first."""
+    return app.look.db.all("SELECT id, time, who, text FROM remark WHERE device = ? AND born = ? ORDER BY time DESC, id DESC", d["id"], d["created"]) if app.look.usable() else []
+
+
+def remark(app, who, key, body, now):
+    only(body, "text")
+    text, db = words(body, "text", 2000, "the note"), app.look.db
+    d = app.monitor.store.one("SELECT created FROM device WHERE id = ? AND state = 'known'", key)
+    if not d or not text:
+        raise UserError("write something first" if d else "that device no longer exists")
+    if db.one("SELECT count(*) AS n FROM remark WHERE device = ?", key)["n"] >= MOST_REMARKS:
+        raise UserError("there are already %d notes about this device; delete some first" % MOST_REMARKS)
+    db.write(("INSERT INTO remark (device, born, time, who, text) VALUES (?, ?, ?, ?, ?)", (key, d["created"], now, who["name"], safe_note(text))))
+
+
+def unremark(app, who, key, number):
+    db = app.look.db
+    x = db.one("SELECT who FROM remark WHERE id = ? AND device = ?", number, key)
+    if not x:
+        raise UserError("that note no longer exists")
+    if x["who"] != who["name"] and not allowed(who, "accounts"):
+        raise UserError("only %s or an administrator can delete this note" % x["who"])
+    db.write(("DELETE FROM remark WHERE id = ?", (number,)))
+
+
+def forget(app, key):
+    """The device was deleted: what was kept about it here goes as well."""
+    if app.look.usable():
+        app.look.db.write(("DELETE FROM remark WHERE device = ?", (key,)), ("DELETE FROM gauge WHERE device = ?", (key,)))
 
 
 # --- how it did ------------------------------------------------------------------------------------------------------------------------------
@@ -168,7 +203,7 @@ def _traffic(r, key, period):
             where = "Counted at port %s of %s." % (n["name"], r.device_names().get(n["device"], "a switch")) if away else "Counted at the device itself."
             out.append({"key": "traffic", "title": "Network traffic" if away else "Network traffic, port %s" % n["name"],
                         "data": {"shape": "lines", "unit": "bit/s", "label": "Traffic", "series": [{"name": "Received", "points": [[p["t"], p[a]] for p in h["points"]]}, {"name": "Sent", "points": [[p["t"], p[b]] for p in h["points"]]}], "start": h["start"], "end": h["end"], "gap": h["gap"], "limit": None, "note": where,
-                                 "link": "#/devices/%d/interfaces?port=%d" % (n["device"], n["id"])}})
+                                 "link": "#/devices/%d/ports?port=%d" % (n["device"], n["id"])}})
     return out
 
 
@@ -183,7 +218,7 @@ def performance(app, who, key, period, now):
     if t:
         charts += [{"key": "latency", "title": "Response time", "data": latency(r, {"device": key, "range": period}, {})}, {"key": "loss", "title": "Packet loss", "data": loss(r, {"device": key, "range": period}, {})}]
     else:
-        missing.append({"what": "Availability, response time and packet loss", "why": "Only devices that are marked as important are tested all the time.", "link": None if d["important"] else "change"})
+        missing.append({"what": "Availability, response time and packet loss", "why": "The monitoring is turned off, or the device has no address." if d["important"] else "Only devices that are marked as important are tested all the time.", "link": None if d["important"] else "change"})
     traffic = _traffic(r, key, period)
     charts += traffic or []
     if not traffic:
@@ -201,7 +236,7 @@ def performance(app, who, key, period, now):
         missing.append({"what": "Processor, memory, temperature and power", "why": "The device does not report them." if health or agent and agent["worked"] else "They are read with SNMP, which is not set up for this device.", "link": None if agent else "snmp"})
     figures = [{"label": "Available", "value": t["uptime"], "unit": "%", "status": t["status"]}, {"label": "Outages", "value": t["outages"], "unit": ""}, {"label": "Response time, on average", "value": t["ms"], "unit": "ms"}, {"label": "Packet loss", "value": t["loss"], "unit": "%"}] if t else []
     parts = [{"group": x["group"], "name": x["name"], "value": x["value"], "unit": x["unit"], "status": x["status"], "text": x["text"]} for x in health if x["group"] in ("power", "fan", "battery")]
-    return {"now": now, "period": period, "periods": [[k, p[0]] for k, p in PERIODS.items()], "figures": [f for f in figures if f["value"] is not None], "share": t["share"] if t else None, "charts": charts, "power": parts, "missing": missing}
+    return {"now": now, "period": period, "periods": [[k, p[0]] for k, p in PERIODS.items()], "figures": [f for f in figures if f["value"] is not None], "line": t, "span": v["period"], "charts": charts, "power": parts, "missing": missing}
 
 
 # --- what happened to it ------------------------------------------------------------------------------------------------------------------
@@ -226,11 +261,14 @@ def history(app, who, key, now, kind="", page=0):
         raise UserError("unknown kind")
     want, rows, born = (lambda k: not kind or kind == k), [], d["created"]
     if want("incident"):
-        rows += [{"time": c["start"], "kind": "incident", "title": plain("down", c["part"], c["name"])[0], "text": "", "end": c["end"], "open": c["end"] is None, "status": "problem" if c["end"] is None else "healthy", "link": "#/incidents/%d" % c["id"]}
+        rows += [{"time": c["start"], "kind": "incident", "title": plain("down", c["part"], c["name"])[0], "text": "During planned maintenance" if c["planned"] else "", "end": c["end"], "open": c["end"] is None, "status": "maintenance" if c["planned"] else "problem" if c["end"] is None else "healthy", "link": "#/incidents/%d" % c["id"]}
                  for c in store.all("SELECT * FROM cases WHERE site = 0 AND root = ? AND start >= ? ORDER BY start DESC LIMIT ?", "device:%d" % key, born, most)]
     if want("note"):
-        rows += [{"time": x["time"], "kind": "note", "title": "Note by %s" % x["author"], "text": x["text"], "status": "", "link": "#/devices/%d/notes" % key} for x in d["log"][:most]]
-        rows.append({"time": born, "kind": "note", "title": "Added to the list of devices", "text": {"manual": "By hand.", "csv": "From a CSV file.", "found": "Found by a scan."}.get(d["source"], "From %s." % inventory.SOURCES.get(d["source"], d["source"])), "status": "", "link": None})
+        rows += [{"time": x["time"], "kind": "note", "title": "Note by %s" % x["who"], "text": x["text"], "status": "", "link": "#/devices/%d/notes" % key} for x in remarks(app, d)[:most]]
+    if want("work"):
+        rows += [{"time": x["time"], "kind": "work", "title": "Maintenance by %s" % x["author"], "text": x["text"], "status": "", "link": "#/devices/%d/maintenance" % key} for x in d["log"][:most]]
+    if want("inventory"):
+        rows.append({"time": born, "kind": "inventory", "title": "Added to the list of devices", "text": {"manual": "By hand.", "csv": "From a CSV file.", "found": "Found by a scan."}.get(d["source"], "From %s." % inventory.SOURCES.get(d["source"], d["source"])), "status": "", "link": None})
     if want("test"):
         for x in _aimed(app, r, d):
             rows.append(x)
@@ -239,7 +277,7 @@ def history(app, who, key, now, kind="", page=0):
     if r.links.used() and r.technical:
         db = r.links.db
         if want("port"):
-            rows += [{"time": x["time"], "kind": "port", "title": x["text"], "text": "", "status": "attention" if x["kind"] == "down" else "", "link": "#/devices/%d/interfaces%s" % (key, "?port=%d" % x["nic"] if x["nic"] else "")} for x in db.all("SELECT * FROM nic_event WHERE device = ? AND time >= ? ORDER BY time DESC LIMIT ?", key, born, most)]
+            rows += [{"time": x["time"], "kind": "port", "title": x["text"], "text": "", "status": "attention" if x["kind"] == "down" else "", "link": "#/devices/%d/ports%s" % (key, "?port=%d" % x["nic"] if x["nic"] else "")} for x in db.all("SELECT * FROM nic_event WHERE device = ? AND time >= ? ORDER BY time DESC LIMIT ?", key, born, most)]
         if want("trap"):
             rows += [{"time": x["last"], "kind": "trap", "title": x["title"], "text": "%d times" % x["count"] if x["count"] > 1 else "", "status": x["severity"], "link": "#/traps?id=%d" % x["id"]} for x in db.all("SELECT * FROM trap WHERE device = ? AND last >= ? ORDER BY last DESC LIMIT ?", key, born, most)]
         host = unify.linked(r.links, "zabbix")[1].get(key) if r.service("zabbix") else None

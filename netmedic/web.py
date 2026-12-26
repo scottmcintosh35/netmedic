@@ -41,8 +41,8 @@ from .profile import Recorder
 from .privacy import HIDDEN, display_target, safe_text, safe_values
 from .wizard import Wizard
 
-SCRIPTS = ["app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "importer", "tickets", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "map", "mapdraw", "mapside", "maplayout"]
-STYLES = ["style", "frame", "boards", "wall", "map"]
+SCRIPTS = ["app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "importer", "tickets", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "map", "mapdraw", "mapside", "maplayout"]
+STYLES = ["style", "frame", "boards", "wall", "map", "device"]
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/wall": ("wall.html", "text/html; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
 ASSETS.update({"/%s.js" % n: (n + ".js", "text/javascript; charset=utf-8") for n in SCRIPTS})
 ASSETS.update({"/%s.css" % n: (n + ".css", "text/css; charset=utf-8") for n in STYLES})
@@ -324,7 +324,7 @@ SSO_PAGE = """<!DOCTYPE html>
 <body><main id="login" class="panel"><div class="brand"><img src="/icon.svg" alt="" width="40" height="40"><h1>NetMedic</h1></div><h2>%s</h2><p>%s</p><p><a class="button primary" href="%s">Continue</a></p></main></body></html>
 """
 SSO_DONE = (SSO_PAGE % ('<meta http-equiv="refresh" content="0; url=/">', "You are signed in", "One moment, NetMedic opens.", "/")).encode()
-HERE = tuple("/api/" + x for x in ("solve", "status", "jobs", "commands", "overview", "favorites", "files", "monitor", "changes", "baselines", "warnings", "devices", "services", "system", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "tickets", "about"))       # what is about this installation itself
+HERE = tuple("/api/" + x for x in ("solve", "status", "jobs", "commands", "overview", "favorites", "files", "monitor", "changes", "baselines", "warnings", "devices", "device", "map", "services", "system", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "tickets", "about"))       # what is about this installation itself
 
 
 class App:

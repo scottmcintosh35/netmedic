@@ -20,7 +20,7 @@ def read(name):
 
 
 JS = {n: read(n + ".js") for n in web.SCRIPTS}
-SHEETS = ("style.css", "frame.css", "boards.css", "map.css", "wall.css")
+SHEETS = ("style.css", "frame.css", "boards.css", "map.css", "device.css", "wall.css")
 
 
 class Page(unittest.TestCase):
@@ -59,7 +59,7 @@ class Page(unittest.TestCase):
 
     def test_style_sheets_leave_each_other_alone(self):
         """".old { … }" in the sheet of one page also changes everything that is called "old" on the others. Names that are meant for all are in style.css."""
-        meant = {"chart", "column", "facts", "page", "skip", "menubox", "board", "card", "cardbody"}
+        meant = {"chart", "column", "facts", "page", "skip", "menubox", "menuwrap", "board", "card", "cardbody"}
         selectors = {}
         for f in SHEETS:
             css = re.sub(r"@(media|container|supports)[^{]*\{", " ", re.sub(r"/\*.*?\*/", "", read(f), flags=re.S))

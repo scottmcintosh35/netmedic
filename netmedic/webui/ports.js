@@ -14,9 +14,9 @@ const describe = p => [`Port ${p.name}`, shownName(p), LOOK[p.look][1], p.uplink
 
 const zabbixList = rows => rows.length ? h("ul", {class: "plainlist"}, rows.map(x => h("li", {class: "row nowrap start"}, statusIcon(x.status, 20), h("span", null, "Zabbix: ", h("a", {href: "#/zabbix/" + x.event}, x.name), h("span", {class: "dim"}, ` since ${when(x.start)}`))))) : null;
 export async function portsPage(main, id, query) {
-  const error = errorLine(), body = h("div", {class: "stack"}, loading()), editor = h("div"), face = h("section", {class: "panel"}), detail = h("section", {class: "panel", id: "port", tabIndex: -1, hidden: true}), rest = h("div", {class: "stack"}), head = h("div");
+  const error = errorLine(), body = h("div", {class: "stack"}, loading()), editor = h("div"), face = h("section", {class: "panel"}), detail = h("section", {class: "panel", id: "port", tabIndex: -1, hidden: true}), rest = h("div", {class: "stack"});
   let d = null, chosen = Number(query.get("port")) || null, period = "24h", known = "", shown = null;
-  main.append(head, error, editor, body);
+  main.append(error, editor, body);
   const failed = e => { if (e.status !== 401) error.textContent = e.message; };
   const send = async (path, options) => { error.textContent = ""; try { draw(await api(`/api/ports/${id}${path}`, options)); return true; } catch (e) { failed(e); return false; } };
   const setup = () => { const f = setupForm(d, async b => { draw(await api("/api/ports/" + id, {body: b})); editor.replaceChildren(); await send("/read", {body: {}}); }, () => editor.replaceChildren(), async () => { if (await send("", {method: "DELETE"})) { editor.replaceChildren(); say("It is not read any more"); } }); editor.replaceChildren(f); f.scrollIntoView({block: "start"}); f.first.focus({preventScroll: true}); };
@@ -25,8 +25,7 @@ export async function portsPage(main, id, query) {
     d = x;
     const now = JSON.stringify({...d, now: Math.floor(d.now / 30), tried: 0});
     if (now === known) return;
-    known = now; document.title = `${d.device.name}: ports - NetMedic`;
-    redraw(head, h("div", {class: "stack"}, h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/devices"}, icon("back", 16), "All devices")), h("div", {class: "pagehead"}, h("h1", null, d.device.name)), h("nav", {class: "tabs", "aria-label": d.device.name}, h("a", {href: "#/devices/" + id}, "Overview"), h("a", {href: `#/devices/${id}/ports`, "aria-current": "page"}, "Ports and health"))));
+    known = now;
     if (!d.ready) {
       redraw(body, h("section", {class: "panel"}, h("h2", null, "Nothing is read from this device yet"), h("p", null, "With SNMP, NetMedic can show the ports of a switch, their traffic and errors, and the health of a device such as temperature, fans and batteries. It only reads and cannot change the device."),
         !d.may ? h("p", {class: "dim"}, "An administrator can set this up.") : h("div", {class: "row"}, button("Set up", "settings", setup, {class: "primary"}))));

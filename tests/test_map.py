@@ -210,6 +210,32 @@ class Pages(Look):
         self.assertNotIn("Test cable", json.dumps(self.ok("GET", "/api/map")["edges"]))
 
 
+    def test_notes_about_a_device(self):
+        self.add("Timo", "technician")
+        self.add("Tara", "technician")
+        timo, tara = self.enter("Timo"), self.enter("Tara")
+        self.ok("POST", "/api/device/1/notes", {"text": "The key is in room 7"}, timo)
+        x = self.ok("GET", "/api/device/1", cookie=tara)["remarks"][0]
+        self.assertEqual((x["who"], x["text"]), ("Timo", "The key is in room 7"))
+        self.assertIn("only Timo", self.refused("DELETE", "/api/device/1/notes/%d" % x["id"], None, tara))
+        self.refused("DELETE", "/api/device/2/notes/%d" % x["id"], None, timo)
+        for bad in ({}, {"text": " "}, {"text": 5}, {"text": "x" * 2001}, {"text": "x", "who": "Ada"}):
+            self.refused("POST", "/api/device/1/notes", bad, timo)
+        self.refused("POST", "/api/device/999/notes", {"text": "x"}, timo)
+        self.ok("DELETE", "/api/device/1/notes/%d" % x["id"])                              # an administrator may
+        self.assertEqual(self.ok("GET", "/api/device/1")["remarks"], [])
+        for method, path in (("GET", "/api/device/1/notes"), ("POST", "/api/device/1"), ("POST", "/api/device/1/history"), ("DELETE", "/api/device/1/notes"), ("GET", "/api/device/x")):
+            self.refused(method, path, {} if method == "POST" else None, timo, 404)
+
+    def test_with_the_device_go_its_notes(self):
+        key = self.ok("POST", "/api/devices", {"name": "Old printer"})["id"]
+        self.ok("POST", "/api/device/%d/notes" % key, {"text": "Broken"})
+        self.ok("DELETE", "/api/devices/%d" % key)
+        new = self.ok("POST", "/api/devices", {"name": "New printer"})["id"]
+        self.addCleanup(self.call, "DELETE", "/api/devices/%d" % new, None, self.cookie)
+        self.assertEqual(self.ok("GET", "/api/device/%d" % new)["remarks"], [])
+
+
 class Profile(Everything):
     def page(self, key=None, who=ADMIN):
         return json.loads(json.dumps(profile.build(self.app, who, key or self.core, self.now)))

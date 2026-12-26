@@ -1,6 +1,6 @@
 // What is new in 1.8.0 in a real browser: dashboards, wallboards, the network map, the page of a device and the status page.
 // Started by   node tests/browser.mjs --look [WORD]
-export const PAGES = ["boards", "boards/simple", "boards/helpdesk", "boards/network", "boards/sites", "walls", "map", "map?group=location", "map/device:switch", "settings/branding"];
+export const PAGES = ["boards", "boards/simple", "boards/helpdesk", "boards/network", "boards/sites", "walls", "map", "map?group=location", "map/device:switch", ...["", "/performance", "/connections", "/history", "/notes", "/maintenance"].map(x => "devices/switch" + x), "settings/branding"];
 
 export default ({open, post, must, has, sleep}) => {
   const get = (p, path) => p.js(`return await (await fetch(${JSON.stringify("/api/" + path)})).json()`);
@@ -15,6 +15,29 @@ export default ({open, post, must, has, sleep}) => {
   const press = async (p, find) => { const {x, y} = await middle(p, find); for (const t of ["mouseMoved", "mousePressed", "mouseReleased"]) await mouse(p, t, x, y); await sleep(120); };
 
   return {
+    async "device: twelve tabs, and every value says where it is known from"() {
+      const p = await advanced(await open()), id = (await get(p, "devices")).devices.find(d => d.name === "Server room switch").id; await p.go("devices/" + id); await p.until('$(".aboutrows")', "the overview");
+      const rows = await p.js('return Object.fromEntries($$(".aboutrows tbody tr").map(r => [r.cells[0].textContent, [r.cells[1].textContent, r.cells[2].textContent]]))');
+      for (const [k, want] of Object.entries({"Manufacturer": ["Example Networks", "NetBox"], "Serial number": ["SN-SW-0001", "NetBox"], "Asset tag": ["A-0107", "NetBox"], "Location": ["Server room", ""]})) must(String(rows[k]) === String(want), `${k}: ${rows[k]}`); must(/^R1, unit/.test(rows["Rack location"][0]), "the rack: " + rows["Rack location"]);
+      has(await p.text(), "Last successful check", "Running for", "says the device"); await p.shot("look-device");
+      const tabs = await p.js('return $$(".devicetabs a").map(a => [a.firstChild.textContent, a.getAttribute("href")])'); must(tabs.map(t => t[0]).join() === "Overview,Performance,Interfaces,Connections,Incidents,Diagnostics,Monitoring,Tickets,Inventory,Maintenance,Notes,History", "the tabs: " + tabs.map(t => t[0]));
+      for (const [name, href] of tabs) { await p.click(".devicetabs a", name); await p.until(`location.hash === ${JSON.stringify(href)} && $(".devicetabs [aria-current=page]") && $(".devicetabs [aria-current=page]").firstChild.textContent === ${JSON.stringify(name)} && $("#device-tab").innerText.length > 20 && !$$("#device-tab .loading").some(e => e.offsetParent)`, name); must(!(await p.text("#main > .error")), name + ": " + await p.text("#main > .error")); }
+      const links = await p.js('return $$(".quick a[target=_blank]").filter(a => a.offsetParent).map(a => [a.textContent, a.rel])'); must(links.length === 2 && links.every(l => l[1].includes("noreferrer")), "the ways to NetBox and Zabbix: " + JSON.stringify(links)); return p;
+    },
+    async "device: performance over time, as graphs and as tables"() {
+      const p = await advanced(await open()), id = (await get(p, "devices")).devices.find(d => d.name === "Server room switch").id; await p.go(`devices/${id}/performance`); await p.until('$$("[data-chart] svg path").length > 1', "the graphs");
+      const d = await get(p, `device/${id}/performance?period=24h`), shown = await p.js('return $$("[data-chart]").map(e => e.dataset.chart)'); must(String(shown) === String(d.charts.map(c => c.key)), "graphs: " + shown); must(shown.includes("traffic") && shown.includes("cpu") && shown.includes("temperature"), "what the switch reports is missing: " + shown); await p.shot("look-device-performance");
+      await p.click("button", "As tables"); await p.until('$$("[data-chart] table").length >= 1 && !$$("[data-chart] .chart").length', "the tables"); await p.click("#main .segments button", "7 days"); await p.until('$("#main .segments [aria-pressed=true]").textContent === "7 days"', "7 days"); return p;
+    },
+    async "device: a note, planned maintenance, and the history shows both"() {
+      const p = await advanced(await open()), id = (await get(p, "devices")).devices.find(d => d.name === "Access point 1st floor").id; await p.go("devices/" + id); await p.until('$(".quick")', "the page");
+      await p.click(".quick a", "Add note"); await p.until('document.activeElement && document.activeElement.id === "r-text"', "the field for the note"); await p.fill("#r-text", "The bracket is loose <b>not bold</b>"); await p.click("#main button", "Add note"); await p.until('$("#device-tab").innerText.includes("The bracket is loose <b>")', "the note"); must(!await p.js('return !!$("#device-tab .pre b")'), "a note became a part of the page");
+      await p.click(".quick a", "Schedule maintenance"); await p.until('$("#w-name")', "the form"); await p.fill("#w-begin", "now"); await p.click("#main form button.primary", "Save"); await p.until('$("#device-tab").innerText.includes("Going on, until")', "the maintenance"); await p.until('$("#main .badge.maintenance")', "the head says it");
+      const w = (await get(p, "alerts")).windows.find(w => w.name.startsWith("Maintenance: Access point")); must(w && String(w.targets) === "device:" + id, "it is for this device only: " + JSON.stringify(w)); await p.shot("look-device-maintenance");
+      await p.fill("#l-text", "New bracket"); await p.click("#main button", "Add entry"); await p.until('$("#device-tab").innerText.includes("New bracket")', "the entry"); await p.click(".quick a", "View history"); await p.until('$("[data-kind=note]") && $("[data-kind=work]")', "both in the history"); await p.click("#main .segments button", "Notes"); await p.until('$("[data-kind=note]") && !$("[data-kind=work]")', "only the notes");
+      await p.click(".devicetabs a", "Maintenance"); await p.until('$("#device-tab").innerText.includes("Going on, until")', "the maintenance again"); await p.click("#main button", "End now"); await p.click("#main button", "Are you sure?"); await p.until('!$("#device-tab").innerText.includes("Going on, until")', "its end");
+      await p.click(".devicetabs a", "Notes"); await p.until('$$("#device-tab li button").length', "the note"); await p.click("#device-tab li button", "Delete"); await p.click("#device-tab li button", "Delete this note?"); await p.until('$("#device-tab").innerText.includes("No note yet")', "it is gone"); return p;
+    },
     async "map: every line says where it is known from, and nothing else is drawn"() {
       const p = await open({width: 1440}); await map(p); const d = await get(p, "map"), kinds = Object.fromEntries(d.edges.map(e => [e.basis, 1]));
       must(["verified", "defined", "inferred"].every(k => kinds[k]), "kinds of connections are missing: " + Object.keys(kinds)); must(d.edges.every(e => e.why.length), "a connection without a source");
