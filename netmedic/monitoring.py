@@ -4,6 +4,7 @@ It is a single thread of the browser interface that starts small tests in a few 
 administrator turns it on. A target counts as down after several failed tests in a row; the outage then begins at the
 first of them. Time in which nobody watched counts neither as up nor as down.
 """
+import errno
 import fcntl
 import ipaddress
 import os
@@ -17,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import devices, dns, incidents, journal, kernel, notices, probe, profiles, settings, workflows
 from .alerts import Alerts
 from .cmd_link import is_there
-from .core import UserError
+from .core import CannotTest, UserError
 from .early import Early
 from .sites import Sites
 from .parts import BASIC, ORDER, REPORTED, plain
@@ -28,10 +29,20 @@ PERIODS = {"1h": ("1 hour", 3600, 0), "24h": ("24 hours", 86400, 300), "7d": ("7
 PINGS = 10
 RESUME = 1800                                          # an outage goes on after a restart if NetMedic was away for less than this
 # --- the tests ------------------------------------------------------------------------------------------
-# ok None: this cannot tell whether the target works. skip: it must not be tested now.
+# ok None: this cannot tell whether the target works. skip: it must not be tested now. unable: this server cannot do the test, whatever the network is like.
 
-def _result(ok, words, ms=None, loss=None, jitter=None, ip=None, skip=False):
-    return {"ok": ok, "words": words, "ms": ms, "loss": loss, "jitter": jitter, "ip": ip, "skip": skip}
+OWN = (errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.EAFNOSUPPORT)          # errors of this server, which say nothing about the target
+
+
+def _result(ok, words, ms=None, loss=None, jitter=None, ip=None, skip=False, unable=False):
+    return {"ok": ok, "words": words, "ms": ms, "loss": loss, "jitter": jitter, "ip": ip, "skip": skip or unable, "unable": unable}
+
+
+def failed_test(e):
+    """The result of a test that ended with this error: a failure of the target, or of this server."""
+    if isinstance(e, (kernel.Blocked, CannotTest)) or isinstance(e, OSError) and e.errno in OWN:
+        return _result(None, str(e), unable=True)
+    return _result(False, str(e))
 
 
 def check_gateway(answered=False):
@@ -55,7 +66,10 @@ def check_gateway(answered=False):
 def check_internet():
     s, tried = settings.current(), []
     for ip in s["internet_targets"][:3]:
-        st = probe.ping(ip, PINGS, 0.1, 1.5)
+        try:
+            st = probe.ping(ip, PINGS, 0.1, 1.5)
+        except CannotTest:                                 # no permission for ping: a connection proves as much
+            st = probe.PingStats(ip)
         if st.received:
             return _result(True, "%s answers" % ip, st.avg, st.loss, st.jitter, ip)
         r = probe.tcp_check(ip, s["internet_port"], 3.0)
@@ -83,7 +97,7 @@ def check_service(service):
     if settings.current()["offline"] and workflows._is_outside(service):
         return _result(None, "offline mode: it is on the internet", skip=True)
     r = workflows.measure_service(service, 5)
-    return _result(r["ok"], r["words"], r["ms"], r["loss"], r["jitter"], r["ip"])
+    return _result(r["ok"], r["words"], r["ms"], r["loss"], r["jitter"], r["ip"], unable=r.get("unable", False))
 
 
 CHECKS = {"gateway": check_gateway, "internet": check_internet, "dns": check_dns}
@@ -319,7 +333,7 @@ class Monitor:
         try:
             r = check_service(t.what) if t.kind == "service" else devices.check(t.what) if t.kind == "device" else check_gateway(t.pinged is not None) if t.kind == "gateway" else CHECKS[t.kind]()
         except (OSError, UserError, dns.DnsError, ValueError) as e:
-            r = _result(False, str(e))
+            r = failed_test(e)
         except Exception as e:
             journal.trouble("test of %s" % t.kind)
             r = _result(None, "internal error: %s" % type(e).__name__, skip=True)
@@ -496,10 +510,15 @@ class Monitor:
             return "problem", head, meaning + (" Also affected: %s." % ", ".join(more) if more else "")
         if slow:
             return ("attention",) + plain("slow", slow[0].kind, slow[0].name)
+        unable = [t for t in order if t.last and t.last.get("unable")]
+        if unable and not any(t.state() != "untested" for t in order):
+            return "untested", "Nothing can be tested from this server", "%s This says nothing about the network." % sentence(unable[0].last["words"])
         if not any(t.state() != "untested" for t in order):
             return "untested", "The first results will be here in a moment" if order else "Nothing is being watched", "" if order else "Choose in the settings what should be watched."
         if any(t.misses for t in order):
             return "attention", "Something did not answer just now", "NetMedic is testing it again to make sure."
+        if unable:
+            return "healthy", "Everything that can be tested works", "This server cannot test: %s. %s" % (", ".join(t.name for t in unable), sentence(unable[0].last["words"]))
         return "healthy", "Everything works", "Every part that is watched answers."
 
     def view(self, period, technical, now=None):
@@ -595,6 +614,10 @@ class Monitor:
                 self.store.clear()
                 self.targets, self.running, self.on = {}, False, False
                 self.refresh()
+
+
+def sentence(words):
+    return words[:1].upper() + words[1:] + ("" if words.endswith(".") else ".")
 
 
 def merge(spans, hole):

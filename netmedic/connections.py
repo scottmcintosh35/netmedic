@@ -494,7 +494,7 @@ class Connections:
         if self.ports:
             self.ports.agents = None
             self.ports.live.clear()
-            self.ports.gather()
+            self.ports.follow()
 
     def swap(self, path):
         """The file of a backup with traffic, problems, differences and tickets takes the place of the present one. The list of what was written to other systems stays complete."""

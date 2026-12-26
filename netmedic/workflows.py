@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import cmd_history, dns, kernel, probe, profiles, results, settings
 from .cmd_app import http_error, http_fetch
-from .core import UserError, human_time, ui
+from .core import CannotTest, UserError, human_time, ui
 from .diagnose import PARTS, check_steps, check_target, conclude, doctor, doctor_steps, only_approved, refuse_nothing, split_target
 from .privacy import display_target
 
@@ -99,6 +99,8 @@ def measure_service(service, pings=3):
             return dict(out, ok=r["state"] == "open", words="port %d is %s" % (port, r["state"]), ms=r["ms"] if r["state"] == "open" else None)
         st = probe.ping(ip, pings, 0.2, min(limit, 2.0))
         return dict(out, ok=True if st.received else None, words="ping answers" if st.received else "no answer to ping, which alone proves nothing", ms=st.avg, loss=st.loss, jitter=st.jitter)
+    except CannotTest as e:
+        return dict(out, ok=None, words=str(e), unable=True)
     except (OSError, UserError, dns.DnsError, results.http.client.HTTPException) as e:
         return dict(out, words=http_error(e) if isinstance(e, (OSError, results.http.client.HTTPException)) else str(e))
 
@@ -159,7 +161,7 @@ def slow(f, args):
     doctor(f, c["offline"], c["internet"], c["port"], c["name"], c["portal_url"], c["ntp"], parts, pings=50, planned=True)
     if f.has("GATEWAY_OK", "GATEWAY_LOSS", "GATEWAY_SLOW", "GATEWAY_SILENT", "INTERNET_OK", "INTERNET_SLOW", "INTERNET_LOSS"):
         f.step("stable")
-        gw = next((r["gateway"] for r in kernel.routes() if r["dst"] == "default" and r["gateway"]), None)
+        gw = next((r["gateway"] for r in kernel.attempt(kernel.routes) if r["dst"] == "default" and r["gateway"]), None)
         observe(f, near_to_far(None if f.has("GATEWAY_SILENT") else gw), 20, s)
     return {"good": ("The connection is fast enough", "Delay, lost data, name lookup and stability are all in the normal range from this server."), "scored": True}
 
@@ -257,7 +259,7 @@ def calls(f, args):
     s, service = settings.current(), args.saved
     place = service["address"] if service else args.target
     f.plan([("name", "Finding the address", "dns")] * bool(place) + [("call", "Measuring the quality of the connection", "destination" if place else "internet")] + [("port", "Checking the phone system", "destination")] * bool(service and service["port"]))
-    gw = next((r["gateway"] for r in kernel.routes() if r["dst"] == "default" and r["gateway"]), None)
+    gw = next((r["gateway"] for r in kernel.attempt(kernel.routes) if r["dst"] == "default" and r["gateway"]), None)
     if place:
         f.step("name")
         f.section("1. Name")

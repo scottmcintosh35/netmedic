@@ -4,7 +4,7 @@ import platform
 import shutil
 import time
 
-from . import journal, settings, sites
+from . import journal, kernel, settings, sites
 from .core import VERSION
 from .localtime import lasting
 
@@ -71,6 +71,9 @@ def view(app, now=None):
     if s["monitor"] or last:
         behind = bool(s["monitor"] and last and now - last > late and now - STARTED > late)
         row("check", "Last scheduled check", "attention" if behind else "healthy" if s["monitor"] and last else "untested", ago(last) if last else "None yet", ("The last one with a good result: %s." % ago(good)) if good else "None had a good result in the last two days." if last else "", "#/monitor")
+    why = kernel.blocked()
+    if why:
+        row("kernel", "Network settings of this server", "attention", "Cannot be read", "%s. The network cards, the router, the neighbours and which port of a switch leads here are not known, and these parts are not tested. Everything else goes on." % (why[:1].upper() + why[1:]))
     # --- the disk
     size = m.store.size() if m.store else None
     full = bool(size and size > .95 * s["monitor_max_mb"] * (1 << 20))

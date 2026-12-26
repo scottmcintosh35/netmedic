@@ -15,6 +15,10 @@ class UserError(Exception):
     """A problem to show the user as one line, without a traceback (exit code 2)."""
 
 
+class CannotTest(UserError):
+    """This server cannot do the test at all, for example because it has no permission. That says nothing about what was to be tested."""
+
+
 class NeedRoot(UserError):
     def __init__(self, what):
         super().__init__("%s needs root (CAP_NET_RAW). Re-run with sudo." % what)

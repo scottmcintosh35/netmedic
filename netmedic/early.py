@@ -239,6 +239,8 @@ class Early:
             self.busy.discard(name)
 
     def _links(self, s, now):
+        if kernel.blocked():
+            return                                         # the page System health says so
         self.put(("link:", "errors:"), links(self.monitor.store, now, self.last) if "links" in s["early_checks"] else {}, s, now)
 
     def _history(self, s, now):

@@ -164,13 +164,15 @@ def where_is(d, neighbours):
 
 def look(d, neighbours=None, pings=3):
     """(is it there or None if that cannot be told, words, PingStats or None, address)."""
-    ip = where_is(d, kernel.neighbours() if neighbours is None else neighbours)
+    ip = where_is(d, kernel.attempt(kernel.neighbours) if neighbours is None else neighbours)
     if not ip:
         return None, "its address is not known", None, None
     st = probe.ping(ip, pings, 0.2, 1.0)
     try:
         r = kernel.route_get(ip)
         near = not r["gateway"] and r["iface"] != "lo"
+    except kernel.Blocked:
+        near = False                                       # whether it is in the same network cannot be seen, so silence proves nothing
     except OSError:
         return False, "there is no way to %s" % ip, st, ip
     known = kernel.neighbour(ip) if near else None
@@ -190,6 +192,10 @@ def check(d):
     try:
         there, words, st, ip = look(d)
     except (OSError, UserError) as e:
+        from .monitoring import failed_test
+        r = failed_test(e)
+        if r["unable"]:
+            return dict(r, rest=False, early=False)
         there, words, st, ip = False, str(e), None, None
     rest = not expected(plan, now)
     good = there and st and st.received
@@ -204,7 +210,7 @@ def seen(store, d, ip, now):
     """Note that a device was there. Its hardware address is learned if nobody has entered it."""
     mac = d["mac"]
     if not mac and ip and ":" not in ip:
-        n = kernel.neighbour(ip)
+        n = kernel.attempt(kernel.neighbour, ip)
         if n and n["mac"] and n["state"] not in ("FAILED", "INCOMPLETE") and not store.one("SELECT 1 AS x FROM device WHERE mac = ?", n["mac"]):
             mac = n["mac"]
     store.write(("UPDATE device SET last = ?, first = ifnull(first, ?), checked = ?, ip = ifnull(?, ip), mac = ? WHERE id = ?", (now, now, now, ip, mac, d["id"])))
@@ -252,7 +258,7 @@ class Devices:
 
     def _look(self, s, now):
         """Are the devices there that nobody watches? One ping each, and what the address table knows."""
-        store, table = self.monitor.store, kernel.neighbours()
+        store, table = self.monitor.store, kernel.attempt(kernel.neighbours)
         rows = store.all("SELECT * FROM device WHERE important = 0 AND state != 'ignored' AND (address != '' OR mac IS NOT NULL OR ip IS NOT NULL)")
 
         def one(d):
@@ -274,8 +280,8 @@ class Devices:
             hosts = [str(h) for h in net.hosts()]
             for ip, h in cmd_path.sweep(hosts, 1.0, pause=0.004).items():
                 found[ip] = h
-        table = {n["ip"]: n["mac"] for n in kernel.neighbours() if n["mac"] and n["state"] not in ("FAILED", "INCOMPLETE")}
-        own = {a["address"] for a in kernel.addresses()}
+        table = {n["ip"]: n["mac"] for n in kernel.attempt(kernel.neighbours) if n["mac"] and n["state"] not in ("FAILED", "INCOMPLETE")}
+        own = {a["address"] for a in kernel.attempt(kernel.addresses)} or probe.own_addresses(s["device_networks"])
         ask = all(dns.permitted(ip) for ip, _ in dns.resolvers())
         with ThreadPoolExecutor(16) as pool:
             names = dict(zip(found, pool.map(lambda ip: probe.reverse(ip) if ask else None, found)))

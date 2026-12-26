@@ -6,7 +6,7 @@ import shlex
 import signal
 import sys
 
-from . import cmd_app, cmd_capture, cmd_history, cmd_link, cmd_path, cmd_transport, diagnose, guide, summaries, web, workflows
+from . import cmd_app, cmd_capture, cmd_history, cmd_link, cmd_path, cmd_transport, diagnose, guide, kernel, summaries, web, workflows
 from .core import VERSION, UserError, dump_json, have, is_root, read_file, ui
 
 GROUPS = [("Diagnose", "start here"), ("Link", "cable, switch, ARP, DHCP"), ("Path", "routing, latency, loss, MTU"),
@@ -219,8 +219,8 @@ def main(argv=None):
         if args.json:
             print(dump_json(data))
         return code
-    except (UserError, PermissionError) as e:
-        text = str(e) if isinstance(e, UserError) else "permission denied; re-run with sudo"
+    except (UserError, PermissionError, kernel.Blocked) as e:
+        text = "permission denied; re-run with sudo" if isinstance(e, PermissionError) else str(e)
         if args.json:
             print(dump_json({"error": text}))
         elif ui.events:

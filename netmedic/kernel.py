@@ -4,6 +4,7 @@ Netlink is used instead of parsing `ip` output so that this works on hosts with 
 iproute2, with BusyBox `ip`, and inside network namespaces (where /sys can be stale).
 """
 import array
+import errno
 import fcntl
 import ipaddress
 import os
@@ -37,12 +38,57 @@ TCP_STATES = {1: "ESTABLISHED", 2: "SYN_SENT", 3: "SYN_RECV", 4: "FIN_WAIT1", 5:
 
 # --- netlink plumbing -------------------------------------------------------
 
+class Blocked(OSError):
+    """The system does not let this program read its network settings. That says nothing about the network itself."""
+
+    def __init__(self, code=errno.EPERM):
+        super().__init__(code, "this system does not let NetMedic read its network settings (Netlink is blocked, for example by a sandbox or a service manager)")
+
+    def __str__(self):
+        return self.strerror
+
+
+REFUSED = (errno.EPERM, errno.EACCES, errno.EAFNOSUPPORT, errno.EPROTONOSUPPORT, errno.ESOCKTNOSUPPORT)
+
+
+def attempt(read, *args):
+    """What `read` returns, or an empty list where the system does not allow it: for what only adds something to a result."""
+    try:
+        return read(*args)
+    except Blocked:
+        return []
+
+
+def blocked():
+    """Why the network settings cannot be read, or None if they can."""
+    try:
+        links()
+    except Blocked as e:
+        return str(e)
+    except OSError:
+        pass
+    return None
+
+
+def _open(proto):
+    s = None
+    try:
+        s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, proto)
+        s.settimeout(3)
+        s.bind((0, 0))
+        return s
+    except OSError as e:
+        if s:
+            s.close()
+        if e.errno in REFUSED:
+            raise Blocked(e.errno)
+        raise
+
+
 def _netlink(proto, msgtype, payload, dump=True):
     """Send one netlink request and return the payload of every reply message."""
     out = []
-    with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, proto) as s:
-        s.settimeout(3)
-        s.bind((0, 0))
+    with _open(proto) as s:
         flags = NLM_REQUEST | (NLM_DUMP if dump else 0)
         s.send(struct.pack("=IHHII", 16 + len(payload), msgtype, flags, 1, 0) + payload)
         while True:

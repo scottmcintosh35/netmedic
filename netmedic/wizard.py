@@ -6,7 +6,7 @@ import os
 import shutil
 import time
 
-from . import localtime, monitoring, settings
+from . import kernel, localtime, monitoring, settings
 from .core import UserError
 
 STATES = ("open", "later", "done")                     # open: shown by itself after signing in; later: a line on the home page reminds of it
@@ -55,7 +55,7 @@ def test(app):
                 r = f.result()
                 rows.append({"kind": kind, "name": name, "status": "healthy" if r["ok"] else "problem" if r["ok"] is False else "untested", "text": r["words"], "ms": r["ms"]})
             except Exception as e:                     # one test that cannot run must not hide the others
-                rows.append({"kind": kind, "name": name, "status": "untested", "text": str(e) if isinstance(e, UserError) else type(e).__name__, "ms": None})
+                rows.append({"kind": kind, "name": name, "status": "untested", "text": str(e) if isinstance(e, (UserError, kernel.Blocked)) else type(e).__name__, "ms": None})
     if len(services) > MAX_SERVICES:
         rows.append({"kind": "service", "name": "%d more services" % (len(services) - MAX_SERVICES), "status": "untested", "text": "only the first %d are tested here" % MAX_SERVICES, "ms": None})
 

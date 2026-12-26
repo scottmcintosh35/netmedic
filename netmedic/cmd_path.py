@@ -19,6 +19,8 @@ def cmd_route(args):
         ip = probe.lookup(args.target, args.family)
         try:
             r = kernel.route_get(ip, args.source)
+        except kernel.Blocked:
+            raise
         except OSError as e:
             ui.item("bad", "no route to %s: %s" % (ip, e.strerror), "Add a route, or check `netmedic route` for a missing default.")
             return {"target": ip, "error": e.strerror}, 1
@@ -277,6 +279,8 @@ def cmd_mtu(args):
     try:
         r = kernel.route_get(ip)
         link = [l for l in kernel.links() if l["name"] == r["iface"]][0]
+    except kernel.Blocked:
+        raise
     except (OSError, IndexError) as e:
         raise UserError("no route to %s: %s" % (ip, e))
     high = min(args.max or link["mtu"], 65500)
@@ -338,7 +342,7 @@ def sweep(hosts, timeout, pause=0):
             end = time.perf_counter() + timeout
             while time.perf_counter() < end:
                 collect(end - time.perf_counter())
-    neigh = {n["ip"]: n for n in kernel.neighbours() if n["mac"] and n["state"] not in ("FAILED", "INCOMPLETE")}
+    neigh = {n["ip"]: n for n in kernel.attempt(kernel.neighbours) if n["mac"] and n["state"] not in ("FAILED", "INCOMPLETE")}
     wanted = set(hosts)
     for ip, n in neigh.items():
         if ip in wanted:
@@ -366,8 +370,8 @@ def cmd_sweep(args):
     hosts = [str(h) for h in net.hosts()]
     ui.head("Sweeping %s (%d addresses)" % (net, len(hosts)))
     found = sweep(hosts, args.timeout)
-    neigh = {n["ip"]: n for n in kernel.neighbours() if n["mac"]}
-    own = {a["address"] for a in kernel.addresses()}
+    neigh = {n["ip"]: n for n in kernel.attempt(kernel.neighbours) if n["mac"]}
+    own = {a["address"] for a in kernel.attempt(kernel.addresses)}
     rows = sorted(found.values(), key=lambda h: ipaddress.ip_address(h["ip"]))
     if not args.no_names:
         with ThreadPoolExecutor(32) as pool:

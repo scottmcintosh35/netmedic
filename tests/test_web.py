@@ -14,7 +14,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from netmedic import core, web  # noqa: E402
+from netmedic import core, kernel, web  # noqa: E402
 
 PASSWORD = "correct horse battery"
 
@@ -133,8 +133,12 @@ class Guide(unittest.TestCase):
                 parse(text)
 
 
+needs_netlink = unittest.skipIf(kernel.blocked(), "this environment does not let programs read the network settings: %s" % kernel.blocked())
+
+
 class Base(unittest.TestCase):
     """A running server, and ways to talk to it."""
+    how = ["-m", "netmedic"]
 
     @classmethod
     def setUpClass(cls):
@@ -148,7 +152,7 @@ class Base(unittest.TestCase):
             with socket.socket() as s:
                 s.bind(("127.0.0.1", 0))
                 cls.port = s.getsockname()[1]
-            cls.p = subprocess.Popen([sys.executable, "-m", "netmedic", "web", "-p", str(cls.port), "--data", cls.dir], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            cls.p = subprocess.Popen([sys.executable] + cls.how + ["web", "-p", str(cls.port), "--data", cls.dir], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             for _ in range(100):
                 try:
                     socket.create_connection(("127.0.0.1", cls.port), 1).close()
@@ -258,6 +262,7 @@ class Server(Base):
         self.assertTrue(events[-1]["stopped"])
         self.assertIn("loss", json.dumps(events).lower())
 
+    @needs_netlink
     def test_report_and_snapshot(self):
         done = self.events("report", {"offline": True})[-1]
         status, data, r = self.call("GET", "/api/files/" + done["file"], cookie=self.cookie)
@@ -310,6 +315,7 @@ class Server(Base):
         self.assertEqual(self.call("POST", "/api/logout", {}, cookie)[0], 200)
         self.assertEqual(self.call("GET", "/api/jobs", cookie=cookie)[0], 401)
 
+    @needs_netlink
     def test_overview(self):
         d = json.loads(self.call("GET", "/api/overview", cookie=self.cookie)[1])
         self.assertIn("lo", [x["name"] for x in d["links"]])
@@ -394,6 +400,7 @@ class Watching(Base):
         for bad in ("/api/monitor?period=2h", "/api/monitor/series?target=x&period=1h", "/api/monitor/reports/week-2001-01-01", "/api/monitor/reports/week-now?format=exe"):
             self.assertEqual(self.call("GET", bad, cookie=self.cookie)[0], 400, bad)
 
+    @needs_netlink
     def test_a_baseline_from_saving_to_comparing(self):
         self.post("/api/settings", {"offline": True})                              # only the local network is measured
         status, data, _ = self.call("POST", "/api/baselines", {"name": "Test"}, self.cookie)

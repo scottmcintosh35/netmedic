@@ -138,7 +138,7 @@ def watch(targets, interval, duration=None, fail_after=2, writer=None, on_round=
 
 def router():
     """(address of the router, does it ignore ping although it is there?). Watching such a router would only report false outages."""
-    route = next((r for r in kernel.routes() if r["dst"] == "default" and r["gateway"]), None)
+    route = next((r for r in kernel.attempt(kernel.routes) if r["dst"] == "default" and r["gateway"]), None)
     if not route or probe.ping(route["gateway"], 3, 0.2, 1.0).received:
         return route and route["gateway"], False
     n = kernel.neighbour(route["gateway"])
