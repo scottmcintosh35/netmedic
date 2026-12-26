@@ -79,7 +79,8 @@ def _notices(c, rest):
         return notices.count(store, user, c.technical)
     if c.method == "GET" and not rest:
         found = notices.search(store, user, c.technical, names, c.get("kind"), c.get("severity"), c.number("site"), c.number("device"), c.number("from"), c.number("to"), c.get("unread") == "1", c.number("page", 0, 0, 100000))
-        return dict(found, now=c.now, sites=[{"id": k, "name": v} for k, v in names.items()], **notices.count(store, user, c.technical))
+        about = store.all("SELECT id, name FROM device WHERE id IN (SELECT device FROM notice) ORDER BY name COLLATE NOCASE") if c.technical else []
+        return dict(found, now=c.now, sites=[{"id": k, "name": v} for k, v in names.items()], devices=about, **notices.count(store, user, c.technical))
     if c.method == "POST" and rest == "/read":
         notices.mark(store, user, c.body())
         return notices.count(store, user, c.technical)

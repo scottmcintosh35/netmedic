@@ -96,6 +96,24 @@ function axis(svg, period, left, right, top, y, W) {
 
 const MEASURES = [["ms", v => msText(v)], ["loss", v => (v > 0 && v < 1 ? v.toFixed(2) : v.toFixed(v < 10 ? 1 : 0)) + "%"], ["jitter", v => msText(v)], ["ok", v => percentText(v)]];
 const TITLE = {ms: {gateway: "Delay to the router", internet: "Delay to the internet (latency)", dns: "Time to look up a name (DNS response time)", service: "Response time"}, loss: "Packet loss", jitter: "Jitter: how much the delay varies", ok: "Availability"};
+/** One value over days or weeks, for example the speed of the line. points: [{t, v}] */
+export function trend(box, points, text, name) {
+  const W = Math.max(260, box.clientWidth), H = 190, L = 86, R = 10, T = 10, B = 26, start = points[0].t, end = points[points.length - 1].t, max = nice(Math.max(...points.map(p => p.v), 1)), x = t => L + (t - start) / Math.max(1, end - start) * (W - L - R), y = v => T + (1 - v / max) * (H - T - B);
+  const svg = s("svg", {viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": `${name}: from ${text(Math.min(...points.map(p => p.v)))} to ${text(Math.max(...points.map(p => p.v)))}, last ${text(points[points.length - 1].v)}`});
+  for (const f of [0, .5, 1]) svg.append(s("line", {class: "grid", x1: L, x2: W - R, y1: y(max * f), y2: y(max * f)}), s("text", {x: L - 8, y: y(max * f) + 4, "text-anchor": "end"}, text(max * f)));
+  axis(svg, {start, end}, L, W - R, H - B, H - 6, W);
+  svg.append(s("path", {class: "l1", d: points.map((p, i) => (i ? "L" : "M") + x(p.t).toFixed(1) + " " + y(p.v).toFixed(1)).join("")}));
+  const cross = s("line", {class: "cross", y1: T, y2: H - B, visibility: "hidden"}), dot = s("circle", {class: "d1", r: 4.5, visibility: "hidden"}), tip = h("div", {class: "tip", hidden: true}); svg.append(cross, dot);
+  hover(box, svg, W, tip, px => {
+    const p = points.reduce((m, q) => Math.abs(x(q.t) - px) < Math.abs(x(m.t) - px) ? q : m), at = x(p.t);
+    for (const [k, v] of [["x1", at], ["x2", at], ["visibility", "visible"]]) cross.setAttribute(k, v);
+    for (const [k, v] of [["cx", at], ["cy", y(p.v)], ["visibility", "visible"]]) dot.setAttribute(k, v);
+    tip.replaceChildren(h("div", {class: "dim"}, when(p.t)), h("b", null, text(p.v)));
+    return at;
+  }, () => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); });
+  box.replaceChildren(svg, tip);
+}
+
 /** Speed, loss, jitter and availability of one part, each with its own scale under the same time axis. d: the answer of /api/monitor/series. */
 export function historyCharts(box, tableBox, d) {
   const points = d.points.map(p => ({...p, at: clip(p.t + d.step / 2, d), ok: 100 * (1 - p.failed / p.tests)}));

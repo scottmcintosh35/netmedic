@@ -27,7 +27,7 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import dns, endpoints, guide, kernel, permissions, profiles, reports, results, settings, summaries, workflows
+from . import dns, early, endpoints, guide, kernel, permissions, profiles, reports, results, settings, summaries, workflows
 from .backup import Backups
 from .baselines import Baselines
 from .core import VERSION, UserError, ui
@@ -37,7 +37,7 @@ from .permissions import ADMINISTRATOR, MAIN, STANDARD, allowed
 from .privacy import HIDDEN, display_target, safe_text, safe_values
 from .wizard import Wizard
 
-SCRIPTS = ["app", "api", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching"]
+SCRIPTS = ["app", "api", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "sites", "system", "setup"]
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
 ASSETS.update({"/%s.js" % n: (n + ".js", "text/javascript; charset=utf-8") for n in SCRIPTS})
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
@@ -653,7 +653,7 @@ class App:
                     c["value"] = "Offline mode"
         server = card("host", "NetMedic server", stage("host", whole))       # no card of its own, but its warnings must not get lost
         server = server if server["status"] in ("attention", "problem") else None
-        watch = self.watching()
+        watch = self.watching(technical)
         known = [c["status"] for c in cards] + ([server["status"]] if server else []) + watch.pop("services", [])
         overall = next((x for x in ("problem", "attention", "healthy") if x in known), "untested")
         scored = next((j for j in fresh if (j.result.get("health") or {}).get("score") is not None), None)
@@ -664,14 +664,14 @@ class App:
                "running": [j.summary(technical) for j in self.jobs.values() if not j.ended and mine(j)], "offline": s["offline"], "monitor": watch}
         return out if technical else safe_values(out)
 
-    def watching(self):
+    def watching(self, technical=True):
         """One line about the monitoring for the home page."""
         m = self.monitor
         with m.lock:
             if not m.on:
                 return {"on": False, "problem": m.problem if settings.current()["monitor"] else None}
             status, headline, text = m.overall()
-            return {"on": True, "status": status, "headline": headline, "text": text, "problem": m.problem, "services": [t.state() for t in m.targets.values() if t.kind in ("service", "device") and (t.down or t.slow)]}
+            return {"on": True, "status": status, "headline": headline, "text": text, "problem": m.problem, "warnings": early.standing(m.store, technical), "services": [t.state() for t in m.targets.values() if t.kind in ("service", "device") and (t.down or t.slow)]}
 
     def compare(self, who, key):
         """What changed since a baseline. One comparison at a time, and its result serves everybody who asks within ten seconds."""
@@ -688,7 +688,7 @@ class App:
         """What the page needs to know once after signing in."""
         s = settings.current()
         return {"name": who["name"], "role": who["role"], "role_text": next(r[1] for r in permissions.ROLES if r[0] == who["role"]), "can": [k for k in permissions.NEEDS if allowed(who["role"], k)], "version": VERSION,
-                "host": socket.gethostname(), "site_name": s["site_name"], "setup": self.wizard.state if allowed(who["role"], "setup") else None, "settings": {k: s[k] for k in ("mode", "theme", "timezone", "time_format", "duration", "offline", "website_access", "redact_reports", "score")},
+                "host": socket.gethostname(), "site_name": s["site_name"], "setup": self.wizard.state if allowed(who["role"], "setup") else None, "locations": len(self.monitor.names()) - 1, "settings": {k: s[k] for k in ("mode", "theme", "timezone", "time_format", "duration", "offline", "website_access", "redact_reports", "score")},
                 "workflows": workflows.WORKFLOWS, "services": sorted((profiles.public(x) for x in self.services().values()), key=lambda x: (x["category"].lower(), x["name"].lower())), "statuses": results.STATUS}
 
     def report(self, who, job, query):

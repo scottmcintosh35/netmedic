@@ -85,7 +85,7 @@ const must = (ok, text) => { if (!ok) throw new Error(text); }, has = (text, ...
 const LAYOUT = `const bad = [], W = document.documentElement.clientWidth, main = $("#main").innerText;
 $$("#main details").forEach(d => { d.open = true; }); await wait(150);
 if (document.documentElement.scrollWidth > W) bad.push("scrolls sideways: " + document.documentElement.scrollWidth);
-if (main.length < 60 || /undefined|NaN|\\[object/.test(main)) bad.push("odd text: " + (main.match(/.{0,40}(undefined|NaN|\\[object).{0,20}/) || [main.slice(0, 80)])[0]);
+if (main.length < 60 || /undefined|NaN|\\[object|(^|\\n)(null|false|true)(\\n|$)/.test(main)) bad.push("odd text: " + (main.match(/.{0,40}(undefined|NaN|\\[object).{0,20}/) || main.match(/.*\\n(null|false|true)(\\n|$)/) || [main.slice(0, 80)])[0]);
 for (const e of $$("#main .error")) if (e.textContent) bad.push("error: " + e.textContent);
 for (const e of $$("#top *, #main *")) {
   if (!e.getClientRects().length || e.closest(".scroll, .offscreen, svg") || e.id === "skip") continue;
@@ -100,7 +100,7 @@ const k = $$("#top > *").filter(e => e.getClientRects().length).map(e => e.getBo
 for (let i = 1; i < k.length; i++) if (k[i].left < k[i - 1].right - 1 && k[i].top < k[i - 1].bottom - 1) bad.push("the header overlaps");
 const ids = $$("[id]").map(e => e.id), twice = ids.filter((x, i) => ids.indexOf(x) !== i); if (twice.length) bad.push("the same id twice: " + twice.slice(0, 3)); return bad.slice(0, 6);`;
 
-let jobs = [];
+let jobs = [], worst = "";
 const TESTS = {
   async "a wrong password is refused, the right one opens Home"() {
     const p = await open({session: false});
@@ -175,16 +175,86 @@ const TESTS = {
     await p.click('button[aria-label="Delete Browser window"]'); await p.click('button[aria-label="Delete Browser window"]'); await p.until('!$$("td").some(e => e.textContent.includes("Browser window"))', "its end"); await p.shot("alerts");
     return p;
   },
+  async "an incident: found, acknowledged, noted, solved and printed"() {
+    const p = await open(); await p.go("incidents"); await p.until('$$("#main tbody tr").length > 5', "the list");
+    await p.fill("#i-q", "disk was full"); await p.until('$$("#main tbody tr").length === 1', "the one with this note"); has(await p.text(), "Accounting System does not answer", "Resolved");
+    await p.fill("#i-q", ""); await p.until('$$("#main tbody tr").length > 5', "all again"); await p.click("#main tbody a", "The router does not answer"); await p.until('$("#n-note")', "the incident");
+    has(await p.text(), "What failed", "Lasted", "24 min", "Nobody has yet");
+    await p.click("button", "Acknowledge"); await p.until('$("#main").innerText.includes("by administrator")', "who takes care of it");
+    await p.fill("#n-note", "The plug was loose."); await p.click("button", "Save note"); await p.until('$(".plainlist .pre") && $("#main").innerText.includes("The plug was loose.")', "the note");
+    await p.fill("#n-solve", "Fixed the plug."); await p.click("button", "Save solution"); await p.until('$(".verdictbox.flat") && $(".verdictbox.flat").innerText.includes("Fixed the plug.")', "the solution"); has(await p.text(), "Resolved");
+    const got = await p.js('const out = []; for (const a of $$("#main a.button[href^=\\"/api/incidents\\"]")) { const r = await fetch(a.getAttribute("href")); out.push([r.status, (await r.text()).includes("Fixed the plug.")]); } return out'); must(got.length >= 3 && got.every(x => x[0] === 200 && x[1]), "a report is incomplete: " + JSON.stringify(got));
+    await p.shot("incident"); return p;
+  },
+  async "notifications: the bell, the filters, read and acknowledged"() {
+    const p = await open(), count = () => p.js('return Number(($("#bell .count") || {textContent: "0"}).textContent)'); await p.until('$("#bell .count")', "the number at the bell"); const before = await count();
+    await p.click("#bell"); await p.until('$$(".notice").length > 5', "the notifications"); await p.shot("notifications");
+    await p.click(".notice button", "Mark as read"); await p.until(`Number($("#bell .count").textContent) < ${before}`, "a smaller number"); await p.until('!$(".notice").classList.contains("new")', "that it is no longer new");
+    await p.click(".notice button", "Acknowledge"); await p.until('$(".notices").innerText.includes("Acknowledged by administrator")', "the acknowledgement");
+    await p.fill("#f-severity", "attention"); await p.until('$$(".notice").length && $$(".notice .i-problem, .notice .i-healthy").length === 0 && location.hash.includes("severity=attention")', "only warnings");
+    await p.fill("#f-severity", ""); await p.until('$$(".notice").length > 5', "all"); await p.click("button", "Mark all as read"); await p.until('!$("#bell .count") || $("#bell .count").hidden', "no number at the bell");
+    return p;
+  },
+  async "the calendar: months, days, and what happened on them"() {
+    const p = await open(); await p.go("calendar?day=" + worst); await p.until('$$(".calday").length > 27 && $(".verdictbox")', "the month and the day"); has(await p.text(), "Available", "Down in total", "Confirmed outage", "Each part");
+    const heading = await p.text("#main h2"); await p.click('button[aria-label="Earlier month"]'); await p.until(`$("#main h2").innerText !== ${JSON.stringify(heading)}`, "the month before");
+    must(await p.js('return $$(".calday").every(b => b.getAttribute("aria-label").length > 12)'), "a day has no name for screen readers"); await p.click(".calday.healthy"); await p.until('$(".verdictbox.healthy")', "a good day");
+    const berlin = await p.js('const e = $$("#main select option").find(o => o.textContent === "Berlin"); return e && [e.parentElement.id, e.value]'); must(berlin, "no other location is offered"); await p.fill("#" + berlin[0], berlin[1]); await p.until('location.hash.includes("site=")', "the location"); await p.shot("calendar");
+    return p;
+  },
+  async "early warnings tell observations from estimates"() {
+    const p = await open(); await p.go("warnings"); await p.until('$(".warning")', "the warnings"); has(await p.text(), "The response time of Company Email is growing", "Observed over several days", "expires in 12 days", "Speed of the internet connection");
+    await p.click('button[aria-label^="Set aside: The response time"]'); await p.until('$(\'button[aria-label^="Show again: The response time"]\')', "it is put aside"); await p.click("#w-aside summary"); await p.click('button[aria-label^="Show again: The response time"]'); await p.until('$(\'button[aria-label^="Set aside: The response time"]\')', "it is back");
+    await p.click(".warning a", "Show the measurements"); await p.until('location.hash.includes("target=service") && $$("#main details .chart svg").length >= 2', "the graph of this service"); return p;
+  },
+  async "devices: added, changed, imported from a table, and deleted"() {
+    const p = await open(); await p.go("devices"); await p.until('$$("#main tbody tr").length > 5', "the devices"); await p.click("button", "Add a device"); await p.until('$("#d-name")', "the form");
+    await p.fill("#d-name", "Test kiosk"); await p.fill("#d-address", "127.0.0.1"); await p.js('$("#d-name").closest("form").requestSubmit()'); await p.until('$$("#main tbody a").some(a => a.textContent === "Test kiosk") || $("#main h1").textContent === "Test kiosk"', "the new device");
+    await p.go("devices"); await p.until('$$("#main tbody tr").length > 5', "the list"); 
+    await p.js('const t = new DataTransfer(), e = $("#d-file"); t.items.add(new File(["name;category;address;location\\nTest scanner;printer;192.0.2.200;Archive\\nTest kiosk;workstation;127.0.0.1;Entrance\\n"], "list.csv", {type: "text/csv"})); e.files = t.files; e.dispatchEvent(new Event("change", {bubbles: true}))');
+    await p.until('$$("#main button").some(b => b.textContent.includes("Import now"))', "what the import would do"); await p.shot("devices-import"); await p.click("button", "Import now"); await p.until('$$("#main tbody a").some(a => a.textContent === "Test scanner")', "the imported device");
+    const csv = await p.js('return await (await fetch("/api/devices/export")).text()'); has(csv, "Test scanner", "Entrance");
+    for (const name of ["Test scanner", "Test kiosk"]) { await p.go("devices"); await p.click("#main tbody a", name); await p.until(`$("#main h1").textContent === "${name}"`, name); await p.click("#main button", "Delete"); await p.click("#main button.danger", ""); await p.until('$$("#main tbody tr").length > 5', "the list again"); }
+    must(!(await p.text()).includes("Test scanner"), "the device is still there"); return p;
+  },
+  async "locations: added, compared, and removed"() {
+    const p = await open(); await p.go("sites"); await p.until('$$(".sitecard").length === 4', "the locations"); has(await p.text(), "The internet cannot be reached", "Vienna", "Old values.", "Side by side"); await p.shot("locations");
+    await p.click(".checks label", "Lisbon"); await p.until('$$(".sidebyside thead th").length === 3', "three of them side by side");
+    await p.click("button", "Add a location"); await p.fill("#t-name", "Test branch"); await p.click("button", "Add and show the code"); await p.until('$("#t-code")', "the code"); must(/^NM1-/.test(await p.js('return $("#t-code").value')), "no code");
+    await p.click("button", "Done"); await p.until('$$(".sitecard").length === 5 && !$("#t-code")', "the new card"); has(await p.text(), "Waiting for the first report");
+    await p.click('button[aria-label="Remove Test branch"]'); await p.click('button[aria-label="Remove Test branch"]'); await p.until('$$(".sitecard").length === 4', "its removal"); return p;
+  },
+  async "a backup: made, checked, restored, and deleted"() {
+    const p = await open(); await p.go("settings/backup"); await p.until('$("#b-password")', "the page"); await p.click("button", "Make a backup now"); await p.until('$$("#main tbody tr").length === 1', "the backup");
+    const link = await p.js('const r = await fetch($("#main tbody a").getAttribute("href")); return [r.status, r.headers.get("Content-Type"), (await r.arrayBuffer()).byteLength]'); must(link[0] === 200 && link[2] > 1000, "the download: " + link);
+    await post(p, "/api/settings", {site_name: "Changed name"}); await p.click("#main tbody button", "Check and restore"); await p.until('$(".restorelist")', "what would change"); has(await p.text(".restorelist"), "Name of this installation", "Main office"); await p.shot("restore");
+    await p.js('$$(".restorelist > li").forEach(l => { const e = l.querySelector("input"); if (e.checked && !l.innerText.startsWith("Settings")) e.click(); })'); await p.click("button", "Restore the chosen parts"); await p.click("button", "Restore now?"); await p.until('$("#main").innerText.includes("The backup was restored")', "the end of it", 30);
+    must((await p.js('return (await (await fetch("/api/settings")).json()).values.site_name')) === "Main office", "the name was not restored"); await p.until('$$("#main tbody tr").length === 2', "the safety backup"); has(await p.text(), "Made before a restore");
+    const names = await p.js('return (await (await fetch("/api/backup")).json()).files.map(f => f.name)'); for (const n of names) await post(p, "/api/backup/files/" + n, null, "DELETE"); return p;
+  },
+  async "system health says how NetMedic itself is"() {
+    const p = await open(); await p.go("settings/system"); await p.until('$$(".healthlist li").length > 5', "the parts"); has(await p.text(), "Monitoring service", "Database", "Available storage", "Last successful backup", "Connected locations", "2 of 3"); await p.shot("system-health");
+    await p.click(".healthlist a", "2 of 3"); await p.until('$(".sitecard")', "the locations"); return p;
+  },
+  async "the setup assistant, from the name to the test"() {
+    const p = await open({width: 390, height: 844}), before = (await p.js('return (await (await fetch("/api/settings")).json()).values')), next = async n => { await p.click(".wizardbuttons button.primary"); await p.until(`location.hash === "#/setup/${n}" && $(".wizardsteps .now .number").textContent === "${n}" && $(".wizard h2")`, "step " + n, 30); await sleep(250); };
+    await post(p, "/api/setup", {state: "open"}); await p.go(""); await p.cmd("Page.reload"); await p.until('location.hash === "#/setup" && $("#z-name")', "the assistant opens by itself");
+    await p.fill("#z-name", "Test house"); await next(2); await p.fill("#z-zone", "Europe/Berlin"); has(await p.text(), "There it is now"); await next(3); must(await p.js('return $("#z-on").checked'), "monitoring is not suggested"); await next(4);
+    await p.fill("#z-service", "Test page"); await p.fill("#z-address", URL_ + "/healthz"); await p.click("button", "Add this service"); await p.until('$(".wizard .plainlist") && $(".wizard .plainlist").innerText.includes("Test page")', "the service"); await next(5); await next(6); await next(7); await next(8);
+    await p.until('$$(".healthlist li").length > 5', "the results of the test", 40); has(await p.text(".healthlist"), "Test page", "Router", "Storage"); await p.shot("setup-test"); await p.click(".wizardbuttons button.primary"); await p.until('$(".summary")', "the home page");
+    const now = await p.js('const s = await (await fetch("/api/settings")).json(), i = await (await fetch("/api/session")).json(); return [s.values.site_name, s.values.timezone, i.setup]'); must(now.join() === "Test house,Europe/Berlin,done", "not everything was saved: " + now);
+    await post(p, "/api/settings", {site_name: before.site_name, timezone: before.timezone}); const id = await p.js('return (await (await fetch("/api/services")).json()).services.find(s => s.name === "Test page").id'); await post(p, "/api/services/" + id, null, "DELETE"); return p;
+  },
   async "a standard user sees plain results and no addresses"() {
     const a = await open(); await post(a, "/api/accounts", {name: "Sam", role: "standard", password: SAM}); a.close();
     const p = await open({session: false}); await p.until('!$("#name-field").hidden', "the field for the name"); await p.signIn("Sam", SAM);
     must(await p.js('return $("#mode").hidden && !$$("#nav a").some(a => a.textContent.includes("Files"))'), "the tools are offered");
-    for (const page of ["monitor", "changes", "settings"]) {
+    for (const page of ["monitor", "changes", "settings", "incidents", "incidents/4", "notices", "calendar?day=" + worst, "warnings", "sites"]) {
       await p.go(page); await sleep(700);
-      const t = await p.text(); must(!/\b\d{1,3}(\.\d{1,3}){3}\b/.test(t), `an address on ${page}: ${t.match(/.{0,40}\b\d{1,3}(\.\d{1,3}){3}\b.{0,20}/)}`); must(!/Turn on monitoring|Save the network|Delete/.test(t), "something that Sam may not do on " + page);
+      const t = await p.text(); must(!/\b\d{1,3}(\.\d{1,3}){3}\b/.test(t), `an address on ${page}: ${t.match(/.{0,40}\b\d{1,3}(\.\d{1,3}){3}\b.{0,20}/)}`); must(!/Turn on monitoring|Save the network|Delete|Acknowledge$|Add a location|New code/m.test(t), "something that Sam may not do on " + page);
     }
     must(!(await p.js('return $$(".tabs a").map(a => a.textContent).join()')).includes("Alerts"), "the alert settings are offered");
-    for (const [path, method] of [["/api/alerts", "GET"], ["/api/monitor", "DELETE"], ["/api/settings", "POST"]]) must((await p.js(`return (await fetch("${path}", {method: "${method}", headers: {"X-Netmedic": "1"}, ${method === "POST" ? 'body: "{}"' : ""}})).status`)) === 403, path + " is open to Sam");
+    for (const [path, method] of [["/api/alerts", "GET"], ["/api/monitor", "DELETE"], ["/api/settings", "POST"], ["/api/devices", "GET"], ["/api/backup", "GET"], ["/api/system", "GET"], ["/api/setup", "GET"], ["/api/sites/reporting", "GET"]]) must((await p.js(`return (await fetch("${path}", {method: "${method}", headers: {"X-Netmedic": "1"}, ${method === "POST" ? 'body: "{}"' : ""}})).status`)) === 403, path + " is open to Sam");
     const b = await open({session: false}); await b.signIn("administrator", PASSWORD); await post(b, "/api/accounts/Sam", null, "DELETE"); b.close();
     return p;
   },
@@ -198,13 +268,13 @@ const TESTS = {
     return p;
   },
 };
-const PAGES = ["", "solve", "solve/website", "solve/printer", "solve/drops", "solve/report", "monitor?period=24h", "monitor?period=90d", "health/month-now", "changes", "runs", "help", "help?q=dns", "settings", "settings/server", "settings/monitoring", "settings/alerts", "settings/services", "settings/accounts", "tools", "run/ping", "run/mtu", "files"];
+const PAGES = ["", "solve", "solve/website", "solve/printer", "solve/drops", "solve/report", "monitor?period=24h", "monitor?period=90d", "health/month-now", "changes", "runs", "help", "help?q=dns", "settings", "settings/server", "settings/monitoring", "settings/alerts", "settings/services", "settings/accounts", "settings/backup", "settings/system", "incidents", "incidents/3", "notices", "warnings", "calendar", "calendar?day=worst", "devices", "devices/2", "sites", ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => "setup/" + n), "tools", "run/ping", "run/mtu", "files"];
 for (const [n, width] of WIDTHS.entries()) for (const mode of ["simple", "advanced"]) TESTS[`every page at ${width} pixels, ${mode}${n % 2 ? ", dark" : ""}`] = async () => {
   const p = await open({width, dark: n % 2 === 1}), bad = [];
   await p.js(`localStorage.setItem("mode", "${mode}")`); await p.cmd("Page.reload"); await p.until('$("#shell") && !$("#shell").hidden', "the page");
   for (const page of [...PAGES, ...jobs.flatMap(j => ["job/" + j]), "report/" + jobs[0]]) {
     if (mode === "simple" && /^(tools|run|files)/.test(page)) continue;
-    await p.go(page); await p.until('!$("#main").innerText.includes("Loading…") && !$("#main .i-running") && $("#main").innerText.length > 40', page, 25); await sleep(150);
+    await p.go(page.replace("worst", worst)); await p.until('!$("#main").innerText.includes("Loading…") && !$("#main .i-running") && $("#main").innerText.length > 40', page, 25); await sleep(150);
     for (const x of await p.js(LAYOUT)) bad.push(`${page || "home"}: ${x}`);
     if ([375, 1366].includes(width)) await p.shot(`${width}-${mode}-${page.replace(/\W+/g, "-") || "home"}`);
   }
@@ -226,6 +296,7 @@ try {
   for (let i = 0; ; i++) { try { if ((await fetch(URL_ + "/healthz")).ok) break; } catch { /* not yet */ } if (i > 60) throw new Error("the server does not answer"); await sleep(250); }
   const first = await open(); await post(first, "/api/settings", {monitor: true, internet_targets: ["127.0.0.1"], test_name: "localhost"});
   for (const x of [{problem: "website", target: "http://127.0.0.1:9/old-page?token=abc"}, {problem: "health"}]) jobs.push((await post(first, "/api/solve", x)).data.id);
+  worst = await first.js('const d = (await (await fetch("/api/calendar")).json()).days, x = d.filter(x => x.status === "problem").pop() || d.filter(x => x.status).pop(); return x ? x.date : ""');
   jobs.push((await post(first, "/api/jobs", {command: "ping", values: {targets: "127.0.0.1", count: "3"}})).data.id); await first.until(`(await (await fetch("/api/jobs")).json()).filter(j => ${JSON.stringify(jobs)}.includes(j.id)).every(j => j.ended || j.status !== "running")`, "the sample tests", 90); first.close();
   const wide = names.filter(n => n.startsWith("every page")), flows = names.filter(n => !n.startsWith("every page"));
   for (const n of flows) await run(n);                        // one after the other: they change the settings

@@ -2,13 +2,14 @@
 import {api, button, can, confirmButton, errorLine, h, plural, say, state, table} from "/api.js";
 import {preferences} from "/app.js";
 import {icon} from "/icons.js";
+import {backup, system} from "/system.js";
 import {alerts, monitoring} from "/watching.js";
 
-const TABS = [["", "This browser", null], ["server", "Server", "settings"], ["monitoring", "Monitoring", "monitoring"], ["alerts", "Alerts", "alerts"], ["services", "Saved services", "services"], ["accounts", "Accounts", "accounts"]];
+const TABS = [["", "This browser", null], ["server", "Server", "settings"], ["monitoring", "Monitoring", "monitoring"], ["alerts", "Alerts", "alerts"], ["services", "Saved services", "services"], ["accounts", "Accounts", "accounts"], ["backup", "Backup", "backup"], ["system", "System health", "system"]];
 export function settingsPage(main, tab, query) {
   const tabs = TABS.filter(([, , need]) => !need || can(need)), here = tabs.find(([id]) => id === (tab || "")) || tabs[0], box = h("div", {class: "stack"});
   main.append(h("div", {class: "pagehead"}, h("h1", null, "Settings")), tabs.length > 1 && h("nav", {class: "tabs", "aria-label": "Settings"}, tabs.map(([id, text]) => h("a", {href: "#/settings" + (id ? "/" + id : ""), "aria-current": id === here[0] ? "page" : null}, text))) || "", box);
-  ({"": personal, server, monitoring, alerts, services, accounts})[here[0]](box, query);
+  ({"": personal, server, monitoring, alerts, services, accounts, backup, system})[here[0]](box, query);
 }
 function personal(box) {
   const pick = (legend, name, options, now, set) => h("fieldset", null, h("legend", null, legend), h("div", {class: "choices inline"}, options.map(([v, t, x]) => h("label", {class: "choice"}, h("input", {type: "radio", name, value: v, checked: v === now, onchange: () => { set(v); say(t); }}), h("span", null, h("b", null, t), x && h("span", {class: "dim"}, x))))));
@@ -30,11 +31,12 @@ export async function settingsForm(groups, special = {}, saved = () => {}) {
       const boxes = f.choices.map(([k, t]) => [k, h("input", {type: "checkbox", checked: v.includes(k)}), t]); read[f.key] = () => boxes.filter(b => b[1].checked).map(b => b[0]);
       return h("fieldset", {class: "wide"}, h("legend", null, f.label), h("div", {class: "checks"}, boxes.map(([, e, t]) => h("label", {class: "plaincheck"}, e, t))), help);
     }
-    let e;
+    let e, list = null;
     if (f.kind === "choice") { e = h("select", {id, "aria-describedby": about}, f.choices.map(([k, t]) => h("option", {value: k, selected: k === v}, t))); read[f.key] = () => e.value; }
     else if (Array.isArray(v)) { e = h("textarea", {id, rows: 3, value: v.join("\n"), spellcheck: false, "aria-describedby": about}); read[f.key] = () => e.value.split(/[\s,;]+/).filter(Boolean); }
-    else { e = h("input", {id, type: f.kind === "number" ? "number" : "text", value: v, spellcheck: false, "aria-describedby": about, ...(f.range ? {min: f.range[0], max: f.range[1]} : {}), placeholder: String(f.default ?? "")}); read[f.key] = () => f.kind === "number" ? e.value === "" ? f.default : Number(e.value) : e.value.trim(); }
-    return h("div", {class: "field"}, h("label", {htmlFor: id}, f.label), e, help);
+    else { const zones = f.kind === "zone" && Intl.supportedValuesOf && h("datalist", {id: id + "-list"}, Intl.supportedValuesOf("timeZone").map(z => h("option", {value: z}))); if (zones) list = zones;
+      e = h("input", {id, type: {number: "number", time: "time", url: "url"}[f.kind] || "text", ...(zones ? {"list": id + "-list"} : {}), value: v, spellcheck: false, "aria-describedby": about, ...(f.range ? {min: f.range[0], max: f.range[1]} : {}), placeholder: String(f.default ?? "")}); read[f.key] = () => f.kind === "number" ? e.value === "" ? f.default : Number(e.value) : e.value.trim(); }
+    return h("div", {class: "field"}, h("label", {htmlFor: id}, f.label), e, help, list);
   }
   const save = h("button", {class: "primary"}, "Save settings");
   function draw() {
@@ -56,7 +58,7 @@ async function server(box) {
   try { form = await settingsForm(["general", "diagnostics", "limits", "privacy"]); } catch (e) { box.append(h("p", {class: "error"}, e.message)); return; }
   const count = h("p", {class: "dim"});
   const wipe = confirmButton("Delete all stored runs", "Delete all of them for good?", async () => { try { const x = await api("/api/history", {method: "DELETE"}); count.textContent = plural(x.deleted, "run") + " deleted."; } catch (e) { count.textContent = e.message; } });
-  box.append(form, h("section", {class: "panel"}, h("h2", null, "Stored runs"), h("p", null, "Results of finished tests are kept on the server as set under Privacy."), h("div", {class: "row"}, wipe, count)));
+  box.append(form, h("section", {class: "panel"}, h("h2", null, "Setup assistant"), h("p", null, "The questions of the first start, one after the other. What is set now stays unless you change it."), h("div", {class: "row"}, h("a", {class: "button", href: "#/setup"}, "Start the assistant"))), h("section", {class: "panel"}, h("h2", null, "Stored runs"), h("p", null, "Results of finished tests are kept on the server as set under Privacy."), h("div", {class: "row"}, wipe, count)));
 }
 
 // --- saved services ---------------------------------------------------------------------------------

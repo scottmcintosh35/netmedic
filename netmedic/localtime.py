@@ -21,6 +21,12 @@ def parts(seconds):
     return datetime.datetime.fromtimestamp(seconds, zone())
 
 
+def offset(seconds):
+    """How many seconds the local time is ahead of UTC at a moment."""
+    d = parts(seconds)
+    return (d if d.tzinfo else d.astimezone()).utcoffset().total_seconds()
+
+
 def moment(year, month, day, hour=0, minute=0):
     """The moment of a local date and time. Day and month may be out of range, as in "the 32nd"."""
     month -= 1

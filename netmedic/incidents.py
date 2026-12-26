@@ -203,7 +203,7 @@ def report(d, technical):
         rows.append(["Planned", "It happened during maintenance."])
     if d["acked"]:
         rows.append(["Acknowledged", reports.when(d["acked"]) + (" by %s" % d["acked_by"] if technical and d.get("acked_by") else "")])
-    sections = [{"type": "pairs", "title": None, "rows": rows}, {"type": "status", "title": "What happened", "status": status, "label": d["title"], "text": "", "more": d["meaning"] + " " + label + "."}]
+    sections = [{"type": "pairs", "title": None, "rows": rows}, {"type": "status", "title": "What happened", "status": status, "label": d["title"], "text": "", "more": ("" if d["end"] else d["meaning"] + " ") + label + "."}]
     if technical and d.get("resolution"):
         sections.append({"type": "text", "title": "Solution", "text": "%s\n%s, %s" % (d["resolution"], d["resolved_by"], reports.when(d["resolved"]))})
     sections.append({"type": "table", "title": "What was affected", "headers": ["Part", "Failed", "Worked again", "Down for"] + (["Technical reason"] if technical else []),

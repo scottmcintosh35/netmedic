@@ -92,7 +92,7 @@ def download(url, seconds, limit):
 
 def trends(store, now, s):
     """{key: warning} from the quarter-hour values of the last two weeks. Only days that were watched for at least half count."""
-    shift = localtime.parts(now).utcoffset().total_seconds()
+    shift = localtime.offset(now)
     today, out, by = int((now + shift) // 86400), {}, {}
     for r in store.all("SELECT target, CAST((start + ?) / 86400 AS INTEGER) AS day, count(*) AS n, sum(ms_sum) / nullif(sum(ms_count), 0) AS ms, sum(loss_sum) / nullif(sum(loss_count), 0) AS loss FROM slot WHERE start > ? GROUP BY 1, 2 ORDER BY 1, 2", shift, now - (DAYS + 1) * 86400):
         if r["n"] >= 48 and r["day"] < today:
@@ -116,7 +116,7 @@ def trends(store, now, s):
             else:
                 where = LOST[t["kind"]] % t["name"] if "%s" in LOST[t["kind"]] else LOST[t["kind"]]
                 title, hint = "More data is lost %s" % where, "A damaged cable, a bad plug or a weak Wi-Fi signal usually gets worse slowly. Calls suffer first."
-            text = "It was %s on average at first and is %s now. That is the comparison of the first and the last days of %d. %s" % (show(r["from"]), show(r["to"]), r["days"], hint)
+            text = "It was %s on average at first and is %s now. NetMedic compared the first and the last days of a period of %d days. %s" % (show(r["from"]), show(r["to"]), r["days"], hint)
             days_left = estimate(r, limit)
             out["%s:%s" % (field, t["key"])] = {"kind": "trends", "severity": "attention", "basis": "trend", "title": title, "text": text, "link": "#/monitor?period=30d&target=%s" % t["key"],
                                                 "forecast": None if days_left is None else "If it goes on like this, it reaches the limit of %d%s in about %s." % (limit, unit, "%d days" % max(1, round(days_left)) if days_left < 14 else "%d weeks" % round(days_left / 7.0))}
@@ -327,6 +327,11 @@ def dismiss(store, key, user, on, now):
     if not isinstance(on, bool) or not store.one("SELECT 1 AS x FROM warning WHERE id = ?", key):
         raise UserError("that warning no longer exists")
     store.write(("UPDATE warning SET dismissed = ?, dismissed_by = ? WHERE id = ?", (now if on else None, user if on else None, key)))
+
+
+def standing(store, technical):
+    """How many warnings are open and not put aside."""
+    return store.one("SELECT count(*) AS n FROM warning WHERE ended IS NULL AND dismissed IS NULL" + ("" if technical else " AND kind NOT IN ('links', 'baseline')"))["n"] if store else 0
 
 
 def view(monitor, technical, now):

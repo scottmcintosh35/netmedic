@@ -8,7 +8,7 @@ import datetime
 import json
 import re
 
-from . import incidents, localtime
+from . import incidents, localtime, settings
 from .core import UserError
 from .parts import ORDER
 
@@ -144,5 +144,6 @@ def one_day(store, names, site, date, technical, now):
     t = None if site else store.one("SELECT * FROM target WHERE key = 'internet'") or store.one("SELECT * FROM target WHERE key = 'gateway'")
     points = store.series(t["id"], start, end - 1, 900) if t else []
     if any(p["ms"] is not None for p in points):
-        out["series"] = {"name": t["name"], "start": start, "end": end, "step": 900, "gap": 2700, "points": points, "downs": [[i["start"], i["end"] or now] for i in store.incidents(start, end, t["id"]) if i["kind"] == "down"]}
+        s = settings.current()
+        out["series"] = {"name": t["name"], "kind": t["kind"], "limits": {"ms": s["latency_warn_ms"] if t["key"] == "internet" else s["gateway_warn_ms"], "loss": s["loss_bad_percent"], "jitter": s["jitter_warn_ms"]}, "start": start, "end": end, "step": 900, "gap": 2700, "points": points, "downs": [[i["start"], i["end"] or now] for i in store.incidents(start, end, t["id"]) if i["kind"] == "down"]}
     return out

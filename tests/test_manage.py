@@ -443,6 +443,15 @@ class Early(Base):
         self.assertNotIn("goes on", i["text"])                                             # the estimate is never part of what was observed
         self.assertEqual((w["ms:dns"]["title"], w["ms:dns"]["forecast"]), ("The time for name lookup has gone up", None))
 
+    def test_without_a_chosen_time_zone(self):
+        """A new installation follows the clock of the server. Nothing may stop because of that."""
+        self.set(timezone="")
+        m = self.monitor(self.NOW - 20 * 86400)
+        self.days(m, "internet", [20 + 6 * n for n in range(13)])
+        m.early._history(settings.current(), self.NOW)
+        self.assertEqual([w["key"] for w in m.store.all("SELECT key FROM warning WHERE ended IS NULL")], ["ms:internet"])
+        self.assertEqual(localtime.offset(self.NOW), localtime.parts(self.NOW).astimezone().utcoffset().total_seconds())
+
     def test_loss_and_days_that_were_hardly_watched(self):
         m = self.monitor(self.NOW - 20 * 86400)
         self.days(m, "internet", [0, 0, 0, 0.1, 0.2, 0.4, 0.6, 0.9, 1.2, 1.4], "loss")
