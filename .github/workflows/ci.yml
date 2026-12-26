@@ -21,7 +21,7 @@ jobs:
       - name: Try the oldest and newest supported Python
         run: |
           for v in 3.8 3.14; do
-            docker run --rm -v "$PWD:/src:ro" -w /src -e PYTHONDONTWRITEBYTECODE=1 python:$v-slim sh -ec "python tests/test_unit.py; python tests/test_results.py; python tests/test_web.py; python tests/test_access.py; python tests/test_monitor.py; python tests/test_ui.py" &
+            docker run --rm -v "$PWD:/src:ro" -w /src -e PYTHONDONTWRITEBYTECODE=1 python:$v-slim sh -ec "python tests/test_unit.py; python tests/test_results.py; python tests/test_web.py; python tests/test_access.py; python tests/test_monitor.py; python tests/test_manage.py; python tests/test_ui.py" &
             pids="$pids $!"
           done
           for p in $pids; do wait $p; done

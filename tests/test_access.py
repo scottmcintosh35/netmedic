@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Roles, guided tests over HTTP, stored runs, reports and settings of the browser interface."""
+import http.client
 import json
 import os
 import re
@@ -44,6 +45,15 @@ class Access(Base):
             self.call("GET", "/api/jobs/%s/events" % job["id"], cookie=cookie)
             job = self.get("/api/jobs/" + job["id"], cookie)
         return job
+
+    def until_progress(self, job, cookie):
+        """Listen to a running test until it says how far it is. On a busy computer it takes a while until it begins."""
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        c.request("GET", "/api/jobs/%s/events" % job, headers={"Cookie": cookie})
+        r = c.getresponse()
+        while b'"progress"' not in r.readline():
+            self.assertFalse(r.isclosed(), "the test ended early")
+        c.close()
 
     def test_the_main_password_has_a_name(self):
         """It works without a name and with the name "administrator", and its runs belong to that name."""
@@ -221,7 +231,7 @@ class Access(Base):
 
     def test_progress_and_cancelling(self):
         job = self.solve(self.sam, wait=False, problem="drops", minutes=1)
-        time.sleep(4)
+        self.until_progress(job["id"], self.sam)
         self.assertEqual(self.get("/api/jobs/" + job["id"], self.sam)["status"], "running")
         self.assertIn(job["id"], [j["id"] for j in self.get("/api/status", self.sam)["running"]])
         self.assertEqual(self.call("DELETE", "/api/jobs/" + job["id"], None, self.sam)[0], 400)

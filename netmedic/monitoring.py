@@ -355,6 +355,7 @@ class Monitor:
                 if t.down and t.goods >= s["monitor_recover_after"]:
                     self._end(t.down, t.first_good, False)
                     t.down, t.back = None, mono
+                    t.window.clear()                       # it came back in the middle of a test, whose lost packets belong to the outage
             else:
                 t.goods, t.misses = 0, t.misses + 1
                 if t.misses == 1:
@@ -404,7 +405,7 @@ class Monitor:
         why = []
         if limit and delay is not None and delay > limit:
             why.append("%.0f ms on average, more than %d ms" % (delay, limit))
-        if loss is not None and loss >= s["loss_bad_percent"]:
+        if loss is not None and loss >= s["loss_bad_percent"] and sum(1 for _, x in t.window if x["ok"] and x["loss"]) > 1:      # lost in one test only: a moment, or the beginning of an outage
             why.append("%.0f%% of the test packets were lost" % loss)
         if t.kind in ("gateway", "internet") and jitter is not None and jitter > s["jitter_warn_ms"]:
             why.append("jitter of %.0f ms, more than %d ms" % (jitter, s["jitter_warn_ms"]))

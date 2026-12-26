@@ -29,8 +29,12 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
-        patch = mock.patch.dict(os.environ, {"NETMEDIC_DATA": self.dir})
+        # Python 3.8 has no list of time zones. There, NetMedic follows the clock of the server, so that clock is set to the same zone.
+        clock = {"TZ": self.config["timezone"]} if self.config.get("timezone") and sys.version_info < (3, 9) else {}
+        patch = mock.patch.dict(os.environ, dict(clock, NETMEDIC_DATA=self.dir))
+        self.addCleanup(time.tzset)
         patch.start()
+        time.tzset()
         self.addCleanup(patch.stop)
         self.set(**dict({"monitor": True, "monitor_parts": ["gateway", "internet"], "timezone": ""}, **self.config))
         self.made = []
@@ -143,6 +147,14 @@ class History(Base):
         self.assertEqual([i for i in self.incidents(m) if i[0] == "gateway"], [])
         self.feed(m, "gateway", [lossy] * 5, START + 6000)
         self.assertRegex(m.targets["gateway"].slow["detail"], r"^\d+% of the test packets were lost$")
+
+    def test_the_edges_of_an_outage_are_no_slowness(self):
+        """The line fails and returns in the middle of a test: both tests lose packets, and both belong to the outage."""
+        m, half = self.monitor(), dict(GOOD, loss=60.0)
+        self.feed(m, "internet", [GOOD] * 5 + [half] + [BAD] * 4 + [half] + [GOOD] * 8)
+        self.assertEqual([i[1] for i in self.incidents(m)], ["down"])
+        self.feed(m, "gateway", [GOOD] * 3 + [half, GOOD, half] + [GOOD] * 2)
+        self.assertEqual([i[1] for i in self.incidents(m) if i[0] == "gateway"], ["slow"])                # twice within a few tests is a poor line
 
     def test_graphs(self):
         m = self.monitor()

@@ -462,7 +462,7 @@ class Watch(Lab):
         sh("ip -n inet addr add %s/32 dev lo" % self.SHOP)
         self.data = tempfile.mkdtemp(dir=self.tmp)
 
-    def watch(self):
+    def watch(self, parts=4):
         from netmedic import profiles
         profiles.save(self.data, {"name": "Shop", "type": "tcp", "address": self.SHOP, "port": 443})
         self.now = {}
@@ -472,7 +472,7 @@ class Watch(Lab):
             for line in p.stdout:
                 self.now = json.loads(line)
         threading.Thread(target=read, daemon=True).start()
-        self.until(lambda d: set(d["parts"].values()) == {"healthy"} and len(d["parts"]) == 4)
+        self.until(lambda d: set(d["parts"].values()) == {"healthy"} and len(d["parts"]) == parts)
 
     def until(self, what, seconds=25):
         end = time.time() + seconds
@@ -496,10 +496,43 @@ class Watch(Lab):
         d = self.now
         self.assertEqual([m[:2] for m in d["messages"]], [["problem", "NetMedic: The router does not answer"]])
         self.assertEqual({i[0]: i[2] for i in d["incidents"]}, {"Router": None, "Internet": "Router", "Name lookup (DNS)": "Router", "Shop": "Router"})
+        self.assertEqual((d["cases"], d["notices"]), ([["Router", 4, False]], ["The router does not answer"]))     # four parts, one incident, one notification
         sh("ip -n sw link set p2 up")
         d = self.until(lambda d: set(d["parts"].values()) == {"healthy"} and len(d["messages"]) > 1)
         self.assertEqual([m[:2] for m in d["messages"]][1:], [["recovered", "NetMedic: The router works again"]])
         self.assertTrue(all(i[3] for i in d["incidents"]), d["incidents"])
+        self.assertEqual((d["cases"], d["notices"]), ([["Router", 4, True]], ["The router does not answer", "The router works again"]))
+
+    def test_an_important_device_fails(self):
+        from netmedic import devices, store
+        sh("ip -n rogue addr add 192.168.50.66/24 dev eth0 && ip netns exec rogue sysctl -qw net.ipv4.icmp_echo_ignore_all=1")          # it ignores ping, as some printers do
+        db = store.Store(self.data)
+        devices.save(db, {"name": "Label printer", "category": "printer", "address": "192.168.50.66", "important": True})
+        db.close()
+        self.watch(5)
+        sh("ip -n sw link set p3 down")
+        d = self.until(lambda d: d["parts"]["Label printer"] == "problem" and d["messages"])
+        self.assertEqual((d["parts"]["Internet"], d["messages"][0][1], d["cases"]), ("healthy", "NetMedic: Label printer does not answer", [["Label printer", 1, False]]))
+
+    def test_a_scan_notices_an_unknown_device(self):
+        found = lambda d: {x["ip"]: x for x in d["device"]}
+        d = self.ask("scan")
+        router = found(d)["192.168.50.1"]
+        self.assertEqual((set(found(d)), router["state"], len(router["mac"]), [n["title"] for n in d["notice"]]), ({"192.168.50.1"}, "new", 17, ["1 device was found"]))
+        sh("ip -n rogue addr add 192.168.50.66/24 dev eth0")
+        d = self.ask("scan")
+        stranger = found(d)["192.168.50.66"]
+        self.assertEqual((len(d["device"]), d["notice"][-1]["title"], d["notice"][-1]["severity"]), (2, "An unknown device is in the network", "attention"))
+        sh("ip -n rogue addr del 192.168.50.66/24 dev eth0 && ip -n rogue addr add 192.168.50.67/24 dev eth0")                         # the same device with another address is no new one
+        d = self.ask("scan")
+        self.assertEqual((len(d["device"]), found(d)["192.168.50.67"]["id"], len(d["notice"])), (2, stranger["id"], 2))
+
+    def test_the_date_of_a_certificate(self):
+        from netmedic import profiles
+        profiles.save(self.data, {"name": "Intranet", "type": "website", "address": "https://web.lab/", "checks": ["tls"]})
+        d = self.ask("warnings")
+        self.assertEqual((d["certificate"][0]["name"], round((d["certificate"][0]["expires"] - time.time()) / 86400), d["certificate"][0]["error"]), ("Intranet", 90, None))
+        self.assertEqual([(w["title"], w["severity"], w["basis"]) for w in d["warning"]], [("The certificate of Intranet expires in 89 days", "attention", "read")])
 
     def test_the_provider_fails(self):
         self.watch()

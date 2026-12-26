@@ -4,6 +4,8 @@
 python3 lab_watch.py DATA            watch until killed
 python3 lab_watch.py DATA save       save a known good baseline
 python3 lab_watch.py DATA changes    compare with it
+python3 lab_watch.py DATA scan       scan the network of the lab for devices
+python3 lab_watch.py DATA warnings   read the certificates of saved websites
 """
 import json
 import os
@@ -16,6 +18,16 @@ from netmedic import alerts, baselines, monitoring, settings  # noqa: E402
 DATA, MODE = sys.argv[1], (sys.argv[2:] or ["watch"])[0]
 os.environ["NETMEDIC_DATA"] = DATA
 
+if MODE in ("scan", "warnings"):
+    m, now = monitoring.Monitor(DATA), time.time()
+    s = dict(settings.current(), monitor=True, device_networks=["192.168.50.0/24"], cert_days=["100"])
+    if MODE == "scan":
+        m.devices._scan(s, now)
+    else:
+        m.early._certificates(s, now)
+    print(json.dumps({t: m.store.all("SELECT * FROM %s ORDER BY 1" % t) for t in ("device", "notice", "certificate", "warning")}))
+    m.store.close()
+    sys.exit()
 if MODE != "watch":
     b = baselines.Baselines(DATA)
     made, found = b.save("Lab", "test") if MODE == "save" else (None, None)
@@ -31,5 +43,6 @@ m.start()
 while True:
     d = m.view("1h", True)
     print(json.dumps({"status": d["status"], "headline": d["headline"], "text": d["text"], "problem": d["problem"], "parts": {t["name"]: t["status"] for t in d["targets"]}, "ms": {t["name"]: t["ms"] for t in d["targets"]},
-                      "incidents": [[i["name"], i["kind"], i["cause"], bool(i["end"])] for i in d["incidents"]], "messages": [[x["kind"], x["title"], json.loads(x["body"])["body"]] for x in m.store.all("SELECT * FROM message ORDER BY id")]}), flush=True)
+                      "incidents": [[i["name"], i["kind"], i["cause"], bool(i["end"])] for i in d["incidents"]], "cases": [[c["name"], len(m.store.parts(c["id"])), bool(c["end"])] for c in m.store.all("SELECT * FROM cases ORDER BY id")], "notices": [n["title"] for n in m.store.all("SELECT title FROM notice ORDER BY id")],
+                      "messages": [[x["kind"], x["title"], json.loads(x["body"])["body"]] for x in m.store.all("SELECT * FROM message ORDER BY id")]}), flush=True)
     time.sleep(0.5)
