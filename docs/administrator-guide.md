@@ -746,17 +746,19 @@ space, the last backup, the locations, and its own errors and warnings of the la
 
 ## How large it can get
 
-Measured with 1,000 devices, 200 of them watched, 10 locations and a history of 60 days (70 MB) on one ordinary computer. The time is that of the server for one answer:
+Measured with 1,000 devices, 200 of them watched, 10 locations and a history of 60 days (70 MB) on one ordinary computer, both versions with the same data and one after the other. The time is that until the whole answer has arrived, on the server itself:
 
 | | 1.7.0 | 1.7.1 |
 |---|---|---|
-| Any small page, on top of its own work | 40 ms | below 1 ms |
-| Monitoring, 24 hours | 40 ms | 8 ms |
-| Monitoring, 30 days | 150 ms | 122 ms |
-| Calendar | 41 ms | 6 ms |
-| Locations | 200 ms | 61 ms |
-| Early warnings, once an hour | 233 ms | 185 ms |
-| Hourly tidying up | 61 ms | 10 ms |
+| Small answers, such as the bell or the settings | 44 ms | below 1 ms |
+| Monitoring, 24 hours | 36 ms | 8 ms |
+| Monitoring, 30 days | 134 ms | 126 ms |
+| Calendar | 80 ms | 6 ms |
+| Locations | 144 ms | 53 ms |
+| System health | 148 ms | 3 ms |
+| Everything about one device | 52 ms | 9 ms |
+| Early warnings, in the background | 139 ms | 116 ms |
+| Tidying up, once an hour | 54 ms | 7 ms |
 
 Memory stayed at about 50 MB, also over 40,000 results in a row. The list of devices takes up to 2,000 entries. `python3 tests/measure.py --devices 1000 --watched 200` measures it on your own computer, with made-up data in a folder of its own.
 
