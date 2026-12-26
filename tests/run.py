@@ -23,11 +23,8 @@ if os.geteuid() == 0:
 
 
 def tests():
-    for name in ("test_unit.py", "test_results.py", "test_web.py", "test_access.py", "test_signin.py", "test_monitor.py", "test_manage.py", "test_connect.py", "test_snmp.py", "test_zabbix.py", "test_netbox.py", "test_glpi.py", "test_desk.py", "test_about.py",
-                 "test_restricted.py", "test_integrations.py", "test_large.py", "test_ui.py", "test_lab.py"):
+    for name in sorted((n for n in os.listdir(HERE) if n.startswith("test_") and n.endswith(".py")), key=lambda n: (n == "test_lab.py", n)):
         path = os.path.join(HERE, name)
-        if not os.path.exists(path):
-            continue
         with open(path, encoding="utf-8") as f:
             classes = {c.name: c for c in ast.parse(f.read()).body if isinstance(c, ast.ClassDef)}
 
@@ -53,6 +50,8 @@ def one(job):
     return job[1], p.returncode, time.time() - t0, out.decode("utf-8", "replace")
 
 
+if not os.path.exists(os.path.join(HERE, "..", "dist", "netmedic")):       # test_lab.py starts the finished program
+    sys.exit("First run: sh build.sh")
 PART, OF = map(int, os.environ.get("PART", "1/1").split("/"))
 jobs = [t for t in tests() if len(sys.argv) < 2 or sys.argv[1] in t[1]][PART - 1::OF]
 start, failed, skipped = time.time(), [], []

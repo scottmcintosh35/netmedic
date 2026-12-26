@@ -4,7 +4,7 @@
 # It uses a container and a volume of its own, and removes both at the end.
 set -eu
 export MSYS_NO_PATHCONV=1                                  # Git for Windows: leave /data alone
-NEW=$1 OLD=${2:-ghcr.io/scottmcintosh35/netmedic:1.7.0} NAME=netmedic-persistence-$$
+NEW=$1 OLD=${2:-ghcr.io/scottmcintosh35/netmedic:1.7.1} NAME=netmedic-persistence-$$
 trap 'docker rm -f "$NAME" > /dev/null 2>&1 || true; docker volume rm "$NAME" > /dev/null 2>&1 || true' EXIT INT TERM
 
 replace() {
@@ -57,6 +57,21 @@ def linked():                                              # the connections: th
     assert [p["name"] for p in s["profiles"]] == ["Switches"], s
     device = next(d["id"] for d in call("/api/devices")["devices"] if d["name"] == "Test switch")
     assert "no answer" in json.dumps(call("/api/ports/%d" % device)).lower() or call("/api/ports/%d" % device).get("setup"), call("/api/ports/%d" % device)
+def looks():                                               # branding, dashboards, wallboards, the map, the status page and a note about a device
+    assert (call("/api/brand")["values"]["organization"], call("/api/session")["brand"]["name"]) == ("Example Organization", "Example Center"), call("/api/brand")
+    d = call("/api/boards")
+    assert [b["name"] for b in d["boards"]] == ["Server room"] and d["default"] == str(d["boards"][0]["id"]), d
+    assert [w["w"] for w in call("/api/boards/%d" % d["boards"][0]["id"])["data"]["widgets"]] == [6, 12]
+    w = call("/api/walls")["walls"]
+    assert [(x["name"], [s["name"] for s in x["screens"]]) for x in w] == [("Entrance", ["Left"])], w
+    screen = [open("/data/screen").read()]                 # the screen is still connected, without a new code
+    assert call("/api/wall/state", cookie=screen)["name"] == "Entrance"
+    m = call("/api/map")
+    assert [n["name"] for n in m["nodes"] if n["id"].startswith("node:")] == ["Provider box"] and any(e["basis"] == "defined" and e["label"] == "Cable 7" for e in m["edges"]), m["edges"]
+    p = call("/api/public/status", cookie=[""])
+    assert [o["name"] for o in p["offers"]] == ["Bookkeeping"] and [a["title"] for a in p["news"]] == ["Slow today"], p
+    device = next(d["id"] for d in call("/api/devices")["devices"] if d["name"] == "Test switch")
+    assert [n["text"] for n in call("/api/device/%d" % device)["remarks"]] == ["Second shelf"], call("/api/device/%d" % device)
 def shown():
     return call("/api/monitor?period=24h")
 def history():                                             # the target that is down, and its outage
@@ -109,16 +124,36 @@ assert b["encryption"] and b["files"][0]["encrypted"], b
 d = call("/api/backup/check", {"name": b["made"], "password": "local-test-backup"})
 assert d["private"] and len(d["parts"]) >= 9, d
 assert {r["key"]: r["status"] for r in call("/api/system")["rows"]}["database"] == "healthy"
-role = call("/api/access/roles", {"name": "Help desk", "text": "", "can": ["incidents"]})["id"]
+role = call("/api/access/roles", {"name": "Help desk", "text": "", "can": ["incidents", "wallboards"]})["id"]
 call("/api/accounts", {"name": "Hanna", "role": role, "password": "local-test-hanna-1"})
 call("/api/accounts", {"name": "Bert", "role": "administrator", "password": "local-test-bert-1", "blocked": True})
 call("/api/accounts", {"name": "Lea", "role": "technician", "password": "local-test-lea-1", "sites": [0]})
 call("/api/access/rules", {"idle_hours": 8})
-assert refused("Bert", "local-test-bert-1") and call("/api/access/log")["total"] > 3'
+assert refused("Bert", "local-test-bert-1") and call("/api/access/log")["total"] > 3
+call("/api/brand", {"organization": "Example Organization", "app_name": "Example Center", "accent": "#106e5a"})
+board = call("/api/boards", {"name": "Server room"})["id"]
+call("/api/boards/%d" % board, {"name": "Server room", "version": call("/api/boards/%d" % board)["version"], "data": {"refresh": 60, "filter": {}, "widgets": [{"id": "w1", "kind": "health", "w": 6, "h": 4}, {"id": "w2", "kind": "incidents", "w": 12, "h": 4}]}})
+call("/api/boards/default", {"id": str(board)})
+wall = call("/api/walls", {"name": "Entrance", "data": {"boards": [str(board)], "seconds": 30}})["walls"][0]["id"]
+screen = [""]
+code = call("/api/wall/code", {}, cookie=screen)["code"]
+call("/api/walls/%d/screens" % wall, {"code": code, "name": "Left"})
+open("/data/screen", "w").write(screen[0])
+device = next(d["id"] for d in call("/api/devices")["devices"] if d["name"] == "Test switch")
+call("/api/device/%d/notes" % device, {"text": "Second shelf"})
+call("/api/map/nodes", {"name": "Provider box", "kind": "router"})
+box = next(n["id"] for n in call("/api/map")["nodes"] if n["name"] == "Provider box")
+call("/api/map/edges", {"a": "device:%d" % device, "b": box, "label": "Cable 7"})
+offer = call("/api/page/offers", {"name": "Bookkeeping", "text": "", "icon": "app", "slow": True, "parts": [], "state": "slow", "hours": 0})["offers"][0]["id"]
+call("/api/page/news", {"kind": "incident", "impact": "slow", "title": "Slow today", "text": "", "offers": [offer], "start": int(time.time()), "end": None, "expected": None, "incident": None})
+call("/api/page", {"audience": "everyone", "title": "Service status", "intro": "", "days": 30, "uptime": True, "history": True, "planned": True})
+looks()
+b = call("/api/backup", {"history": True, "private": True, "password": "local-test-backup"})
+assert {"branding", "boards", "map", "statuspage"} <= {p["part"] for p in call("/api/backup/check", {"name": b["made"], "password": "local-test-backup"})["parts"]}, "parts of the look are missing in the backup"'
 replace "$NEW"
 ask "a killed and replaced container: the history goes on" '
 before("Hanna", "Bert", "Lea")
-linked()
+linked(), looks()
 assert refused("Bert", "local-test-bert-1") and call("/api/access")["rules"]["idle_hours"] == 8 and any(e["text"] == "Role saved" for e in call("/api/access/log")["events"])
 began, had = float(open("/data/expected").read()), points()
 wait(lambda: points() > had, 45)
@@ -129,8 +164,9 @@ assert [n["text"] for n in call("/api/incidents/%d" % case["id"])["note_list"]] 
 device = next(d for d in call("/api/devices")["devices"] if d["name"] == "Test switch")
 call("/api/devices/%d" % device["id"], method="DELETE")
 made = call("/api/backup")["files"][0]["name"]             # and back from the encrypted backup, which is in the volume as well
-r = call("/api/backup/restore", {"name": made, "parts": ["devices"], "password": "local-test-backup"})
+r = call("/api/backup/restore", {"name": made, "parts": ["devices", "map"], "password": "local-test-backup"})
 assert r["restored"]["parts"] and [d["name"] for d in call("/api/devices")["devices"]] == ["Test switch"], r
+looks()                                                    # the note and the line on the map belong to the device again
 call("/api/connections/zabbix", method="DELETE")
 r = call("/api/backup/restore", {"name": made, "parts": ["connections"], "password": "local-test-backup"})
 linked()'
@@ -141,6 +177,7 @@ assert refused("Bert", "local-test-bert-1")
 if version >= (1, 6):
     before("Hanna", "Bert", "Lea")
     assert [d["name"] for d in call("/api/devices")["devices"]] == ["Test switch"] and call("/api/backup", {})["files"]
+    assert call("/api/login", {"name": "Hanna", "password": "local-test-hanna-1"}, cookie=[""])["ok"], "an own role with a new permission is lost"
 else:                                                      # it knows no blocks, limits and own roles, so it must not know these accounts either
     before()
     assert refused("Lea", "local-test-lea-1") and refused("Hanna", "local-test-hanna-1")
@@ -158,6 +195,8 @@ before("Hanna", "Bert", "Lea")
 assert refused("Bert", "local-test-bert-1") and call("/api/login", {"name": "Lea", "password": "local-test-lea-1"}, cookie=[""])["ok"]
 assert shown()["on"] and history()[1]["start"] == float(open("/data/expected").read()) and [b["name"] for b in call("/api/baselines")] == ["First"]
 assert [d["name"] for d in call("/api/devices")["devices"]] == ["Test switch"] and len(call("/api/backup")["files"]) >= 2
-linked()
+linked(), looks()
+role = next(r for r in call("/api/access")["roles"] if r["label"] == "Help desk")
+assert "wallboards" in role["chosen"], role
 print("the history file has %d KB" % (shown()["size"] / 1024))'
 echo "everything survived"

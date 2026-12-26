@@ -63,6 +63,21 @@ class People(Helpers):
         self.ok("DELETE", "/api/access/roles/" + d["id"])
         self.refused("POST", "/api/accounts", {"name": "Hanna", "role": d["id"], "password": "a long secret"})
 
+    def test_the_version_before_can_still_read_an_own_role_with_newer_permissions(self):
+        d = self.ok("POST", "/api/access/roles", {"name": "Displays", "can": ["incidents", "wallboards", "status page"]})
+        self.addCleanup(self.call, "DELETE", "/api/access/roles/" + d["id"], None, self.cookie)
+        with open(os.path.join(self.dir, "access.json"), encoding="utf-8") as f:
+            stored = json.load(f)
+        self.assertEqual([r["can"] for r in stored["roles"] if r["id"] == d["id"]], [["incidents"]], "1.7.1 refuses the whole file if it finds a permission that it does not know")
+        self.assertEqual(stored["more"], {d["id"]: ["wallboards", "status page"]})
+        again = access.Access.parse(stored)["roles"][d["id"]]["can"]
+        self.assertEqual(sorted(again), ["incidents", "status page", "wallboards"])
+        del stored["more"]                                 # 1.7.1 has saved something meanwhile: the role has less, never more
+        self.assertEqual(access.Access.parse(stored)["roles"][d["id"]]["can"], ["incidents"])
+        for wrong in ({d["id"]: "wallboards"}, {d["id"]: ["accounts"]}, {d["id"]: ["fly"]}):
+            with self.assertRaises((ValueError, UserError)):
+                access.Access.parse(dict(stored, more=wrong))
+
     def test_a_blocked_or_ended_account_is_out_at_once(self):
         self.add("Bela")
         bela = self.enter("Bela")
