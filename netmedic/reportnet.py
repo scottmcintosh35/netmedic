@@ -158,7 +158,7 @@ def executive(p):
     rows += [("Incidents", str(len(cases)), "%d still open" % len(open_now) if open_now else "none is open"), ("Something was down for", lasting(p.together(cases)) if cases else "0 min"), ("Until it worked again", lasting(mean) if mean is not None else None, "on average")]
     if devices:
         off = sum(x["status"] == "offline" for x in devices)
-        rows.append(("Devices", str(len(devices)), "%d offline now" % off if off else "none is offline"))
+        rows.append(("Devices", str(len(devices)), "%d offline now" % off if off else "none is offline now"))
     p.figures(*rows)
     if not cases:
         p.headline = "The network worked without an interruption."

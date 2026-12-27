@@ -59,7 +59,7 @@ class Page(unittest.TestCase):
 
     def test_style_sheets_leave_each_other_alone(self):
         """".old { … }" in the sheet of one page also changes everything that is called "old" on the others. Names that are meant for all are in style.css."""
-        meant = {"chart", "column", "facts", "page", "skip", "menubox", "menuwrap", "board", "card", "cardbody"}
+        meant = {"chart", "column", "facts", "page", "menubox", "menuwrap", "board", "card", "cardbody"}
         selectors = {}
         for f in SHEETS:
             css = re.sub(r"@(media|container|supports)[^{]*\{", " ", re.sub(r"/\*.*?\*/", "", read(f), flags=re.S))
@@ -69,6 +69,14 @@ class Page(unittest.TestCase):
             for g in SHEETS:
                 if g != f:
                     self.assertEqual({n for n in own for s in selectors[g] if re.search(r"\.%s(?![\w-])" % re.escape(n), s)}, set(), "%s and %s" % (f, g))
+
+    def test_words_that_become_classes_have_no_rules_of_their_own(self):
+        """The scripts write "item " + severity or "port " + look. ".skip { … }" for something else would then also apply there, and has once moved every step that was not tested out of sight."""
+        words = ["ok", "info", "warn", "bad", "skip", "healthy", "attention", "problem", "untested", "incomplete", "running", "maintenance", "delayed", "offline", "connected", "empty", "fault", "off", "uplink", "fair", "poor", "none", "stopped", "skipped"]
+        for f in SHEETS:
+            css = re.sub(r"@(media|container|supports)[^{]*\{", " ", re.sub(r"/\*.*?\*/", "", read(f), flags=re.S))
+            alone = {s.strip() for x in re.findall(r"([^{}]+)\{", css) for s in x.split(",")}
+            self.assertFalse(alone & {"." + w for w in words}, f)
 
     def test_elements_and_icons_exist(self):
         ids = set(re.findall(r'\sid="([\w-]+)"', read("index.html")))

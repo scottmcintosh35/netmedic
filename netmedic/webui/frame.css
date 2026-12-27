@@ -9,8 +9,8 @@
 .support:empty { display: none; }
 .support p { display: flex; gap: 8px; align-items: center; }
 .onetime { font-size: 1.375rem; letter-spacing: .12em; max-width: 14em; font-variant-numeric: tabular-nums; }
-.skip { position: absolute; left: 12px; top: -60px; z-index: 19; background: var(--surface); padding: 10px 16px; border-radius: 8px; border: 2px solid var(--accent); }
-.skip:focus { top: 10px; }
+.skiplink { position: absolute; left: 12px; top: -60px; z-index: 19; background: var(--surface); padding: 10px 16px; border-radius: 8px; border: 2px solid var(--accent); }
+.skiplink:focus { top: 10px; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.125rem; color: var(--text); text-decoration: none; min-width: 0; overflow-wrap: anywhere; line-height: 1.25; }
 
 #shell { --wide: 248px; --high: 60px; display: grid; grid-template: "side top" var(--high) "side main" 1fr / var(--wide) minmax(0, 1fr); min-height: 100vh; }

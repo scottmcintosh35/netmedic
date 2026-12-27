@@ -31,6 +31,7 @@ export default ({open, post, must, has, sleep, sim}) => {
       const p = await open(), id = await device(p, "Server room switch"); await p.go(`devices/${id}/ports`); await p.until('$$("#main .port[data-port]").length === 26', "26 ports");
       must((await face(p, 0)).look.includes("connected") && (await face(p, 11)).look.includes("off"), "the looks are wrong: " + JSON.stringify([await face(p, 0), await face(p, 11)]));
       must(await p.js('return $$("#main .port[data-port]").every(e => /, (Connected|Not connected|Warning|Fault|Turned off)/.test(e.getAttribute("aria-label")) && e.querySelector("svg, .portempty"))'), "a port says its state by its colour only");
+      const keys = await p.js('return $$(".portkey").map(e => Math.round(e.getBoundingClientRect().height))'); must(keys.length === 6 && keys.every(n => n === keys[0]), "the marks of the legend differ in size: " + keys);
       has(await p.text(), "Connected", "Not connected", "Warning", "Fault", "Uplink", "Processor", "Temperature", "Power for connected devices", "What this device does not report");
       await port(p, 2); await p.until('$$("#port svg.lines, #port .chart svg").length >= 3', "the graphs"); has(await p.text("#port"), "Port Gi1/0/3", "Speed", "1 Gbit/s", "Full", "VLAN", "Traffic", "Errors and discarded packets");
       for (const t of ["1 hour", "7 days", "30 days", "24 hours"]) { await p.click("#port .segments button", t); await p.until(`$('#port .segments [aria-pressed="true"]').textContent === "${t}"`, t); }

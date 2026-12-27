@@ -90,7 +90,7 @@ export const statusIcon = (x, size = 20) => icon(x === "done" ? "healthy" : x ==
 export const badge = x => h("span", {class: "badge " + x}, statusIcon(x, 16), statusText(x));
 /** While something is on its way, when there is nothing, and when something went wrong: the same on every page. */
 export const loading = (text = "Loading…") => h("p", {class: "loading"}, icon("running", 20), text);
-export const empty = (pic, title, text, ...more) => h("div", {class: "empty"}, icon(pic, 32), h("b", null, title), text && h("p", null, text), more.length ? h("div", {class: "row"}, more) : null);
+export const empty = (pic, title, text, ...more) => h("div", {class: "emptybox"}, icon(pic, 32), h("b", null, title), text && h("p", null, text), more.length ? h("div", {class: "row"}, more) : null);
 export const failure = (e, again) => h("div", {class: "failure", role: "alert"}, h("p", {class: "error"}, e.message), h("p", null, e.offline ? "NetMedic may be starting again, or the way to it is interrupted. The page goes on by itself as soon as it answers." : "What you see may not be complete."), again && h("div", {class: "row"}, button("Try again", "again", again)));
 export const errorLine = () => h("p", {class: "error", role: "alert"});
 export const button = (text, name, onclick, props = {}) => h("button", {type: "button", onclick, ...props}, name && icon(name, 18), h("span", null, text));

@@ -50,7 +50,7 @@ function first() {
   const forget = name => h("button", {type: "button", class: "quiet", onclick: () => { write(name, []); look(); field.focus(); }}, "Forget");
   list.replaceChildren(...[often.length && h("section", null, h("h2", null, "Opened often", forget("often")), often.map(r => hit(r))),
     recent.length && h("section", null, h("h2", null, "Searched lately", forget("searches")), recent.map(text => { const e = hit({title: text, link: "#", icon: "history"}); e.addEventListener("click", ev => { ev.preventDefault(); ev.stopImmediatePropagation(); field.value = text; look(); field.focus(); }, {capture: true}); return e; })),
-    !recent.length && !often.length && h("div", {class: "empty"}, icon("search", 32), h("b", null, "What are you looking for?"), h("p", null, "Type a name, an address, a serial number, the number of an incident or ticket, or a word that you want explained."))].filter(Boolean));
+    !recent.length && !often.length && h("div", {class: "emptybox"}, icon("search", 32), h("b", null, "What are you looking for?"), h("p", null, "Type a name, an address, a serial number, the number of an incident or ticket, or a word that you want explained."))].filter(Boolean));
   choose(-1); at = -1; for (const e of hits()) e.setAttribute("aria-selected", "false");
 }
 async function look() {
@@ -61,6 +61,6 @@ async function look() {
   if (mine !== turn || !box.open) return;
   const total = d.groups.reduce((a, g) => a + g.total, 0);
   list.replaceChildren(...(d.groups.length ? d.groups.map(g => h("section", {role: "group", "aria-label": g.label}, h("h2", null, `${g.label} (${g.total})`, g.all && h("a", {href: g.all, onclick: () => box.close()}, "Show all")), g.rows.map(r => hit(r, d.now))))
-    : [h("div", {class: "empty"}, icon("search", 32), h("b", null, `Nothing found for "${text}"`), h("p", null, "Check the spelling, or use a part of the word. Only what your account may see is searched."))]));
+    : [h("div", {class: "emptybox"}, icon("search", 32), h("b", null, `Nothing found for "${text}"`), h("p", null, "Check the spelling, or use a part of the word. Only what your account may see is searched."))]));
   say(total ? total + " found" : "Nothing found"); choose(total ? 0 : -1);
 }

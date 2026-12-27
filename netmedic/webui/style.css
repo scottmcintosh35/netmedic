@@ -129,10 +129,10 @@ input[type="color"] { width: 52px; padding: 4px; flex: none; }
 /* waiting, nothing there, and something that did not work */
 .loading { display: flex; align-items: center; gap: 12px; color: var(--dim); min-height: 48px; }
 .loading .icon { color: var(--accent); }
-.empty { display: grid; justify-items: center; gap: 8px; text-align: center; padding: 28px 16px; color: var(--dim); }
-.empty > .icon { color: var(--dim); opacity: .8; }
-.empty b { color: var(--text); font-size: 1.0625rem; }
-.empty p { max-width: 56ch; }
+.emptybox { display: grid; justify-items: center; gap: 8px; text-align: center; padding: 28px 16px; color: var(--dim); }
+.emptybox > .icon { color: var(--dim); opacity: .8; }
+.emptybox b { color: var(--text); font-size: 1.0625rem; }
+.emptybox p { max-width: 56ch; }
 .failure { border: 1px solid var(--problem); border-left-width: 4px; border-radius: var(--radius); background: var(--problem-soft); padding: 14px 18px; display: grid; gap: 10px; }
 .failure p { color: var(--text); }
 
