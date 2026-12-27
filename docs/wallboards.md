@@ -30,7 +30,7 @@ A wallboard shows dashboards on a television or a large monitor, one after the o
 
 A dashboard of your own that you choose here needs no sharing. If it changes, the screens follow by themselves. Name and logo of your organization come from [Branding](branding.md).
 
-It fits screens from 1366×768 to 3840×2160 without scrolling.
+It fits screens from 1366×768 to 3840×2160 without scrolling. If a card has no room for all its entries, its head says how many are missing, for example **+2 more**; give the widget more height in the dashboard, or choose a smaller text.
 
 ## Connect a screen
 

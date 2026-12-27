@@ -81,6 +81,34 @@ export default ({open, post, must, has, sleep}) => {
       await w.cmd("Network.emulateNetworkConditions", {offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1}); await w.until('!$(".signal").innerText.includes("No connection") && !$(".outofdate").innerText.includes("This is outdated.")', "the warning is gone by itself", 20); await p.js('document.querySelector(\'[aria-label="Remove Left one"]\').click()'); await sleep(100); await p.js('document.querySelector(\'[aria-label="Remove Left one"]\').click()'); await w.until('$(".wallsheet .code")', "the screen is disconnected and shows a new code", 20);
       w.errors.splice(0, w.errors.length, ...w.errors.filter(e => !/ERR_INTERNET_DISCONNECTED/.test(e))); must(!w.errors.length, "script errors: " + w.errors.slice(0, 2)); w.close(); const id = (await get(p, "walls")).walls.find(x => x.name === "Hall").id; must(await remove(p, "walls/" + id) === 200, "the wallboard could not be deleted"); return p;
     },
+    async "wallboards: nothing is cut off without a word on four screens from 1366 to 3840 pixels, in three sizes"() {
+      const p = await advanced(await open({width: 1366, height: 768})), data = {boards: ["network", "helpdesk", "management"], seconds: 3600, theme: "dark", size: "normal", banner: "all", quiet: true, sound: false, volume: 50, clock: true, shows: ["devices"], sites: null}, id = await wall(p, "Screens", data), letters = {}; let looked = 0, counted = 0;
+      await post(p, `/api/walls/${id}/here`, {name: "Screens"}); await p.js('location.href = "/wall"'); await sleep(500); await p.until('$$(".board > .card").length > 2 && !$$(".board:not([hidden]) .loading").length', "the wallboard", 20);
+      for (const size of ["normal", "large", "huge"]) {
+        await post(p, "/api/walls/" + id, {name: "Screens", data: {...data, size}});
+        for (const [width, height] of [[1366, 768], [1920, 1080], [2560, 1440], [3840, 2160]]) {
+          await p.cmd("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: false}); await p.js('location.reload()'); await sleep(500); await p.until('$$(".board > .card").length > 2 && !$$(".board:not([hidden]) .loading").length', "the wallboard at " + width, 20);
+          const pages = Number((await p.js('return $(".dots").getAttribute("aria-label")')).match(/of (\d+)/)?.[1] || 1); letters[size + width] = await p.js('const b = $(".board:not([hidden]) .cardbody"); return parseFloat(getComputedStyle(b).fontSize) * b.getBoundingClientRect().height / b.offsetHeight');
+          for (let i = 0; i < pages; i++) {
+            const bad = await p.js(`const out = [], inside = r => r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1, d = document.documentElement, meet = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2;
+              if (d.scrollWidth > innerWidth || d.scrollHeight > innerHeight) out.push("larger than the screen: " + d.scrollWidth + " x " + d.scrollHeight);
+              const cards = $$(".board:not([hidden]) > .card").filter(e => e.getClientRects().length).map(e => [e.innerText.slice(0, 30), e.getBoundingClientRect()]); if (!cards.length) out.push("nothing on this page");
+              for (const [t, r] of cards) if (!inside(r)) out.push("outside: " + t); cards.forEach(([t, r], i) => cards.slice(i + 1).forEach(([u, s]) => { if (meet(r, s)) out.push(t + " lies on " + u); }));
+              for (const b of $$(".board:not([hidden]) .cardbody")) {
+                const card = b.closest(".card"), name = card.getAttribute("aria-label"), edge = b.getBoundingClientRect().bottom, hidden = [...b.querySelectorAll("ul:not(.why) > li, tbody tr")].filter(e => { const r = e.getBoundingClientRect(); return r.top + r.height / 2 > edge; }).length, says = Number((card.querySelector(".cardtools").textContent.match(/^\\+(\\d+) more$/) || [0, 0])[1]);
+                if (b.scrollWidth > b.clientWidth + 3) out.push(name + " is cut off at the side by " + (b.scrollWidth - b.clientWidth)); if (b.scrollHeight > b.clientHeight + 6 && !b.classList.contains("more")) out.push(name + " is cut off without a soft edge");
+                if (hidden ? says < hidden : says) out.push(name + " hides " + hidden + " entries and says " + says); const h = card.querySelector("h2 span"); if (h.scrollWidth > h.clientWidth + 1) out.push("the name is cut off: " + name);
+              }
+              const head = [$(".wallhead h1"), $(".dots"), $(".signal"), $(".walltime")].filter(e => e && e.getClientRects().length).map(e => [e.className || "heading", e.getBoundingClientRect()]); for (const [t, r] of head) if (!inside(r)) out.push("outside: " + t); head.forEach(([t, r], i) => head.slice(i + 1).forEach(([u, s]) => { if (meet(r, s)) out.push(t + " lies on " + u); }));
+              return out;`);
+            must(!bad.length, `${size} at ${width} x ${height}, page ${i + 1} of ${pages}: ${bad.slice(0, 4).join(" | ")}`); looked++; counted += await p.js('return $$(".board:not([hidden]) .cardtools").filter(e => e.textContent).length');
+            await p.js('document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowRight", bubbles: true}))'); await sleep(150);
+          }
+        }
+        must(letters[size + 3840] > letters[size + 1920] * 1.6 && letters[size + 1920] > letters[size + 1366] * 1.1, "the letters do not grow with the screen: " + JSON.stringify(letters));
+      }
+      must(letters.huge1920 > letters.large1920 && letters.large1920 > letters.normal1920, "the sizes are the same: " + JSON.stringify(letters)); must(counted, "no card says that it holds more, so this was not tested"); console.log(`      ${looked} pages of wallboards looked at, ${counted} cards say how many entries are missing`); await p.js('location.href = "/"'); await sleep(600); must(await remove(p, "walls/" + id) === 200, "the wallboard could not be deleted"); return p;
+    },
     async "long: a wallboard and a dashboard run for hours and do not grow"() {
       const F = 120, seconds = Number(process.env.LONG || 30), p = await open({width: 1920, height: 1080, script: FAST(F)}), id = await wall(p, "Long", {boards: ["network", "helpdesk", "sites"], seconds: 20, theme: "dark", size: "normal", banner: "all", quiet: true, sound: false, volume: 50, clock: true, shows: ["devices"], sites: null}); await post(p, `/api/walls/${id}/here`, {name: "Long"});
       const q = await open({width: 1440, script: FAST(F)}); await advanced(q); await q.go("boards/network"); await p.js('location.href = "/wall"'); await sleep(500); await p.until('$$(".board > .card").length > 5', "the wallboard"); for (const x of [p, q]) await x.cmd("Performance.enable");

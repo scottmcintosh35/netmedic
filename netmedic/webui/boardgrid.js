@@ -4,7 +4,13 @@ import {icon} from "/icons.js";
 import {content, foot, isChart} from "/widgets.js";
 
 /** A soft edge shows that a card holds more than there is room for. */
-const more = b => b.classList.toggle("more", b.scrollHeight - b.scrollTop - b.clientHeight > 6), rooms = new ResizeObserver(all => { for (const e of all) more(e.target); });
+const more = b => b.classList.toggle("more", b.scrollHeight - b.scrollTop - b.clientHeight > 6), walls = new WeakMap(), rooms = new ResizeObserver(all => { for (const e of all) { more(e.target); unseen(walls.get(e.target)); } });
+/** On a wall nobody can scroll, so there the head of a card says how many entries it has no room for. The reasons of a score are not entries. */
+function unseen(c) {
+  const edge = c && c.body.getBoundingClientRect(); if (!edge || !edge.height) return;
+  const n = [...c.body.querySelectorAll("ul:not(.why) > li, tbody tr")].filter(e => { const r = e.getBoundingClientRect(); return r.top + r.height / 2 > edge.bottom; }).length, d = c.data || {}, text = n ? `+${n + Math.max(0, (d.total || 0) - (d.rows || []).length)} more` : "";
+  if (c.tools.textContent !== text) c.tools.replaceChildren(text && h("span", {class: "unseen"}, text));
+}
 
 /**
  * widgets: as they are stored. kinds: {id: about} of the catalog. ask(body): sends the request. every: seconds, 0 for only by hand.
@@ -17,18 +23,18 @@ export function boardGrid({widgets, kinds, ask, filter = {}, every = 60, extra, 
   function card(w) {
     const about = kinds[w.kind] || {icon: "cube"}, head = h("h2", null, icon(about.icon, 18), h("span", null, name(w))), tools = h("div", {class: "cardtools"}), body = h("div", {class: "cardbody"}, loading()), end = h("div");
     const c = {w, data: null, tabled: false, body, end, tools, head, box: h("section", {class: "card", "aria-label": name(w), "data-kind": w.kind, "data-w": w.w, "data-h": w.h, "data-id": w.id}, h("header", null, head, tools), body, end)};
-    cards.set(w.id, c); draw(c); rooms.observe(body);
+    cards.set(w.id, c); if (still) walls.set(body, c); draw(c); rooms.observe(body);
     return c;
   }
   function draw(c) {
     const d = c.data;
-    c.tools.replaceChildren(...[
+    if (!still) c.tools.replaceChildren(...[
       extra ? extra(c.w) : null,
-      !extra && !still && isChart(d) && (d.series || d.rows).length ? h("button", {type: "button", class: "quiet square", "aria-pressed": c.tabled, title: c.tabled ? "Show the drawing" : "Show the values as a table", "aria-label": (c.tabled ? "Show the drawing: " : "Show the values as a table: ") + name(c.w), onclick: () => { c.tabled = !c.tabled; draw(c); }}, icon(c.tabled ? "chart" : "table", 17)) : null,
-      !extra && !still && d && d.link && d.shape !== "off" && d.shape !== "find" ? h("a", {class: "square quiet button", href: d.link, title: "Open", "aria-label": "Open: " + name(c.w)}, icon("arrow", 18)) : null].flat().filter(Boolean));
+      !extra && isChart(d) && (d.series || d.rows).length ? h("button", {type: "button", class: "quiet square", "aria-pressed": c.tabled, title: c.tabled ? "Show the drawing" : "Show the values as a table", "aria-label": (c.tabled ? "Show the drawing: " : "Show the values as a table: ") + name(c.w), onclick: () => { c.tabled = !c.tabled; draw(c); }}, icon(c.tabled ? "chart" : "table", 17)) : null,
+      !extra && d && d.link && d.shape !== "off" && d.shape !== "find" ? h("a", {class: "square quiet button", href: d.link, title: "Open", "aria-label": "Open: " + name(c.w)}, icon("arrow", 18)) : null].flat().filter(Boolean));
     if (!d) return;
     c.box.dataset.shape = d.shape;
-    redraw(c.body, content(d, now, c.tabled)); if (still) for (const a of c.body.querySelectorAll("a, button")) a.replaceWith(h("span", {class: a.className}, [...a.childNodes])); const parts = [c.body, ...c.body.querySelectorAll(":scope > .scroll")]; for (const b of parts) b.onscroll = () => more(b); requestAnimationFrame(() => parts.forEach(more)); c.end.replaceChildren(...[foot(d, now)].filter(Boolean));
+    redraw(c.body, content(d, now, c.tabled)); if (still) for (const a of c.body.querySelectorAll("a, button")) a.replaceWith(h("span", {class: a.className}, [...a.childNodes])); const parts = [c.body, ...c.body.querySelectorAll(":scope > .scroll")]; for (const b of parts) b.onscroll = () => more(b); requestAnimationFrame(() => { parts.forEach(more); unseen(walls.get(c.body)); }); c.end.replaceChildren(...[foot(d, now)].filter(Boolean));
   }
   /** Ask for the values. What the page shows already is not sent again. */
   async function load() {

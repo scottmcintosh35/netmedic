@@ -13,7 +13,7 @@
 .outofdate { display: flex; align-items: center; gap: 12px; background: var(--attention-soft); color: var(--text); border: 2px solid var(--attention); border-radius: 10px; padding: 8px 16px; flex: none; font-size: 1.0625rem; } .outofdate .icon { color: var(--attention); }
 .slides { flex: 1; min-height: 0; position: relative; } .slides.outdated .card { filter: grayscale(1); } .slides.outdated .board:not(.outdated) .card { opacity: .9; }
 .slides .board { height: 100%; grid-auto-rows: auto; gap: 12px; grid-template-columns: repeat(12, minmax(0, 1fr)); }
-.wallpage .card { box-shadow: none; } .wallpage .card h2 { font-size: 1rem; } .wallpage .cardbody { overflow: hidden; } .wallpage .cardbody .scroll { overflow: hidden; }
+.wallpage .card { box-shadow: none; } .wallpage .card h2 { font-size: 1rem; } .wallpage .cardbody { overflow: hidden; } .unseen { margin-right: 8px; font-size: .875rem; font-weight: 600; color: var(--dim); white-space: nowrap; } .wallpage .cardbody .scroll { overflow: hidden; }
 .wallsheet { margin: auto; display: grid; justify-items: center; gap: 14px; text-align: center; max-width: 620px; font-size: 1.125rem; } .wallsheet img { width: 56px; } .wallsheet .code { font: 700 3.5rem/1.2 var(--mono); letter-spacing: .08em; padding: 12px 28px; border: 2px solid var(--edge); border-radius: 14px; background: var(--surface); }
 #controls { position: fixed; right: 18px; bottom: 18px; display: flex; gap: 8px; padding: 8px; border-radius: 12px; background: var(--surface); border: 1px solid var(--edge); box-shadow: var(--lift); opacity: 0; pointer-events: none; }
 .wallpage:not(.moved) { cursor: none; } .moved #controls, .asks #controls, #controls:focus-within { opacity: 1; pointer-events: auto; }
