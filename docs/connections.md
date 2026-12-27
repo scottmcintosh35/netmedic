@@ -221,8 +221,24 @@ If you do not want names of persons at all, untick **Assigned user** under **Wha
 
 ## One page for each device
 
-The page of a device in **Devices** brings together what is known about it: the entry in NetBox with manufacturer, model, serial number, asset tag, rack, place and links; the state in Zabbix and its problems there; its ports and health;
-incidents; tickets; messages (traps); and the last tests. **Test it from here** starts a guided test for this device.
+The page of a device in **Devices** brings together what is known about it. Each value says where it comes from.
+
+| Tab | Shows |
+|---|---|
+| Overview | State, last successful check, how long it has been running, manufacturer, model, serial number, asset tag, location, department, rack |
+| Performance | Availability, response time, lost data, traffic; processor, memory, temperature and battery if the device reports them over SNMP. From one hour to 90 days; processor, memory and temperature for 31 days |
+| Interfaces | Its ports and health, see [SNMP](#snmp-ports-and-health) |
+| Connections | What it is connected to, and where that is known from, see [Network map](network-map.md) |
+| Incidents | Its outages, and problems that Zabbix reported |
+| Diagnostics | The last tests, and new ones |
+| Monitoring | Whether it is watched and how; its entry in Zabbix |
+| Tickets | In Zoho Desk, only if that is set up |
+| Inventory | The entries in NetBox and GLPI |
+| Maintenance | Planned maintenance, and what was done |
+| Notes | What people write down, with name and time |
+| History | All of it in the order in which it happened |
+
+At the top: **Run diagnostics**, **Create a ticket**, **Add note**, **Schedule maintenance**, **View history**, **Generate report**, and the ways to NetBox, Zabbix, GLPI and Zoho Desk. What an account may not do is not shown. NetMedic shows only what was measured or entered; what a device does not report is left out, not guessed.
 
 An incident shows the same from its side: problems that Zabbix reported at the same time, the entries of the affected devices, traps in that time, and the ticket.
 

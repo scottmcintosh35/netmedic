@@ -7,7 +7,7 @@ changes a setting.
 
 ## 1. Open it
 
-Open the address that your IT department gave you, for example `http://SERVER:8787`, and sign in.
+Open the address that your IT department gave you, for example `http://SERVER:8787`, and sign in. Your organization may have given NetMedic another name, logo and color.
 
 If there is a **Name** field and you got only a password, leave the name empty. If IT told you to use your Windows account, enter that name and password.
 If there is a button such as **Sign in with Microsoft**, that is all you need.
@@ -34,6 +34,8 @@ NetMedic may ask you to choose a password of your own, or to connect an authenti
 | Create a report for IT | Somebody asked you for details. |
 
 Some tests ask what to test. Choose it from the list, or enter its address.
+
+If IT or the monitoring knows about the problem already, NetMedic says so **before** the test: what does not work, since when, and when it should work again if IT has entered that. You do not have to do anything then.
 
 ## 3. Wait for the result
 
@@ -78,19 +80,34 @@ long enough to say. Choose a day to see what happened.
 **See what changed** compares the network with a time when everything worked, and says in plain words what is
 different now.
 
+**Service status** shows which services work, in plain words, and what IT has announced. It is in the menu if your administrator has opened it.
+
+![The status page: which services work](status.jpg)
+
 ## 7. The bell
 
 The bell at the top shows what has happened since you last looked. Open an entry to read more; it is then marked as read, only for you.
 If a warning says **estimate**, NetMedic calculated what may happen if things go on like this. It has not happened, and may not.
+**Put off** hides an entry for some hours or days, only for you.
 
-## 8. For technicians: devices, ports and tickets
+## 8. For technicians: search, devices, ports and tickets
 
-If your administrator has connected them, the page of a **device** shows more than whether it is there: its entry in the inventory, its problems in Zabbix, and its tickets. For a switch, **Ports and health** draws its ports.
+Choose **Technician** at the top of the page. The start page then shows open incidents, reported problems and tickets. Press **Ctrl+K** to find a device, an address, a serial number, an incident or a ticket.
+
+**[Dashboards](dashboards.md)** put together what you want to see at a glance. **[Network map](network-map.md)** shows how the devices are connected.
+
+If your administrator has connected them, the page of a **device** shows more than whether it is there: its entry in the inventory, its problems in Zabbix, and its tickets. For a switch, the tab **Interfaces** draws its ports.
 Green is connected, gray is free, amber is a warning, red is a fault, and a blue mark leads to the next switch. Press a port to see its traffic and what is connected.
 
 ![A switch: one square for each port](ports.jpg)
 
 **Create a ticket** writes down what NetMedic has found. Read it, change what you like, then send it. If there is a ticket already, you see that one.
+
+## On a phone
+
+Everything works on a phone as well. The menu opens with the button at the top left.
+
+![The home page on a phone](phone.jpg)
 
 ## Good to know
 
