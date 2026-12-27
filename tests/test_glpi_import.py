@@ -17,7 +17,9 @@ from test_glpi import Accounts, Assets  # noqa: E402
 MAC = "00:00:5e:00:53:%02x"
 
 
-class Importing(Assets):
+class Import(Assets):
+    """What the tests of the import have in common."""
+
     def ready(self, **more):
         n = sim.example(self.sim)
         self.on(**more)
@@ -48,6 +50,8 @@ class Importing(Assets):
         self.links.changed()
         return devices.show(d, self.monitor, settings.current(), time.time())["status"]
 
+
+class Importing(Import):
     # --- importing
 
     def test_nothing_is_imported_by_itself(self):
@@ -437,7 +441,7 @@ class Network(Assets):
         self.assertEqual([(x["mac"], x["ips"]) for x in glpi_net.merged([nic("a", "1")], [nic("a", "2"), nic("b")], [nic("", "2")], [nic("", "3")])], [("a", ["1", "2"]), ("b", []), ("", ["3"])])
 
 
-class Large(Importing):
+class Large(Import):
     """5,600 assets, some of them known, twice or unclear. NETMEDIC_TIMES=1 prints how long each step takes."""
 
     def timed(self, words, do):
@@ -491,10 +495,6 @@ class Large(Importing):
         back = self.timed("Undo the import", lambda: self.undo(batch=r["batch"]))
         self.assertEqual((back["values"], len(self.all())), (4700, 700), "what was seen since then stays")
         self.assertEqual(self.monitor.store.one("SELECT count(*) AS n FROM device WHERE notes = 'mine'")["n"], 500)
-
-
-for _name in [n for n in dir(Importing) if n.startswith("test_")]:
-    setattr(Large, _name, None)
 
 
 class ImportPages(Accounts):
