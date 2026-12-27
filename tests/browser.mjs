@@ -68,7 +68,7 @@ async function open({width = 1366, height = 900, dark = false, session = true, s
     async until(expression, what = expression, seconds = 15) {
       let last = "";
       for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(80)) try { if (await page.js(`return !!(${expression})`)) return; last = ""; } catch (e) { last = ` Last error: ${e.message}`; }
-      throw new Error(`waited ${seconds} s for ${what}.${last} The page says: ${(await page.js('return document.body.innerText')).slice(0, 500)}`);
+      throw new Error(`waited ${seconds} s for ${what}.${last} ${errors.length ? " Script errors: " + errors.slice(0, 2).join(" | ") : ""} The page ${await page.js('const m = $("#main"); return location.hash + " says: " + (m && m.innerText.trim() || document.body.innerText).slice(0, 700)')}`);
     },
     go: async hash => { await page.js(`location.hash = ${JSON.stringify("#/" + hash)}; await wait(60)`); },
     /** Click like a person: with the mouse, in the middle of the element. */

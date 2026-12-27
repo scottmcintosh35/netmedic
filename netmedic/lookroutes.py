@@ -158,7 +158,6 @@ def _map(c, rest):
         topology.remove(c.app, int(m.group(1)))
     else:
         return MISSING
-    c.app.look.shelf.drop("map")
     return {"ok": True}
 
 
@@ -231,8 +230,6 @@ def _page(c, rest):
         statuspage.withdraw(db, key)
     elif c.method != "GET" or rest:
         return MISSING
-    if c.method != "GET":
-        statuspage.changed(app)
     return statuspage.editor(app)
 
 

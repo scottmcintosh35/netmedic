@@ -325,6 +325,7 @@ SSO_PAGE = """<!DOCTYPE html>
 <body><main id="login" class="panel"><div class="brand"><img src="/icon.svg" alt="" width="40" height="40"><h1>NetMedic</h1></div><h2>%s</h2><p>%s</p><p><a class="button primary" href="%s">Continue</a></p></main></body></html>
 """
 SSO_DONE = (SSO_PAGE % ('<meta http-equiv="refresh" content="0; url=/">', "You are signed in", "One moment, NetMedic opens.", "/")).encode()
+ONLY_ASKS = ("/api/widgets", "/api/notices/read", "/api/brand/try", "/api/map/layout")        # sent often, and nothing changes that others see
 HERE = tuple("/api/" + x for x in ("solve", "status", "jobs", "commands", "overview", "favorites", "files", "monitor", "changes", "baselines", "warnings", "devices", "device", "map", "services", "system", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "tickets", "about"))       # what is about this installation itself
 
 
@@ -368,7 +369,7 @@ class App:
                 del self.jobs[key]
         self._load_runs()
         self.compared, self.monitor.cleaned = (None, 0.0, None), 0.0
-        self.look.shelf.rows.clear()
+        self.look.shelf.clear()
         self.links.reload()
         self.monitor.refresh()
 
@@ -750,6 +751,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.note(who, *change)
 
     def _head(self, code, kind, length=None, extra=()):
+        if self.actor and self.command not in ("GET", "HEAD") and not self.path.startswith(ONLY_ASKS):
+            self.app.look.shelf.clear()                    # before somebody hears that a change has worked, nothing from before it is left; also after an error, when a part of it may be stored
         if code < 400:
             self._log_change()
         self.begun = True

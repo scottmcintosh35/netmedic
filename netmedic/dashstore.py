@@ -95,10 +95,10 @@ class Shelf:
                 r[1] = time.monotonic()
             return r[2]
 
-    def drop(self, name):
-        """Something has changed: make it anew when somebody asks the next time."""
+    def clear(self):
+        """Something has changed: all is made anew when somebody asks the next time. What is just being made still reaches those who wait for it, and nobody else."""
         with self.lock:
-            self.rows = {k: r for k, r in self.rows.items() if k[0] != name}
+            self.rows = {}
 
 
 class Codes:

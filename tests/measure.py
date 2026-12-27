@@ -202,7 +202,7 @@ def measure(a, folder):
     for name, path in pages:
         times, sql, n, body = [], [], 0, dashboards.get(name[11:]) if path == "/api/widgets" else None
         for _ in range(a.times):
-            app.look.shelf.rows.clear()                    # nothing is ready from the last time: what several people ask for within some seconds is made only once, and then takes less than this
+            app.look.shelf.clear()                    # nothing is ready from the last time: what several people ask for within some seconds is made only once, and then takes less than this
             queries.count, queries.spent, began = 0, 0.0, time.perf_counter()
             con.request("POST" if body else "GET", path, body, {"Cookie": cookie, "X-Netmedic": "1", "Content-Type": "application/json"})
             r = con.getresponse()

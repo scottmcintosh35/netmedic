@@ -209,6 +209,27 @@ class Pages(Look):
         self.ok("POST", "/api/map/edges/delete", {"a": "device:2", "b": "device:1"})
         self.assertNotIn("Test cable", json.dumps(self.ok("GET", "/api/map")["edges"]))
 
+    def test_what_somebody_changes_is_on_every_page_at_once(self):
+        """Pages are kept for some seconds, because several people ask for the same. Whoever has just changed something must not see how it was before."""
+        widget = {"widgets": [{"id": "w1", "kind": "inventory", "w": 4, "h": 2}]}
+        def pages():
+            return [json.dumps(x) for x in (self.ok("GET", "/api/map")["nodes"], self.ok("GET", "/api/devices?page=1&q=freshly")["devices"], self.ok("GET", "/api/search?q=freshly"))]
+        def count():
+            return json.dumps(self.ok("POST", "/api/widgets", widget)["widgets"]["w1"]["data"])
+        self.assertFalse([x for x in pages() if "Freshly added" in x])
+        before = count()
+        out = self.ok("POST", "/api/devices/import", {"csv": "name,address\nFreshly added,198.51.100.201\n", "apply": True})
+        self.assertEqual(out["added"], 1, out)
+        self.assertEqual(["Freshly added" in x for x in pages()], [True] * 3, "map, list and search")
+        self.assertNotEqual(count(), before, "the widget counts it")
+        key = next(d["id"] for d in self.ok("GET", "/api/devices")["devices"] if d["name"] == "Freshly added")
+        self.ok("POST", "/api/devices/%d" % key, {"name": "Freshly renamed", "address": "198.51.100.201"})
+        self.assertEqual(["Freshly renamed" in x for x in pages()], [True] * 3)
+        self.ok("DELETE", "/api/devices/%d" % key)
+        self.assertFalse([x for x in pages() if "Freshly" in x])
+        self.assertEqual(count(), before)
+        self.ok("POST", "/api/settings", {"site_name": "Upper town"})
+        self.assertIn("NetMedic, Upper town", pages()[0])
 
     def test_notes_about_a_device(self):
         self.add("Timo", "technician")

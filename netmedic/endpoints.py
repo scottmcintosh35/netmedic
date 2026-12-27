@@ -135,14 +135,6 @@ def _warnings(c, rest):
 
 
 def _devices(c, rest):
-    try:
-        return _device_list(c, rest)
-    finally:
-        if c.method != "GET":                              # something was changed: the list is read again
-            c.app.look.shelf.drop("inventory")
-
-
-def _device_list(c, rest):
     c.need("devices")
     store, s, may_scan, m = c.store(), settings.current(), allowed(c.who, "monitoring"), re.match(r"^/(\d{1,12})(?:/(log|state)(?:/(\d{1,12}))?)?$", rest)
 

@@ -346,11 +346,6 @@ def shown(app):
     return app.look.shelf.get(("status page",), 10, lambda: make(app))
 
 
-def changed(app):
-    app.look.shelf.drop("status page")
-    app.look.shelf.drop("status past")
-
-
 def visitor(app, links=False):
     """What everybody may read. links: this person is signed in and may open incidents."""
     d = shown(app)
