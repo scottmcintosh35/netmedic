@@ -11,7 +11,7 @@ from .reportnet import ms, nothing, reasons, recovery, times
 from .widgets import NETWORK
 from .widgetslink import agents, nics
 
-STATE = {"online": "Online", "offline": "Offline", "resting": "Off, as expected", "unknown": "Not known"}
+STATE = dict(devices.STATUS)
 SOON = 30                                              # days before the end of a certificate that a reader should know about
 
 
@@ -47,7 +47,7 @@ def all_devices(p):
     off, mine = [d for d in important if d["status"] == "offline"], [(d, watched["device:%d" % d["id"]]) for d in important if "device:%d" % d["id"] in watched]
     p.headline = "All important devices answer." if important and not off else "%s not answer." % ("1 important device does" if len(off) == 1 else "%d important devices do" % len(off)) if off else "No device is marked as important, so none is tested all the time."
     p.say("%d devices are known; %d of them are online." % (len(rows), count["online"]))
-    p.figures(("Known", str(len(rows))), ("Online", str(count["online"])), ("Offline", str(count["offline"])), ("Not known", str(count["unknown"]), "not looked for lately"), ("Important", str(len(important)), "tested all the time"))
+    p.figures(("Known", str(len(rows))), ("Online", str(count["online"])), ("Offline", str(count["offline"])), ("Not known", str(count["unknown"]), "not looked for lately"), ("Never seen", str(sum(count[k] for k in devices.UNSEEN)), "only in the list") if any(count[k] for k in devices.UNSEEN) else None, ("Important", str(len(important)), "tested all the time"))
     known = sorted([(d, t) for d, t in mine if t["uptime"] is not None], key=lambda x: (x[1]["uptime"], x[0]["name"].lower()))
     p.chart("Availability of the important devices", {"shape": "bars", "unit": "%", "max": 100, "rows": [{"name": d["name"], "value": t["uptime"], "text": times(t["outages"], "outage") if t["outages"] else ""} for d, t in known[:25]], "note": "The 25 with the lowest availability." if len(known) > 25 else None})
     for d in off[:8]:
@@ -72,7 +72,7 @@ def device(p):
     for label, k in (("Kind", "category"), ("Location", "location"), ("Department", "department"), ("Manufacturer", "maker"), ("Model", "model"), ("Operating system", "os")):
         p.fact(label, facts.get(k))
     cases = p.cases(0, "device:%d" % key)
-    p.headline = {"online": "It answers.", "offline": "It does not answer.", "resting": "It is off, as expected at this time.", "unknown": "Whether it is on is not known."}[d["status"]]
+    p.headline = {"online": "It answers.", "offline": "It does not answer.", "resting": "It is off, as expected at this time.", "unknown": "Whether it is on is not known."}.get(d["status"], "NetMedic has never seen it.")
     p.status = None if d["status"] in ("online", "offline") else "untested"
     if d["status"] == "unknown" and b["checked"]:
         p.headline = "It was seen last on %s (%s)." % (when(b["checked"]), b["checked_by"])
@@ -84,7 +84,7 @@ def device(p):
             p.status = None
     elif not b["watched"]:
         p.say("It is not tested all the time now, so nothing can be said about its availability.")
-    p.figures(("Now", STATE[d["status"]]) if d["status"] != "unknown" else None, ("Available", summaries.percent(t["uptime"])) if t and t["uptime"] is not None else None, ("Outages", str(t["outages"])) if t else None, ("Response time", ms(t["ms"]), "on average") if t and t["ms"] is not None else None, ("Data lost", amount(t["loss"], "%")) if t and t["loss"] is not None else None,
+    p.figures(("Now", STATE[d["status"]]) if d["status"] not in ("unknown",) + devices.UNSEEN else None, ("Available", summaries.percent(t["uptime"])) if t and t["uptime"] is not None else None, ("Outages", str(t["outages"])) if t else None, ("Response time", ms(t["ms"]), "on average") if t and t["ms"] is not None else None, ("Data lost", amount(t["loss"], "%")) if t and t["loss"] is not None else None,
               ("Running for", lasting(b["up"])) if b["up"] else None)
     for x in f["charts"]:
         if x["data"]["shape"] == "lines":
@@ -149,8 +149,8 @@ def inventories(p):
     states = {k: sum(d["status"] == k for d in rows) for k in STATE}
     p.headline = "%s." % times(len(rows), "device")
     alone = len(by_kind) > 1 and by_kind[0][1] > by_kind[1][1]
-    p.say("The most frequent kind is %s (%d)." % (kinds.get(by_kind[0][0], "Other"), by_kind[0][1]) if alone else "", "Whether they are on is not known now." if states["unknown"] == len(rows) else "Online now: %d." % states["online"])
-    p.figures(("Devices", str(len(rows))), ("Online", str(states["online"])), ("Offline", str(states["offline"])), ("Off as expected", str(states["resting"])) if states["resting"] else None, ("Not known", str(states["unknown"]), "not looked for lately") if states["unknown"] else None, ("Network equipment", str(sum(d["category"] in NETWORK for d in rows))), ("Locations", str(sum(bool(x[0]) for x in by_place))))
+    p.say("The most frequent kind is %s (%d)." % (kinds.get(by_kind[0][0], "Other"), by_kind[0][1]) if alone else "", "Whether they are on is not known now." if states["unknown"] + sum(states[k] for k in devices.UNSEEN) == len(rows) else "Online now: %d." % states["online"])
+    p.figures(("Devices", str(len(rows))), ("Online", str(states["online"])), ("Offline", str(states["offline"])), ("Off as expected", str(states["resting"])) if states["resting"] else None, ("Not known", str(states["unknown"]), "not looked for lately") if states["unknown"] else None, ("Never seen", str(sum(states[k] for k in devices.UNSEEN)), "only in the list") if any(states[k] for k in devices.UNSEEN) else None, ("Network equipment", str(sum(d["category"] in NETWORK for d in rows))), ("Locations", str(sum(bool(x[0]) for x in by_place))))
     p.chart("By kind", {"shape": "bars", "unit": "", "rows": [{"name": kinds.get(k, "Other"), "value": n} for k, n in by_kind[:16]]})
     if len(by_place) > 1:
         p.chart("By location", {"shape": "bars", "unit": "", "rows": [{"name": k or "No location entered", "value": n} for k, n in by_place[:16]], "note": "The 16 with the most devices." if len(by_place) > 16 else None})

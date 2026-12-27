@@ -3,13 +3,14 @@ import json
 import re
 
 from . import traps
+from .devices import UNSEEN
 from .monitoring import PERIODS
 from .ports import PERIODS as PORT_PERIODS
 from .widgets import GROUPS, RANK, off, widget, worst
 from .widgetsnet import MINUTE_TEXT
 
 DEVICES = ("device", "group", "place", "department")
-STATE = {"online": "healthy", "offline": "problem", "resting": "untested", "unknown": "untested"}
+STATE = {"online": "healthy", "offline": "problem", "resting": "untested", "unknown": "untested", "never": "untested", "inventory": "untested", "awaiting": "untested"}
 CHOICE = lambda key, label, *choices: {"key": key, "label": label, "kind": "choice", "choices": [list(c) for c in choices], "default": choices[0][0]}          # noqa: E731
 
 
@@ -35,7 +36,7 @@ def devices(r, f, o):
         return off("No device fits." if f else "The list of devices is empty.", "#/devices", "Devices")
     listed = [d for d in rows if (d["status"] == "offline" if o["show"] == "offline" else d["important"] if o["show"] == "important" else True)]
     listed.sort(key=lambda d: (RANK[STATE[d["status"]]], d["name"].lower()))
-    return {"shape": "list", "figures": [{"label": "Online", "value": count("online"), "status": "healthy"}, {"label": "Offline", "value": count("offline"), "status": "problem" if count("offline") else "untested"}, {"label": "Off as expected", "value": count("resting"), "status": "untested"}, {"label": "Not known", "value": count("unknown"), "status": "untested"}],
+    return {"shape": "list", "figures": [{"label": "Online", "value": count("online"), "status": "healthy"}, {"label": "Offline", "value": count("offline"), "status": "problem" if count("offline") else "untested"}, {"label": "Off as expected", "value": count("resting"), "status": "untested"}, {"label": "Not known", "value": count("unknown"), "status": "untested"}] + [{"label": "Never seen", "value": n, "status": "untested"} for n in [sum(map(count, UNSEEN))] if n],
             "rows": [{"status": STATE[d["status"]], "title": d["name"], "text": ", ".join(x for x in (d["location"], d["department"]) if x), "note": d["status_text"], "time": d["last"] if d["status"] == "offline" else None, "link": "#/devices/%d" % d["id"]} for d in listed[:40]], "total": len(listed),
             "good": o["show"] == "offline", "empty": "No device is offline." if o["show"] == "offline" else "No device fits.", "link": "#/devices"}
 

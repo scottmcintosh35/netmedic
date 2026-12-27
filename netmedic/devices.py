@@ -20,8 +20,10 @@ from .settings import host_name
 CATEGORIES = [("server", "Server"), ("workstation", "Workstation"), ("laptop", "Laptop"), ("printer", "Printer"), ("switch", "Switch"), ("router", "Router or firewall"), ("access_point", "Access point"), ("phone", "Phone"),
               ("ups", "UPS"), ("storage", "Storage"), ("camera", "Camera"), ("other", "Other")]
 FIELDS = ("name", "text", "category", "address", "mac", "location", "department", "notes", "important", "tell", "schedule")
-MAX_DEVICES, MAX_SCAN, FORGET = 5000, 4096, 30 * 86400     # devices found by a scan that nobody named are forgotten after 30 days
+MAX_DEVICES, MAX_SCAN, FORGET = 10000, 4096, 30 * 86400     # devices found by a scan that nobody named are forgotten after 30 days
 COLUMNS = ["name", "description", "category", "address", "mac", "location", "department", "important", "messages", "expected days", "expected from", "expected to", "notes"]
+STATUS = [("online", "Online"), ("offline", "Offline"), ("never", "Never seen"), ("inventory", "Inventory only"), ("awaiting", "Awaiting network discovery"), ("resting", "Off, as expected"), ("unknown", "Not known")]
+UNSEEN = ("never", "inventory", "awaiting")            # NetMedic has never seen these, so it does not say that they are off
 # Other programs call the columns differently. The first word is ours.
 SYNONYMS = {"description": "text", "comments": "notes", "role": "category", "type": "category", "device role": "category", "ip address": "address", "ip": "address", "primary ip": "address", "host": "address", "hostname": "address", "mac address": "mac",
             "site": "location", "tenant": "department", "messages": "tell", "expected days": "days", "expected from": "from", "expected to": "to"}
@@ -259,7 +261,7 @@ class Devices:
     def _look(self, s, now):
         """Are the devices there that nobody watches? One ping each, and what the address table knows."""
         store, table = self.monitor.store, kernel.attempt(kernel.neighbours)
-        rows = store.all("SELECT * FROM device WHERE important = 0 AND state != 'ignored' AND (address != '' OR mac IS NOT NULL OR ip IS NOT NULL)")
+        rows = store.all("SELECT * FROM device WHERE important = 0 AND state != 'ignored' AND (address != '' OR mac IS NOT NULL OR ip IS NOT NULL) AND NOT (source = 'glpi' AND last IS NULL AND checked IS NULL)")          # what was only imported is not looked for until somebody wants it
 
         def one(d):
             try:
@@ -332,25 +334,46 @@ class Devices:
 
 # --- what the pages show ---------------------------------------------------------------------------------------------------------
 
-def status(d, target, s, now):
-    """(online, offline, off as expected, or unknown; words)."""
+def status(d, target, s, now, awaited=False):
+    """(one of STATUS, words). awaited: it was imported, and the next scan may find it. A device that was never seen is not offline, unless somebody has it watched."""
     if target and target.time and not target.last["skip"]:
         st = target.state()
         if st != "untested":
             return ("offline" if st == "problem" else "online"), {"problem": "Does not answer", "attention": "Did not answer just now"}.get(st, "Answers")
     if not expected(schedule_of(d), now):
         return "resting", "Off, as expected"
-    if d["last"] and s["monitor"] and now - d["last"] < max(1500, s["device_look"] * 150):
+    if not d["last"]:
+        if d["checked"]:
+            return "never", "Looked for, but never seen"
+        if awaited:
+            return "awaiting", "Imported. A scan of the network has not found it yet"
+        if d["source"] == "glpi" or not (d["address"] or d["mac"] or d["ip"]):
+            return "inventory", "Only in the list. NetMedic does not look for it"
+        return "never", "Not looked for yet"
+    if s["monitor"] and now - d["last"] < max(1500, s["device_look"] * 150):
         return "online", "Seen a moment ago"
-    if d["last"] and d["checked"] and d["checked"] > d["last"] and now - d["checked"] < max(1500, s["device_look"] * 150):
+    if d["checked"] and d["checked"] > d["last"] and now - d["checked"] < max(1500, s["device_look"] * 150):
         return "offline", "Not seen at the last look"
-    return "unknown", "Not looked for" if not d["last"] else "Not looked for lately"
+    return "unknown", "Not looked for lately"
 
 
 def show(d, monitor, s, now):
     t = monitor.targets.get("device:%d" % d["id"])
-    st, words = status(d, t, s, now)
+    st, words = status(d, t, s, now, d["source"] == "glpi" and d["id"] in monitor.awaited())
     return dict({k: d[k] for k in ("id", "name", "text", "category", "address", "mac", "ip", "location", "department", "notes", "state", "source", "created", "first", "last")}, important=bool(d["important"]), tell=bool(d["tell"]), schedule=schedule_of(d), status=st, status_text=words, vendor=kernel.vendor(d["mac"]))
+
+
+def look_now(monitor, key, now):
+    """Somebody wants to know if a device is there. An imported one is looked for from now on. Returns the words of the result."""
+    store = monitor.store
+    d = store.one("SELECT * FROM device WHERE id = ?", key)
+    if not d:
+        raise UserError("that device no longer exists")
+    if not (d["address"] or d["mac"] or d["ip"]):
+        raise UserError("NetMedic knows neither an address nor a hardware address of it; enter one first")
+    there, words, _, ip = look(d, None, 1)
+    store.write(seen(store, d, ip, now) if there else ("UPDATE device SET checked = ? WHERE id = ?", (now, key)))
+    return words
 
 
 def scan_state(monitor, s, may_scan):
@@ -364,22 +387,48 @@ def view(monitor, s, now, may_scan):
     return {"now": now, "watching": monitor.on, "devices": rows, "categories": CATEGORIES, "columns": COLUMNS, "scan": scan_state(monitor, s, may_scan)}
 
 
+SORTS = ("name", "user", "ip", "mac", "maker", "model", "serial", "asset", "location", "department", "category", "verified", "last", "status")
+
+
+def sort_key(d, by, kinds):
+    """What a row is sorted by, or "" if that is not known."""
+    facts, other = d.get("facts") or {}, d.get("glpi") or {}
+    if by == "ip":
+        text = d["ip"] or d["address"] or other.get("ip") or ""
+        try:
+            ip = ipaddress.ip_address(text)
+            return (ip.version, int(ip), "")
+        except ValueError:
+            return (9, 0, text.lower()) if text else ""
+    if by == "last":
+        return d["last"]
+    if by == "verified":
+        return {"yes": 0, "review": 1}.get(d.get("verified"), 2)
+    if by == "status":
+        return [k for k, _ in STATUS].index(d["status"])
+    v = kinds.get(d["category"], "") if by == "category" else (d["mac"] or other.get("mac")) if by == "mac" else facts.get(by) if by in ("user", "maker", "model", "serial", "asset") else d[by]
+    return [int(x) if x.isdigit() else x for x in re.split(r"([0-9]+)", v.lower())] if v else ""          # PC-9 before PC-10; the parts take turns, so a number is only compared with a number
+
+
 def narrow(out, get, most=100):
     """One page of the list, narrowed by what somebody looks for. The numbers above it are about all devices. get: gives the values of the address."""
     rows, kinds, show_ = out["devices"], dict(CATEGORIES), get("show")
-    if show_ not in ("", "new", "ignored") or get("status") not in ("", "important", "online", "offline", "resting", "unknown") or get("category") not in [""] + list(kinds):
+    if show_ not in ("", "new", "ignored") or get("status") not in ["", "important"] + [k for k, _ in STATUS] or get("category") not in [""] + list(kinds) or get("sort") not in ("",) + SORTS or get("verified") not in ("", "yes", "no", "review"):
         raise UserError("bad request")
     by = {k: [d for d in rows if d["state"] == k] for k in ("known", "new", "ignored")}
     pool, words = by[show_ or "known"], get("q").lower().split()[:10]
-    text = lambda d: " ".join(str(x) for x in [d[k] or "" for k in ("name", "text", "address", "ip", "mac", "vendor", "location", "department", "notes")] + [kinds.get(d["category"], "")] + list((d.get("facts") or {}).values())).lower()          # noqa: E731
+    text = lambda d: " ".join(str(x) for x in [d[k] or "" for k in ("name", "text", "address", "ip", "mac", "vendor", "location", "department", "notes")] + [kinds.get(d["category"], "")] + list((d.get("facts") or {}).values()) + list((d.get("glpi") or {}).values())[1:]).lower()          # noqa: E731
     fit = [d for d in pool if (not get("category") or d["category"] == get("category")) and (not get("status") or (d["important"] if get("status") == "important" else d["status"] == get("status"))) and
-           (not get("location") or d["location"] == get("location")) and (not get("department") or d["department"] == get("department"))]
+           (not get("verified") or d.get("verified", "no") == get("verified")) and (not get("location") or d["location"] == get("location")) and (not get("department") or d["department"] == get("department"))]
     fit = [d for d in fit for t in [text(d)] if all(w in t for w in words)] if words else fit
+    if get("sort"):                                        # what is not known comes last in both directions
+        known = [d for d in fit if sort_key(d, get("sort"), kinds) not in ("", None)]
+        fit = sorted(known, key=lambda d: sort_key(d, get("sort"), kinds), reverse=get("order") == "down") + [d for d in fit if sort_key(d, get("sort"), kinds) in ("", None)]
     pages = max(1, (len(fit) + most - 1) // most)
     page = min(pages - 1, max(0, int(get("page")) if get("page").isdigit() and len(get("page")) < 7 else 0))
     named = lambda f: sorted({d[f] for d in by["known"] if d[f]}, key=str.lower)          # noqa: E731
     return dict(out, devices=fit[page * most:(page + 1) * most], fit=len(fit), pool=len(pool), page=page, pages=pages, locations=named("location"), departments=named("department"),
-                counts={"known": len(by["known"]), "new": len(by["new"]), "ignored": len(by["ignored"]), "online": sum(d["status"] == "online" for d in by["known"]), "offline": sum(d["status"] == "offline" for d in by["known"])})
+                counts={"known": len(by["known"]), "new": len(by["new"]), "ignored": len(by["ignored"]), "online": sum(d["status"] == "online" for d in by["known"]), "offline": sum(d["status"] == "offline" for d in by["known"]), "unseen": sum(d["status"] in UNSEEN for d in by["known"])}, statuses=STATUS)
 
 
 def brief(store):
