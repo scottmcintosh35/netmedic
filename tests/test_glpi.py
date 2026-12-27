@@ -1265,8 +1265,8 @@ class Backups(Installation):
         self.assertEqual(self.facts(), before, "the next synchronization knows the rest")
 
     def test_imported_devices_there_and_back(self):
-        page = glpi_import.page(self.links, True, time.time())
-        glpi_import.apply(self.links, "ada", {"refs": "all", "groups": None, "stamp": page["stamp"]}, time.time())
+        seen = glpi_import.preview(self.links, True, {"groups": glpi_import.USUAL, "refs": [], "network": False}, time.time())
+        glpi_import.apply(self.links, "ada", {"assets": {r["ref"]: r["mark"] for r in seen["rows"]}}, time.time())
         rows = lambda: self.monitor.store.all("SELECT id, name, category, mac, source, state, created, last FROM device ORDER BY id")          # noqa: E731
         before, joined, name = rows(), unify.linked(self.links, "glpi")[0], self.app.backups.make()
         self.assertEqual(len(before), 6)

@@ -7,6 +7,7 @@ source counts more for which field. What somebody has entered in NetMedic by han
 Every value that was taken over is written down with the one before it, so that it can be undone. Nothing here deletes a device
 or touches its address, its hardware address, or anything that was measured.
 """
+import functools
 import hashlib
 import json
 import re
@@ -104,6 +105,7 @@ class Book:
         self.rows, self.born = self.devices.all, links.born()
         self.linked = {ref: d for ref, d in joined.items() if d in self.rows}          # also those whose asset is not read any more
         self.joined = {ref: d for ref, d in self.linked.items() if ref in self.assets}
+        self.hidden = {ref for ref, d in joined.items() if d not in self.rows and d in self.born}          # somebody wants to see nothing of its device
         self.ref_of = {d: ref for ref, d in self.joined.items()}
         mine = lambda table: [r for r in db.all("SELECT * FROM " + table) if self.born.get(r["device"]) == r["born"]]
         self.facts, self.ignored = {}, {}
@@ -224,8 +226,13 @@ class Book:
     def open(self):
         """[{"device", "ref", "text", "conflict"}]: pairs that somebody should look at."""
         if self._open is None:
-            self._open = [x for x in matching.match(self.found, self.devices, self.linked, self.refused)[1]]
+            self._clear, self._open = matching.match(self.found, self.devices, self.linked, self.refused)
         return self._open
+
+    def clear(self):
+        """{ref: (device, how)}: pairs that clearly belong together, and that the next synchronization would join."""
+        self.open()
+        return {ref: x for ref, x in self._clear.items() if ref not in self.hidden}
 
     def late(self, d):
         return not d["last"] or d["last"] < self.now - self.s["silent"] * 86400
@@ -315,8 +322,8 @@ def automatic(links, now, only=None):
         if only is not None and device != only:
             continue
         if x.set["auto"] != "off":
-            rows = book.plan(device, x.set["auto"])        # a found device that waits for a preview stays where it is
-            done = put(book, device, [r for r in rows if r["field"] != "state" or only is not None or not x.set["preview"]], batch, "NetMedic", now)
+            rows = book.plan(device, x.set["auto"])        # with "state": a found device that clearly is an asset becomes a known one, if the settings want that
+            done = put(book, device, rows, batch, "NetMedic", now)
             n, at = n + len(done), at + bool(done)
         theirs = values(book.assets[ref], x.set)
         same_ = [f for f, r in book.facts.get(device, {}).items() if r["source"] == "glpi" and r["synced"] != now and theirs.get(f) == r["value"]]
@@ -340,6 +347,15 @@ def _wish(book, body):
     return body["mode"], fields, [k for k in dict.fromkeys(which) if k in book.ref_of]
 
 
+def alone(do):
+    """For whatever decides which device is which asset: one after the other, and never in the middle of a synchronization or an import."""
+    @functools.wraps(do)
+    def f(links, *args, **more):
+        with links.services["glpi"].deciding:
+            return do(links, *args, **more)
+    return f
+
+
 def preview(links, body, people, now):
     """What would change, before anything does: (for the page, and for apply())."""
     book = Book(links, now)
@@ -355,6 +371,7 @@ def preview(links, body, people, now):
     return {"now": now, "rows": rows, "devices": len(plans), "values": sum(len(p) for _, p in plans), "asked": len(which), "fields": sorted(fields_.items(), key=lambda x: -x[1]), "stamp": stamp}, (book, plans, mode)
 
 
+@alone
 def apply(links, who, body, now):
     """Carry out what the preview has shown, and only that."""
     out, (book, plans, mode) = preview(links, {k: v for k, v in body.items() if k != "stamp"} if isinstance(body, dict) else body, True, now)
@@ -369,10 +386,13 @@ def apply(links, who, body, now):
     return {"values": n, "devices": at, "batch": batch if n else None, "left": out["values"] - n}
 
 
+@alone
 def undo(links, who, body, now):
     """Give devices back what they had before. body: {"batch": …} or {"ids": […]}. What was changed again since then stays."""
     db, store = links.db, links.monitor.store
     if isinstance(body, dict) and set(body) == {"batch"} and isinstance(body["batch"], str):
+        if (links.services["glpi"].importing or {"running": False})["running"] and links.services["glpi"].importing["id"] == body["batch"]:
+            raise UserError("this import is still running; wait until it is done")
         rows = db.all("SELECT * FROM enrich WHERE batch = ? AND undone IS NULL ORDER BY id DESC", body["batch"])
     elif isinstance(body, dict) and set(body) == {"ids"} and isinstance(body["ids"], list) and 0 < len(body["ids"]) <= 1000 and all(isinstance(i, int) and not isinstance(i, bool) for i in body["ids"]):
         rows = [r for i in sorted(set(body["ids"]), reverse=True) for r in db.all("SELECT * FROM enrich WHERE id = ? AND undone IS NULL", i)]
@@ -416,6 +436,7 @@ def undo(links, who, body, now):
     return {"values": n, "kept": kept[:20], "more": max(0, len(kept) - 20)}
 
 
+@alone
 def ignore(links, who, body, now):
     """A difference is all right as it is, until one of the sides changes. Or, with "ref", this pair does not belong together."""
     book = Book(links, now)
@@ -437,6 +458,7 @@ def ignore(links, who, body, now):
     links.audit("data", ("Difference to GLPI left as it is" if "ref" not in body else "Does not belong to an asset of GLPI") if body["on"] else "Difference to GLPI is shown again", who, "%s, %s" % (d["name"], LABEL.get(field) or body.get("ref")))
 
 
+@alone
 def associate(links, who, body, now):
     """Somebody says which asset a device is. device None: the asset belongs to no device."""
     if not isinstance(body, dict) or set(body) != {"ref", "device"}:

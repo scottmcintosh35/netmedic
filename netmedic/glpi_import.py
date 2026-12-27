@@ -11,8 +11,9 @@ import hashlib
 import json
 import re
 import secrets
+import time
 
-from . import devices, inventory, matching, unify
+from . import devices, inventory, journal, matching, unify
 from .core import UserError
 
 GROUPS = [("computer", "Computers"), ("server", "Servers"), ("laptop", "Laptops"), ("printer", "Printers"), ("switch", "Switches"), ("router", "Routers"), ("firewall", "Firewalls"), ("access_point", "Wireless access points"), ("phone", "VoIP phones"),
@@ -26,9 +27,10 @@ RACK = re.compile(r"server|rack.?mount|blade|hypervisor", re.I)
 MOBILE = re.compile(r"smart.?phone|mobile|cell(?:ular| ?phone)|iphone|android|\bgsm\b", re.I)
 CONNECTED = re.compile(r"network|\bip\b|camera|cctv|\bnvr\b|\bups\b|\bpdu\b|\bnas\b|storage|access.?point|wireless|wi-?fi|router|switch|server|gateway|voip|print|scanner|copier|controller|time clock|badge", re.I)
 DO = [("new", "Can be imported"), ("adopt", "Found by a scan, waits for a name"), ("ask", "To review"), ("double", "Twice in GLPI"), ("imported", "Imported"), ("matched", "Matched with a device"), ("skip", "Skipped")]
-WHY = {"refused": "Somebody has said that it belongs to no device", "removed": "It was imported before, and removed or undone here", "bare": "It has no name, serial number, asset tag or hardware address", "plain": "Nothing says that it has a network connection", "group": "This category is not chosen in the settings"}
+WHY = {"refused": "Somebody has said that it belongs to no device", "removed": "It was imported before, and removed or undone here", "bare": "It has no name, serial number, asset tag or hardware address", "plain": "Nothing says that it has a network connection", "group": "This category is not chosen in the settings",
+       "network": "GLPI knows neither a hardware address nor an IP address, and the settings ask for one", "hidden": "Its device is ignored here"}
 KEPT = "used since then"
-PAGE, CHUNK = 50, 400
+PAGE, CHUNK, MOST = 50, 400, 20000                       # rows of a page; assets that are written in one step; assets in one request
 
 
 def group_of(a):
@@ -110,46 +112,97 @@ def another(d, a, book, entry):
 
 def plan(book):
     """{ref: {"group", "do", "why", "device"}} of every asset; "do" is one of DO."""
-    out, asked, twins, gone, chosen = {}, {}, doubles(book.found), removed(book), set(book.s["groups"])
+    out, asked, twice, gone, chosen, clear = {}, {}, doubles(book.found), removed(book), set(book.s["groups"]), book.clear()
     refused = {ref for d, ref in book.refused if d is None}
     for x in book.open():
         if not another(book.rows[x["device"]], book.assets[x["ref"]], book, x):
             asked.setdefault(x["ref"], []).append(x)
     for ref, a in book.assets.items():
-        group, device = group_of(a), book.joined.get(ref)
+        group, device = group_of(a), book.joined.get(ref) or clear.get(ref, (None,))[0]          # the second: the next synchronization joins them
         if device:
             d = book.rows[device]
             row = {"do": "adopt" if d["state"] == "new" else "imported" if d["source"] == "glpi" else "matched", "why": "", "device": device}
         elif ref in refused:
             row = {"do": "skip", "why": "refused"}
+        elif ref in book.hidden:
+            row = {"do": "skip", "why": "hidden"}
         elif ref in gone:
             row = {"do": "skip", "why": "removed"}
         elif ref in asked:
             x = asked[ref][0]
             row = {"do": "ask", "why": "%s: %s" % (book.rows[x["device"]]["name"], x["text"]), "device": x["device"]}
-        elif ref in twins:
-            other, words = twins[ref]
+        elif ref in twice:
+            other, words = twice[ref]
             row = {"do": "double", "why": "%s has %s" % (called(book.assets[other]), words), "other": other}
         elif not (a["host"] or a["serial"] or a["asset"] or any(n["mac"] for n in a["nics"])):
             row = {"do": "skip", "why": "bare"}
         elif group not in chosen:
             row = {"do": "skip", "why": "plain" if group == "plain" else "group"}
+        elif book.s["network"] and not wired(a):
+            row = {"do": "skip", "why": "network"}
         else:
             row = {"do": "new", "why": ""}
         out[ref] = dict({"device": None}, group=group, **row)
     return out
 
 
-def ready(book, rows):
-    """The assets that are imported without a question, and a stamp of exactly this selection."""
-    refs = sorted(ref for ref, r in rows.items() if r["do"] in ("new", "adopt"))
-    stamp = hashlib.sha256(json.dumps([[ref, rows[ref]["do"], rows[ref]["group"], book.assets[ref]["host"]] for ref in refs]).encode()).hexdigest()[:24]
-    return refs, stamp
+def ready(rows):
+    """The assets that are imported without a question."""
+    return sorted(ref for ref, r in rows.items() if r["do"] in ("new", "adopt"))
+
+
+def wired(a):
+    """Does GLPI know anything about its network?"""
+    return any(n["mac"] or n["ips"] for n in a["nics"])
+
+
+# --- is it still what somebody has seen? ------------------------------------------------------------------------------------------
+# A preview gives every asset a mark of its own: what would happen to it, and by which signs one recognizes the machine. When somebody
+# confirms, each asset is compared with its own mark. Whatever else has changed in the meantime does not matter.
+
+short = lambda x: hashlib.sha256(x.encode()).hexdigest()[:8]          # noqa: E731
+MARK = re.compile(r"^(new|adopt|ask|double|imported|matched|skip):(\d{1,18}):([0-9a-f]{8}):([0-9a-f]{8}):([a-z_]{1,20}):((?:[0-9a-f]{8}(?:,[0-9a-f]{8}){0,3})?)$")
+
+
+def mark(book, ref, r):
+    a = book.assets[ref]
+    return ":".join((r["do"], str(r["device"] or 0), short(a["host"]), short(matching.serial(a["serial"])), r["group"], ",".join(short(m) for m in sorted(book.found.own.get(ref, ()))[:4])))
+
+
+def twins(book, ref):
+    """All assets that seem to be the same machine as this one."""
+    found, a = book.found, book.assets[ref]
+    out = set(found.serials.get(matching.serial(a["serial"]), ())).union(*(found.hard[m] for m in found.own.get(ref, ()) if len(found.hard[m]) <= 50), *(found.names.get(n, ()) for n, _ in found.hosts(a) if matching.telling(n)))
+    mine = matching.serial(a["serial"])
+    return {o for o in out if o != ref and (not mine or not matching.serial(book.assets[o]["serial"]) or matching.serial(book.assets[o]["serial"]) == mine)}
+
+
+def judge(book, rows, ref, seen):
+    """(outcome, why) if this asset is not imported now, or None. seen: its mark in the preview."""
+    if ref not in rows:
+        return "skipped", "GLPI no longer has it, or the settings leave it out"
+    r, a, (do, device, host, serial, group, macs) = rows[ref], book.assets[ref], MARK.match(seen).groups()
+    name = book.rows[r["device"]]["name"] if r["device"] else ""
+    if r["do"] in ("imported", "matched"):
+        return "matched", "It belongs to a device already: %s" % name
+    if r["do"] == "adopt" and (do != "adopt" or int(device) != r["device"]):
+        return "matched", "A scan has found it in the meantime: %s" % name
+    if r["do"] == "double":
+        there = next((o for o in sorted(twins(book, ref)) if o in book.joined), None)
+        if there or do != "double":
+            return "duplicate", "The same machine is a device already: %s" % called(book.assets[there]) if there else "It is there twice now: %s" % r["why"]
+    if r["do"] == "ask" and (do != "ask" or int(device) != r["device"]):
+        return "skipped", "It needs a decision now: %s" % r["why"]
+    if r["do"] == "skip" and do != "skip":
+        return "skipped", WHY[r["why"]]
+    new = [short(m) for m in book.found.own.get(ref, ())]
+    changed = [w for w, x in (("name", host != short(a["host"])), ("serial number", serial != short(matching.serial(a["serial"]))), ("category", group != r["group"]), ("hardware address", macs and not set(macs.split(",")) & set(new))) if x]
+    return ("skipped", "It has changed in GLPI since the preview: %s" % ", ".join(changed)) if changed else None
 
 
 def tally(book, rows):
     """The numbers of the page for each category, and why assets were skipped."""
-    keys = ("total", "imported", "matched", "missing", "ready", "review", "no_network", "duplicates", "conflicts", "never", "skipped")
+    keys = ("total", "imported", "matched", "missing", "ready", "ready_network", "review", "no_network", "duplicates", "conflicts", "never", "skipped")
     count = {k: dict.fromkeys(keys, 0) for k, _ in GROUPS}
     clash = {ref for _, ref, _ in book.sort()["conflict"]}
     reasons = {}
@@ -160,11 +213,12 @@ def tally(book, rows):
         c["matched"] += r["do"] == "matched"
         c["missing"] += r["do"] not in ("imported", "matched")          # one that waits under New is not among the known devices either
         c["ready"] += r["do"] in ("new", "adopt")
+        c["ready_network"] += r["do"] in ("new", "adopt") and wired(a)
         c["review"] += r["do"] == "ask"
         c["skipped"] += r["do"] == "skip"
         c["duplicates"] += r["do"] == "double"
         c["conflicts"] += ref in clash
-        c["no_network"] += not any(n["mac"] or n["ips"] for n in a["nics"])
+        c["no_network"] += not wired(a)
         c["never"] += bool(d) and d["last"] is None
         if r["do"] == "skip":
             reasons[r["why"]] = reasons.get(r["why"], 0) + 1
@@ -178,7 +232,6 @@ def page(links, people, now, q="", group="", do="", number=0):
         raise UserError("bad request")
     book = inventory.Book(links, now)
     rows = plan(book)
-    refs, stamp = ready(book, rows)
     groups, total, reasons = tally(book, rows)
     q, s, info = (q or "").strip().lower()[:200], book.s, book.x.state()
     fit = [ref for ref, r in rows.items() if (not group or r["group"] == group) and (not do or r["do"] == do or do == "ready" and r["do"] in ("new", "adopt"))]
@@ -186,11 +239,28 @@ def page(links, people, now, q="", group="", do="", number=0):
         text = lambda a: " ".join([a[k] for k in ("host", "serial", "asset", "maker", "model", "type", "location", "department", "entity")] + ([a["user"], a["name"]] if people else []) + [n["mac"] + " " + " ".join(n["ips"]) for n in a["nics"]]).lower()          # noqa: E731
         fit = [ref for ref in fit if q in text(book.assets[ref])]
     fit.sort(key=lambda ref: (called(book.assets[ref]).lower(), ref))
-    kinds, words = dict(devices.CATEGORIES), dict(DO)
-    shown = [dict(inventory.plain(book.assets[ref], people), name=book.assets[ref]["name"] if people else called(book.assets[ref]), network=network(book.assets[ref]), link=book.x.link(ref), do=rows[ref]["do"], text=words[rows[ref]["do"]], why=WHY.get(rows[ref]["why"], rows[ref]["why"]), group=dict(GROUPS)[rows[ref]["group"]], category=kinds[category_of(book.assets[ref], rows[ref]["group"])],
-                  device={"id": rows[ref]["device"], "name": book.rows[rows[ref]["device"]]["name"]} if rows[ref]["device"] else None, other=rows[ref].get("other")) for ref in fit[number * PAGE:(number + 1) * PAGE]]
-    return {"now": now, "state": info, "groups": groups, "total": total, "reasons": reasons, "rows": shown, "fit": len(fit), "page": number, "pages": (len(fit) + PAGE - 1) // PAGE, "ready": len(refs), "stamp": stamp, "kinds": DO, "room": max(0, devices.MAX_DEVICES - links.monitor.store.one("SELECT count(*) AS n FROM device")["n"]),
-            "settings": {k: s[k] for k in ("bring", "preview", "associate", "groups")}, "totals": totals(info["info"])}
+    some = [line(book, rows, ref, people) for ref in fit[number * PAGE:(number + 1) * PAGE]]
+    return {"now": now, "state": info, "groups": groups, "total": total, "reasons": reasons, "rows": some, "fit": len(fit), "page": number, "pages": (len(fit) + PAGE - 1) // PAGE, "ready": len(ready(rows)), "kinds": DO, "room": max(0, devices.MAX_DEVICES - links.monitor.store.one("SELECT count(*) AS n FROM device")["n"]),
+            "settings": {k: s[k] for k in ("bring", "preview", "associate", "groups", "network")}, "totals": totals(info["info"]), "run": shown(book.x.importing) if (book.x.importing or {}).get("running") else None}
+
+
+def line(book, rows, ref, people):
+    """One asset for the page."""
+    a, r = book.assets[ref], rows[ref]
+    return dict(inventory.plain(a, people), name=a["name"] if people else called(a), network=network(a), link=book.x.link(ref), do=r["do"], text=dict(DO)[r["do"]], why=WHY.get(r["why"], r["why"]), group=dict(GROUPS)[r["group"]], category=dict(devices.CATEGORIES)[category_of(a, r["group"])],
+                device={"id": r["device"], "name": book.rows[r["device"]]["name"]} if r["device"] else None, other=r.get("other"))
+
+
+def preview(links, people, body, now):
+    """What would happen to these assets, each with its mark. body: {"groups": all that is clear in these categories, "refs": and these, "network": of the categories only what has network information}. Nothing is changed."""
+    if not isinstance(body, dict) or set(body) != {"groups", "refs", "network"} or not all(isinstance(body[k], list) and all(isinstance(x, str) for x in body[k]) for k in ("groups", "refs")) or not isinstance(body["network"], bool) or set(body["groups"]) - set(dict(GROUPS)) or len(body["refs"]) > MOST:
+        raise UserError("bad request")
+    book = inventory.Book(links, now)
+    rows = plan(book)
+    refs = {r for r in ready(rows) if rows[r]["group"] in body["groups"] and (not body["network"] or wired(book.assets[r]))} | {r for r in body["refs"] if r in rows}
+    keep = ("ref", "name", "maker", "model", "location", "category", "group", "network", "do", "text", "why", "device")
+    out = [dict({k: v for k, v in line(book, rows, ref, people).items() if k in keep}, mark=mark(book, ref, rows[ref]), free=rows[ref]["do"] not in ("imported", "matched")) for ref in sorted(refs, key=lambda ref: (called(book.assets[ref]).lower(), ref))]
+    return {"now": now, "rows": out, "gone": [r for r in dict.fromkeys(body["refs"]) if r not in rows], "room": max(0, devices.MAX_DEVICES - links.monitor.store.one("SELECT count(*) AS n FROM device")["n"])}
 
 
 def network(a):
@@ -207,69 +277,149 @@ def totals(info):
 
 # --- doing it --------------------------------------------------------------------------------------------------------------------
 
-def bring(links, book, rows, refs, who, now):
-    """Enter these assets in the list of devices, many in one step. Returns (batch, how many)."""
-    store, db, s, batch, n = links.monitor.store, links.db, book.s, secrets.token_hex(6), 0
-    adopt, fresh = [r for r in refs if rows[r]["do"] == "adopt"], [r for r in refs if rows[r]["do"] != "adopt"]
+def join(links, book, now):
+    """What a scan has found and clearly is one of the assets belongs to it from now on, as after a synchronization. Then nobody enters it a second time. Returns the list as it is then."""
+    clear = {ref: x for ref, x in book.clear().items() if x[0] in book.born}
+    if not clear:
+        return book
+    for ref, (device, how) in clear.items():
+        links.db.link("glpi", ref, device, book.born[device], how, now)
+    return inventory.Book(links, now)
+
+
+def part(links, marks, batch, who, now):
+    """Import a few assets, each after a last look at it. marks: {ref: mark}. Returns [(ref, name, outcome, why)].
+    While this runs, no synchronization joins anything and no scan enters a device, so what is true at the look is still true at the writing."""
+    store, db, out, fresh, adopt = links.monitor.store, links.db, [], [], []
+    with links.services["glpi"].deciding, store.lock:
+        book = join(links, inventory.Book(links, now), now)
+        rows, s, taken = plan(book), book.s, set()
+        room = devices.MAX_DEVICES - store.one("SELECT count(*) AS n FROM device")["n"]
+        for ref, seen in marks.items():
+            no = judge(book, rows, ref, seen)
+            if not no and rows[ref]["do"] == "double":
+                other = next((o for o in sorted(twins(book, ref)) if o in taken), None)
+                no = ("duplicate", "The same machine was imported just now: %s" % called(book.assets[other])) if other else None
+            if not no and rows[ref]["do"] != "adopt" and len(fresh) >= room:
+                no = ("skipped", "The list of devices is full")
+            if no:
+                if rows.get(ref, {}).get("do") == "adopt" and s["bring"] != "update" and s["auto"] != "off":
+                    known(book, ref, batch, who, now)
+                out.append((ref, called(book.assets[ref]) if ref in book.assets else ref.replace(":", " ")) + no)
+                continue
+            taken.add(ref)
+            (adopt if rows[ref]["do"] == "adopt" else fresh).append(ref)
+        enter(links, book, rows, fresh, batch, who, now)
+        out += [(ref, called(book.assets[ref]), "imported", "") for ref in fresh]
+        for ref in adopt:
+            out.append((ref, called(book.assets[ref])) + (("imported", "") if known(book, ref, batch, who, now) else ("skipped", "Somebody has changed its device just now")))
+    return out
+
+
+def known(book, ref, batch, who, now):
+    """A device that a scan has found, and that clearly is this asset, gets its name and what is missing, and leaves New."""
+    device, s = book.joined[ref], book.s
+    rows = [dict(r) for r in book.compare(book.rows[device], book.assets[ref]) if r["field"] == "state" and r["state"] != "ignored" or r["state"] == "missing" and r["field"] in s["fields"]]
+    return any(r["field"] == "state" for r in inventory.put(book, device, rows, batch, who, now))
+
+
+def enter(links, book, rows, refs, batch, who, now):
+    """Write these assets into the list of devices, in one step. Somebody holds the lock of the list."""
+    store, db, s = links.monitor.store, links.db, book.s
     fields = ("id", "name", "text", "category", "address", "mac", "location", "department", "notes", "important", "tell", "state", "source", "created")
-    for at in range(0, len(fresh), CHUNK):
-        with store.lock:                                   # nobody else enters a device while the numbers are given out
-            top, used = store.one("SELECT max(id) AS n FROM device")["n"] or 0, {d["mac"] for d in store.all("SELECT mac FROM device WHERE mac IS NOT NULL")}
-            room = devices.MAX_DEVICES - store.one("SELECT count(*) AS n FROM device")["n"]
-            first, then = [], []
-            for ref in fresh[at:at + CHUNK][:max(0, room)]:
-                a, top = book.assets[ref], top + 1
-                own = sorted(m for m in book.found.own.get(ref, ()) if len(book.found.hard[m]) == 1 and m not in used)
-                mac = own[0] if len(own) == 1 and s["associate"] else None          # of several nobody knows which one is in use; the next scan tells
-                used.add(mac)
-                theirs = {k: v for k, v in inventory.values(a, s).items() if k in s["fields"]}
-                theirs["category"] = category_of(a, rows[ref]["group"]) if "category" in s["fields"] else "other"
-                d = dict.fromkeys(fields, "")
-                d.update({k: v[:inventory.CORE[k]] for k, v in theirs.items() if k in inventory.CORE}, id=top, name=called(a)[:60], mac=mac, important=0, tell=1, state="known", source="glpi", created=now)
-                first.append(("INSERT INTO device (%s) VALUES (%s)" % (", ".join(fields), ", ".join("?" * len(fields))), [d[f] for f in fields]))
-                then += [("DELETE FROM link WHERE service = 'glpi' AND (ref = ? OR device = ?)", (ref, top)), ("INSERT INTO link VALUES ('glpi', ?, ?, ?, 'import', ?)", (ref, top, now, now)), ("DELETE FROM fact WHERE device = ?", (top,)), ("DELETE FROM ignored WHERE device = ?", (top,)),
-                         ("INSERT INTO enrich (batch, time, who, device, born, name, field, before, fact, after, source, ref) VALUES (?, ?, ?, ?, ?, ?, 'import', '', ?, ?, 'glpi', ?)", (batch, now, who, top, now, d["name"], json.dumps(dict(d, text="")), "From GLPI", ref))]          # a description may name a person, and is only kept where the others are
-                then += [("INSERT INTO fact (device, born, field, value, source, ref, time, synced, who) VALUES (?, ?, ?, ?, 'glpi', ?, ?, ?, ?)", (top, now, k, d[k] if k in inventory.CORE else v, ref, now, now, who)) for k, v in theirs.items() if v and not (k == "category" and v == "other")]
-            if not first:
-                break
-            store.write(*first)
+    top, used, first, then, ids = store.one("SELECT max(id) AS n FROM device")["n"] or 0, {d["mac"] for d in store.all("SELECT mac FROM device WHERE mac IS NOT NULL")}, [], [], []
+    for ref in refs:
+        a, top = book.assets[ref], top + 1
+        own = sorted(m for m in book.found.own.get(ref, ()) if len(book.found.hard[m]) == 1 and m not in used)
+        mac = own[0] if len(own) == 1 and s["associate"] else None          # of several nobody knows which one is in use; the next scan tells
+        used.add(mac)
+        theirs = {k: v for k, v in inventory.values(a, s).items() if k in s["fields"]}
+        theirs["category"] = category_of(a, rows[ref]["group"]) if "category" in s["fields"] else "other"
+        d = dict.fromkeys(fields, "")
+        d.update({k: v[:inventory.CORE[k]] for k, v in theirs.items() if k in inventory.CORE}, id=top, name=called(a)[:60], mac=mac, important=0, tell=1, state="known", source="glpi", created=now)
+        ids.append(top)
+        first.append(("INSERT INTO device (%s) VALUES (%s)" % (", ".join(fields), ", ".join("?" * len(fields))), [d[f] for f in fields]))
+        then += [("DELETE FROM link WHERE service = 'glpi' AND (ref = ? OR device = ?)", (ref, top)), ("INSERT INTO link VALUES ('glpi', ?, ?, ?, 'import', ?)", (ref, top, now, now)), ("DELETE FROM fact WHERE device = ?", (top,)), ("DELETE FROM ignored WHERE device = ?", (top,)),
+                 ("INSERT INTO enrich (batch, time, who, device, born, name, field, before, fact, after, source, ref) VALUES (?, ?, ?, ?, ?, ?, 'import', '', ?, ?, 'glpi', ?)", (batch, now, who, top, now, d["name"], json.dumps(dict(d, text="")), "From GLPI", ref))]          # a description may name a person, and is only kept where the others are
+        then += [("INSERT INTO fact (device, born, field, value, source, ref, time, synced, who) VALUES (?, ?, ?, ?, 'glpi', ?, ?, ?, ?)", (top, now, k, d[k] if k in inventory.CORE else v, ref, now, now, who)) for k, v in theirs.items() if v and not (k == "category" and v == "other")]
+    if first:
+        store.write(*first)
+        try:
             db.write(*then)
-            n += len(first)
-    for ref in adopt:
-        device = book.joined[ref]
-        n += any(r["field"] == "state" for r in inventory.put(book, device, [dict(r) for r in book.compare(book.rows[device], book.assets[ref]) if r["field"] == "state" or r["state"] == "missing" and r["field"] in s["fields"]], batch, who, now))
-    if n:
-        inventory.note(links, who, "Devices imported from GLPI", "%d device%s" % (n, "" if n == 1 else "s"))
+        except Exception:                                  # a device without its asset would be imported again
+            store.write(*[("DELETE FROM device WHERE id = ? AND source = 'glpi'", (k,)) for k in ids])
+            raise
+
+
+OUTCOMES = ("imported", "matched", "skipped", "duplicate", "failed")
+LISTED = 500                                               # so many assets that were not imported are named one by one
+
+
+def begin(links, who, body, now):
+    """Somebody has confirmed a preview. body: {"assets": {ref: mark}}. Returns the state of the import, which work() goes on with."""
+    marks = body.get("assets") if isinstance(body, dict) and set(body) == {"assets"} else None
+    if not isinstance(marks, dict) or not marks:
+        raise UserError("choose at least one asset. If NetMedic was updated just now, load this page again")
+    if len(marks) > MOST or any(len(r) > 200 or not isinstance(m, str) or not MARK.match(m) for r, m in marks.items()):
+        raise UserError("bad request")
+    g = links.services["glpi"]
+    with g.deciding:
+        if g.importing and g.importing["running"]:
+            raise UserError("an import is running already; wait until it is done")
+        g.importing = dict({k: 0 for k in OUTCOMES}, id=secrets.token_hex(6), who=who, started=now, ended=None, running=True, total=len(marks), done=0, batch=None, reasons={}, rows=[])
+        return g.importing, marks
+
+
+def work(links, x, marks, now):
+    """The import itself, a part after the other. Between two parts others get their turn. Never raises."""
+    refs, bad = list(marks), 0
+    try:
+        for at in range(0, len(refs), CHUNK):
+            some, why = refs[at:at + CHUNK], "NetMedic was stopped before it got to it" if links.monitor.stopping else "It went wrong before that already" if bad > 1 else ""
+            if not why:
+                try:
+                    out = part(links, {r: marks[r] for r in some}, x["id"], x["who"], now)
+                except UserError as e:
+                    why, bad = str(e), bad + 1
+                except Exception as e:
+                    journal.trouble("GLPI import")
+                    why, bad = "Internal error: %s" % type(e).__name__, bad + 1
+            for ref, name, outcome, text in [(r, r.replace(":", " "), "failed", why) for r in some] if why else out:
+                x[outcome] += 1
+                if outcome != "imported":
+                    kind = (outcome, text.split(":")[0])
+                    x["reasons"][kind] = x["reasons"].get(kind, 0) + 1
+                    if len(x["rows"]) < LISTED:
+                        x["rows"].append({"ref": ref, "name": name, "outcome": outcome, "why": text})
+            x["done"] = at + len(some)
+            time.sleep(0.005)                              # whoever waits for the lock gets it now
+        if links.db.one("SELECT 1 AS x FROM enrich WHERE batch = ?", x["id"]):
+            x["batch"] = x["id"]
+        inventory.note(links, x["who"], "Devices imported from GLPI", "%d device%s; %s" % (x["imported"], "" if x["imported"] == 1 else "s", ", ".join("%d %s" % (x[k], k) for k in OUTCOMES[1:])))
+    except Exception:
+        journal.trouble("GLPI import")
+    finally:
         links.changed()
-    return batch if n else None, n
+        x.update(running=False, ended=time.time())
+
+
+def shown(x):
+    """The state of an import, for the page."""
+    return dict(x, reasons=[[k, text, n] for (k, text), n in sorted(list(x["reasons"].items()), key=lambda r: -r[1])][:20], rows=list(x["rows"])) if x else None
 
 
 def apply(links, who, body, now):
-    """What somebody has chosen on the page. body: {"refs": "all" for everything that is clear, or [ref], "groups": only these or None, "stamp"}."""
-    if not isinstance(body, dict) or set(body) != {"refs", "groups", "stamp"} or not (body["refs"] == "all" or isinstance(body["refs"], list) and 0 < len(body["refs"]) <= devices.MAX_DEVICES and all(isinstance(r, str) for r in body["refs"])):
-        raise UserError("choose at least one asset")
-    if body["groups"] is not None and (not isinstance(body["groups"], list) or not body["groups"] or any(g not in dict(GROUPS) for g in body["groups"])):
-        raise UserError("choose at least one category")
-    g = links.services["glpi"]
-    with g.lock:
-        book = inventory.Book(links, now)
-        rows = plan(book)
-        refs, stamp = ready(book, rows)
-        if body["refs"] == "all":
-            if body["stamp"] != stamp:
-                raise UserError("something has changed since the preview; look at it again")
-        else:                                              # one by one, somebody may also import what NetMedic would leave alone
-            refs = [r for r in dict.fromkeys(body["refs"]) if r in rows and rows[r]["do"] not in ("imported", "matched")]
-        if body["groups"] is not None:
-            refs = [r for r in refs if rows[r]["group"] in body["groups"]]
-        if not refs:
-            raise UserError("there is nothing to import any more; look at the list again")
-        fresh = sum(1 for r in refs if rows[r]["do"] != "adopt")
-        room = devices.MAX_DEVICES - links.monitor.store.one("SELECT count(*) AS n FROM device")["n"]
-        if fresh > room:
-            raise UserError("the list of devices has room for %d more, and these are %d; choose fewer categories" % (max(0, room), fresh))
-        batch, n = bring(links, book, rows, refs, who, now)
-    return {"devices": n, "batch": batch}
+    """Import at once and wait for it."""
+    x, marks = begin(links, who, body, now)
+    work(links, x, marks, now)
+    return shown(x)
+
+
+def launch(links, who, body, now):
+    """Import in the background; the page asks how far it is."""
+    x, marks = begin(links, who, body, now)
+    links.submit(work, links, x, marks, now)
+    return shown(x)
 
 
 def automatic(links, now):
@@ -280,10 +430,13 @@ def automatic(links, now):
         fold(links, now)
     if s["bring"] == "all" and not s["preview"]:
         book = inventory.Book(links, now)
-        rows = plan(book)
-        refs = [r for r in ready(book, rows)[0] if rows[r]["do"] == "new"]
-        if refs:
-            bring(links, book, rows, refs, "NetMedic", now)
+        rows, batch, n = plan(book), secrets.token_hex(6), 0
+        refs = [r for r in ready(rows) if rows[r]["do"] == "new"]
+        for at in range(0, len(refs), CHUNK):
+            n += sum(x[2] == "imported" for x in part(links, {r: mark(book, r, rows[r]) for r in refs[at:at + CHUNK]}, batch, "NetMedic", now))
+        if n:
+            inventory.note(links, "NetMedic", "Devices imported from GLPI", "%d device%s" % (n, "" if n == 1 else "s"))
+            links.changed()
 
 
 # --- a scan has found what was imported -------------------------------------------------------------------------------------------

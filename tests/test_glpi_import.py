@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import threading
 import time
 import unittest
 from unittest import mock
@@ -29,8 +30,18 @@ class Import(Assets):
     def page(self, **more):
         return glpi_import.page(self.links, True, time.time(), **more)
 
-    def bring(self, refs="all", groups=None, who="ada"):
-        return glpi_import.apply(self.links, who, {"refs": refs, "groups": groups, "stamp": self.page()["stamp"]}, time.time())
+    def preview(self, refs=(), groups=None, network=False):
+        """What the page asks for before an import: all that is clear (groups None), or some assets."""
+        return glpi_import.preview(self.links, True, {"groups": ([] if refs else [k for k, _ in glpi_import.GROUPS]) if groups is None else groups, "refs": list(refs), "network": network}, time.time())
+
+    def marks(self, *a, **k):
+        return {r["ref"]: r["mark"] for r in self.preview(*a, **k)["rows"]}
+
+    def confirm(self, marks, who="ada"):
+        return glpi_import.apply(self.links, who, {"assets": marks}, time.time())
+
+    def bring(self, refs=(), **more):
+        return self.confirm(self.marks(refs, **more))
 
     def undo(self, **body):
         return inventory.undo(self.links, "ada", body, time.time())
@@ -67,7 +78,7 @@ class Importing(Import):
         n = self.ready()
         asked = len(self.sim.asked)
         r = self.bring()
-        self.assertEqual(r["devices"], 6)
+        self.assertEqual(r["imported"], 6)
         self.assertEqual(len(self.sim.asked), asked, "GLPI is not even asked")
         d = self.named("PC-ACCT-10")
         self.assertEqual({k: d[k] for k in ("category", "address", "ip", "important", "state", "source", "department", "first", "last", "checked")}, {"category": "workstation", "address": "", "ip": None, "important": 0, "state": "known", "source": "glpi", "department": "Accounting", "first": None, "last": None, "checked": None})
@@ -83,21 +94,128 @@ class Importing(Import):
     def test_only_chosen_categories(self):
         self.ready(groups=["printer", "switch"])
         self.assertEqual(self.do()["TEL-101"], ("skip", glpi_import.WHY["group"]))
-        self.assertEqual(self.bring(groups=["printer"])["devices"], 1)
+        self.assertEqual(self.bring(groups=["printer"])["imported"], 1)
         self.assertEqual([d["name"] for d in self.all()], ["PRN-F2"])
         self.assertEqual(self.page()["reasons"], [[glpi_import.WHY["group"], 4]])
 
-    def test_the_preview_must_be_the_current_one(self):
-        self.ready()
-        old = self.page()["stamp"]
-        self.sim.asset("Printer", "PRN-F3", serial="EXP400E")
+    def test_what_else_changes_does_not_matter(self):
+        n = self.ready()
+        seen = self.marks()
+        self.sim.asset("Printer", "PRN-F3", serial="EXP400E")          # one more
+        self.sim.change("Computer", n["laptop"], comment="has a new bag")
         self.round()
-        with self.assertRaisesRegex(UserError, "since the preview"):
-            glpi_import.apply(self.links, "ada", {"refs": "all", "groups": None, "stamp": old}, time.time())
-        for bad in ({}, {"refs": [], "groups": None, "stamp": ""}, {"refs": "all", "groups": ["nonsense"], "stamp": ""}, {"refs": [1], "groups": None, "stamp": ""}, {"refs": ["Computer:999999"], "groups": None, "stamp": ""}, []):
+        self.found("Device 192.0.2.77", "192.0.2.77")
+        r = self.confirm(seen)
+        self.assertEqual([r[k] for k in glpi_import.OUTCOMES], [6, 0, 0, 0, 0])
+        self.assertEqual(self.page()["ready"], 1, "the new one was not in the preview")
+
+    def test_each_asset_is_looked_at_again(self):
+        n = self.ready()
+        seen = self.marks()
+        self.sim.change("Computer", n["pc"], serial="ANOTHER1")
+        self.sim.change("Printer", n["printer"], is_deleted=1)
+        self.sim.asset("Computer", "SPARE-1", serial="EXR750C")          # the serial number of the server again
+        key = self.found("sw-core-1", "192.0.2.2", "00:00:5e:00:53:01")
+        phone = devices.save(self.monitor.store, {"name": "My phone", "address": "", "mac": "00:00:5e:00:53:50", "notes": "mine"}, None, "manual", time.time())
+        self.round()
+        r = self.confirm(seen)
+        self.assertEqual([r[k] for k in ("imported", "matched", "skipped", "duplicate", "failed", "total", "done")], [1, 2, 2, 1, 0, 6, 6], r["rows"])
+        why = {x["name"]: (x["outcome"], x["why"]) for x in r["rows"]}
+        self.assertEqual(why["PC-ACCT-10"], ("skipped", "It has changed in GLPI since the preview: serial number"))
+        self.assertEqual(why["Printer %d" % n["printer"]], ("skipped", "GLPI no longer has it, or the settings leave it out"))
+        self.assertEqual(why["srv-files-1.example.com"][0], "duplicate")
+        self.assertEqual(why["SW-CORE-1"], ("matched", "A scan has found it in the meantime: sw-core-1"))
+        self.assertEqual(why["TEL-101"], ("matched", "It belongs to a device already: My phone"))
+        self.assertEqual(sorted(d["name"] for d in self.all()), ["My phone", "NB-SALES-04", "sw-core-1"])
+        self.assertEqual((self.row(key)["state"], self.named("My phone")["notes"], phone), ("new", "mine", self.named("My phone")["id"]))
+        self.assertEqual({tuple(x[:1]) + (x[2],) for x in r["reasons"]}, {("matched", 1), ("skipped", 1), ("duplicate", 1)})
+
+    def test_found_after_the_preview_and_before_any_synchronization(self):
+        self.ready()
+        seen = self.marks()
+        key = self.found("Device 192.0.2.140", "192.0.2.140", "00:00:5e:00:53:40")
+        self.on(bring="found")
+        r = self.confirm(seen)
+        self.assertEqual((r["imported"], r["matched"], len(self.all())), (5, 1, 6), "no second entry for the same machine")
+        self.assertEqual((self.row(key)["state"], self.row(key)["name"]), ("known", "PRN-F2"), "the settings want found devices to become known")
+
+    def test_twice_in_glpi_is_imported_once(self):
+        for name in ("PC-1", "PC-1B", "PC-1C"):
+            self.sim.asset("Computer", name, serial="SAME1")
+        self.on()
+        self.round()
+        refs = [r["ref"] for r in self.page()["rows"]]
+        self.assertEqual(self.preview()["rows"], [], "none by itself")
+        r = self.bring(refs)
+        self.assertEqual((r["imported"], r["duplicate"], len(self.all())), (1, 2, 1))
+        r = self.bring([r["ref"] for r in self.page(do="double")["rows"]])
+        self.assertEqual((r["imported"], r["duplicate"], r["batch"]), (0, 2, None))
+
+    def test_one_device(self):
+        n = self.ready()
+        r = self.bring(["Printer:%d" % n["printer"]])
+        self.assertEqual((r["imported"], r["total"], [d["name"] for d in self.all()]), (1, 1, ["PRN-F2"]))
+        self.assertEqual(self.undo(batch=r["batch"])["values"], 1)
+        self.assertEqual(self.all(), [])
+
+    def test_bad_requests(self):
+        self.ready()
+        good = self.marks()
+        ref, mark = next(iter(good.items()))
+        for bad in ({}, {"assets": {}}, {"assets": [ref]}, {"assets": {ref: "x"}}, {"assets": {ref: 1}}, {"assets": {ref: mark + "x"}}, {"refs": "all", "groups": None, "stamp": "x"}, []):
             with self.assertRaises(UserError):
                 glpi_import.apply(self.links, "ada", bad, time.time())
+        for bad in ({}, {"groups": ["nonsense"], "refs": [], "network": False}, {"groups": [], "refs": [1], "network": False}, {"groups": [], "refs": [], "network": 1}, []):
+            with self.assertRaises(UserError):
+                glpi_import.preview(self.links, True, bad, time.time())
+        r = self.confirm({"Computer:999999": mark})
+        self.assertEqual((r["imported"], r["skipped"]), (0, 1))
         self.assertEqual(self.all(), [])
+
+    def test_only_with_network_information(self):
+        self.sim.asset("Printer", "PRN-X1", serial="NOPE1")
+        self.sim.asset("Printer", "PRN-X2", serial="YES1", nics=[("LAN", MAC % 1, [])])
+        self.on()
+        self.round()
+        t = self.page()["total"]
+        self.assertEqual((t["ready"], t["ready_network"]), (2, 1))
+        self.assertEqual([r["name"] for r in self.preview(network=True)["rows"]], ["PRN-X2"])
+        self.on(network=True, bring="all", preview=False)
+        self.assertEqual(self.do()["PRN-X1"], ("skip", glpi_import.WHY["network"]))
+        self.round()
+        self.assertEqual([d["name"] for d in self.all()], ["PRN-X2"])
+
+    def test_an_error_leaves_no_half_devices(self):
+        self.ready()
+        seen, real = self.marks(), self.links.db.write
+        def broken(*steps):          # noqa: E306
+            if any("'import'" in x[0] for x in steps):
+                raise UserError("the disk is full")
+            return real(*steps)
+        with mock.patch.object(self.links.db, "write", broken):
+            r = self.confirm(seen)
+        self.assertEqual((r["failed"], r["imported"], r["batch"], r["running"]), (6, 0, None, False))
+        self.assertEqual(r["reasons"], [["failed", "the disk is full", 6]])
+        self.assertEqual(self.all(), [])
+        self.assertEqual(self.confirm(seen)["imported"], 6, "and it can be tried again")
+
+    def test_only_one_at_a_time(self):
+        self.ready()
+        seen = self.marks()
+        x, _ = glpi_import.begin(self.links, "ada", {"assets": seen}, time.time())
+        with self.assertRaisesRegex(UserError, "running already"):
+            self.confirm(seen)
+        self.links.db.write(("INSERT INTO enrich (batch, time, who, device, born, name, field, before, after, source, ref) VALUES (?, 1, '', 1, 1, '', 'import', '', '', 'glpi', '')", (x["id"],)))
+        with self.assertRaisesRegex(UserError, "still running"):
+            self.undo(batch=x["id"])
+
+    def test_an_ignored_device_stays_ignored(self):
+        self.ready()
+        self.bring()
+        d = self.named("PRN-F2")
+        devices.decide(self.monitor.store, d["id"], "ignored") if hasattr(devices, "decide") else self.monitor.store.write(("UPDATE device SET state = 'ignored' WHERE id = ?", (d["id"],)))
+        self.assertEqual(self.do()["PRN-F2"], ("skip", glpi_import.WHY["hidden"]))
+        self.assertEqual(self.page()["ready"], 0)
 
     def test_without_a_preview_the_synchronization_imports(self):
         self.ready(bring="all", preview=False)
@@ -108,8 +226,20 @@ class Importing(Import):
         self.round()
         self.assertEqual(len(self.all()), 6)
 
-    def test_what_a_scan_found_waits_for_the_preview(self):
-        self.on(bring="found")
+    def test_a_clear_match_becomes_known_by_itself(self):
+        sim.example(self.sim)
+        key, other = self.found("Device 192.0.2.140", "192.0.2.140", "00:00:5e:00:53:40"), self.found("Printer 2", "192.0.2.141")
+        self.on(bring="found")                             # with the preview, which is about new entries
+        self.round()
+        d = self.row(key)
+        self.assertEqual((d["state"], d["name"], self.row(other)["state"], len(self.all())), ("known", "PRN-F2", "new", 2))
+        self.undo(batch=inventory.history(self.links, True)["batches"][0]["batch"])
+        self.assertEqual(self.row(key)["state"], "new")
+        self.round()
+        self.assertEqual(self.row(key)["state"], "new", "what was undone stays so")
+
+    def test_what_a_scan_found_waits_for_somebody(self):
+        self.on(bring="update")
         sim.example(self.sim)
         key = self.found("Device 192.0.2.140", "192.0.2.140", "00:00:5e:00:53:40")
         self.round()
@@ -139,12 +269,12 @@ class Importing(Import):
         self.assertIn("the same serial number", do["PC-1"][1])
         self.assertIn("Reception", do["Front desk printer"][1])
         self.assertIn(("skip", glpi_import.WHY["bare"]), do.values())
-        self.assertEqual(self.bring()["devices"], 1)
+        self.assertEqual(self.bring()["imported"], 1)
         t = self.page()["total"]
         self.assertEqual((t["total"], t["imported"], t["matched"], t["duplicates"], t["review"], t["skipped"]), (8, 1, 1, 2, 1, 3))
         self.assertEqual(t["total"], t["imported"] + t["matched"] + t["missing"], "every asset is counted once")
         ref = next(r["ref"] for r in self.page()["rows"] if r["name"] == "PC-1")
-        self.assertEqual(self.bring([ref])["devices"], 1, "whoever has looked at it may import it")
+        self.assertEqual(self.bring([ref])["imported"], 1, "whoever has looked at it may import it")
         self.assertEqual((self.row(known)["name"], self.row(shared)["name"]), ("PC-ACCT-07", "Reception"))
 
     def test_groups(self):
@@ -163,10 +293,9 @@ class Importing(Import):
     def test_a_full_list(self):
         self.ready()
         with mock.patch.object(devices, "MAX_DEVICES", 3):
-            with self.assertRaisesRegex(UserError, "room for 3 more"):
-                self.bring()
-            self.assertEqual(self.all(), [])
-            self.assertEqual(self.bring(groups=["printer", "switch"])["devices"], 2)
+            self.assertEqual(self.bring(groups=["printer", "switch"])["imported"], 2)
+            r = self.bring()
+            self.assertEqual((r["imported"], r["skipped"], r["reasons"], len(self.all())), (1, 3, [["skipped", "The list of devices is full", 3]], 3))
 
     # --- the statuses, and leaving imported devices alone
 
@@ -297,7 +426,7 @@ class Importing(Import):
         self.round()
         self.assertEqual(len(self.all()), 2, "what somebody has undone does not come back by itself")
         ref = next(x["ref"] for x in self.page()["rows"] if x["name"] == "TEL-101")
-        self.assertEqual(self.bring([ref])["devices"], 1)
+        self.assertEqual(self.bring([ref])["imported"], 1)
 
     def test_a_deleted_import_stays_deleted(self):
         self.ready(bring="all", preview=False)
@@ -465,8 +594,9 @@ class Large(Import):
         self.timed("Synchronize 5,600 assets", self.round)
         p = self.timed("The page with the preview", self.page)
         self.assertEqual({k: p["total"][k] for k in ("total", "matched", "duplicates", "ready", "imported")}, {"total": 5600, "matched": 500, "duplicates": 200, "ready": 4900, "imported": 0})
-        r = self.timed("Import 4,900 devices", self.bring)
-        self.assertEqual((r["devices"], len(self.all())), (4900, 5400))
+        seen = self.timed("The preview of 4,900", self.marks)
+        r = self.timed("Import 4,900 devices", lambda: self.confirm(seen))
+        self.assertEqual((r["imported"], len(self.all())), (4900, 5400))
         macs = [d["mac"] for d in self.all() if d["mac"]]
         self.assertEqual(len(macs), len(set(macs)))
         self.assertEqual(self.monitor.store.one("SELECT count(*) AS n FROM device WHERE important = 1 OR checked IS NOT NULL OR last IS NOT NULL")["n"], 0, "nothing is watched or looked for")
@@ -497,6 +627,70 @@ class Large(Import):
         self.assertEqual(self.monitor.store.one("SELECT count(*) AS n FROM device WHERE notes = 'mine'")["n"], 500)
 
 
+class Busy(Import):
+    """Importing while synchronizations and scans go on without a pause. 5,500 assets."""
+
+    def test_while_everything_else_goes_on(self):
+        mac = lambda n: "00:00:5e:%02x:%02x:%02x" % (n >> 16 & 255, n >> 8 & 255, n & 255)          # noqa: E731
+        ip = lambda n: "10.%d.%d.%d" % (n >> 16, n >> 8 & 255, n & 255)          # noqa: E731
+        for n in range(5500):
+            self.sim.asset(["Computer", "Printer", "Phone"][n % 3], "ASSET-%05d" % n, serial="SER%06d" % n, nics=[("LAN", mac(n), [ip(n)])])
+        mine = devices.save(self.monitor.store, {"name": "Entered by hand", "address": "", "mac": mac(77), "notes": "mine"}, None, "manual", time.time())
+        self.on(bring="found")
+        self.round()
+        seen, s, stop, wrong, rounds = self.marks(), settings.current(), threading.Event(), [], []
+
+        def again(job):
+            def f():
+                n = 0
+                while not stop.is_set():
+                    try:
+                        job(n)
+                    except Exception as e:
+                        wrong.append(repr(e))
+                        return
+                    n += 1
+            return threading.Thread(target=f)
+
+        def scan(n):                                       # finds machines that GLPI knows, some of them only by their address, and strangers
+            for k in range(n * 6, n * 6 + 6):
+                self.monitor.devices.enter([(ip(5000 + k % 400), mac(5000 + k % 400) if k % 3 else None, None), ("10.9.%d.%d" % (k >> 8 & 255, k & 255), "00:00:5e:ff:%02x:%02x" % (k >> 8 & 255, k & 255), None)], s, time.time())
+            time.sleep(0.01)
+
+        def sync(n):
+            self.sim.asset("Printer", "LATER-%05d" % n, serial="LATE%05d" % n)
+            self.round()
+            rounds.append(n)
+        others = [again(scan), again(sync)]
+        for t in others:
+            t.start()
+        try:
+            while not rounds and not wrong:                # the preview is old by now
+                time.sleep(0.05)
+            r = self.confirm(seen)
+        finally:
+            stop.set()
+            for t in others:
+                t.join(60)
+        self.assertEqual(wrong, [])
+        self.assertEqual((r["done"], r["failed"], sum(r[k] for k in glpi_import.OUTCOMES)), (len(seen), 0, len(seen)), r["reasons"])
+        self.assertGreater(r["imported"], 4900, r["reasons"])
+        self.round()
+        rows, links = self.all(), self.refs()
+        self.assertEqual(len(links), len(set(links.values())), "one device for one asset")
+        for what in ("mac", "name"):
+            have = [d[what] for d in rows if d[what] and not (what == "name" and d["state"] == "new")]
+            self.assertEqual(len(have), len(set(have)), what)
+        self.assertEqual({links["%s" % x["ref"]] for x in r["rows"] if x["outcome"] == "matched"} - {d["id"] for d in rows}, set())
+        d = self.row(mine)
+        self.assertEqual((d["name"], d["notes"], d["state"], d["source"]), ("Entered by hand", "mine", "known", "manual"))
+        n = len([d for d in rows if d["source"] == "glpi"])
+        x = self.undo(batch=r["batch"])
+        self.assertGreater(x["values"], 4000)
+        self.assertLess(len([d for d in self.all() if d["source"] == "glpi"]), n - 4000)
+        self.assertEqual(self.row(mine)["notes"], "mine")
+
+
 class ImportPages(Accounts):
     """Over HTTP: who may do what, and the list with its columns."""
 
@@ -509,12 +703,25 @@ class ImportPages(Accounts):
                 break
             time.sleep(0.1)
         self.assertEqual((d["ready"], d["may"], d["people"]), (6, True, True))
-        body = {"refs": "all", "groups": None, "stamp": d["stamp"]}
+        want = {"groups": [g["key"] for g in d["groups"]], "refs": [], "network": False}
+        toni = self.ask("GET", "/api/glpi/import", cookie=self.toni)
+        self.assertEqual((toni["may"], toni["run"]), (False, None))
+        for cookie in (self.sam, self.toni):
+            for method, path, sent in (("POST", "/api/glpi/import/preview", want), ("GET", "/api/glpi/import/run", None), ("POST", "/api/glpi/import", {"assets": {}})):
+                self.ask(method, path, sent, cookie, 403)
+        self.assertIsNone(self.ask("GET", "/api/glpi/import/run")["run"])
+        self.ask("POST", "/api/glpi/import", {"refs": "all", "groups": None, "stamp": "x"}, status=400)
+        body = {"assets": {r["ref"]: r["mark"] for r in self.ask("POST", "/api/glpi/import/preview", want)["rows"]}}
         self.ask("POST", "/api/glpi/import", body, self.sam, 403)
         self.ask("GET", "/api/glpi/import", cookie=self.sam, status=403)
         self.ask("GET", "/api/glpi/import?do=nonsense", status=400)
         r = self.ask("POST", "/api/glpi/import", body)
-        self.assertEqual(r["devices"], 6)
+        for _ in range(100):
+            if not r["running"]:
+                break
+            time.sleep(0.1)
+            r = self.ask("GET", "/api/glpi/import/run")["run"]
+        self.assertEqual((r["running"], r["done"], r["imported"], r["failed"]), (False, 6, 6, 0))
         d = self.ask("GET", "/api/devices?page=0&sort=model&show=")
         self.assertEqual([x["facts"]["model"] for x in d["devices"]], ["ES-48", "LaserPro 400", "Latitude 5440", "Micro 7010", "PowerRack 750", "V45"])
         self.assertEqual((d["counts"]["unseen"], d["counts"]["offline"]), (6, 0))
