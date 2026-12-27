@@ -1,4 +1,4 @@
-"""Reading GLPI: its older API (v1, apirest.php) and the one that came with GLPI 11 (v2, api.php/v2).
+"""Reading GLPI: its older API (v1, apirest.php) and the one that came with GLPI 11 (api.php, versions 2 and 3).
 
 Both give the same here: a list of assets, each as one plain dictionary. Nothing in this file changes anything in GLPI.
 The older API tells more: only there, a network port comes with its IP addresses. NetMedic therefore takes it first if it
@@ -22,6 +22,7 @@ BUDGET = 150                                           # seconds for the details
 VIRTUAL = re.compile(r"virtual(?!io)|vpn|tunnel|\btap\d*\b|\btun\d*\b|anyconnect|fortinet|globalprotect|pangp|wireguard|zerotier|tailscale|vethernet|\bveth|docker|\bbr-|virbr|vmnet|npcap|loopback|teredo|isatap|miniport|bluetooth|pseudo|wi-?fi direct", re.I)
 # What manufacturers write where a serial number belongs.
 NO_SERIAL = re.compile(r"^(?:0+|1234567890?|x+|n/?a|none|null|unknown|default( string)?|not (?:specified|applicable|available)|(?:system |chassis )?serial ?(?:number|no\.?)?|to be filled.*|o\.?e\.?m\.?|empty|invalid|[-. ]*)$", re.I)
+MAJOR = ("2", "3")                                     # versions of the new API that NetMedic knows, the preferred one first: GLPI 12 has both, and what NetMedic reads is the same in both
 AWAY = ("disabled", "ERROR_LOGIN_WITH_TOKEN_DISABLED", "missing")          # this API is not there; the other one may be
 RIGHTS, CHANGING = ("computer", "networking", "printer", "phone", "peripheral", "monitor"), 2 | 4 | 8 | 16 | 64 | 128 | 512 | 2048          # how GLPI names the rights to assets, and which bits are more than reading
 WORDS = {
@@ -111,7 +112,7 @@ class Client:
         pass
 
     def secrets(self):
-        return [self.s[k] for k in ("app_token", "user_token", "client_secret", "refresh")] + list(self.head.values())
+        return [self.s[k] for k in ("app_token", "user_token", "client_secret", "refresh")] + [x for v in self.head.values() for x in (v, v.split(" ")[-1])]
 
     def refused(self, words, status, headers=None, code=""):
         return Refused(without(words, *self.secrets()), status, patience(headers) if headers else None, code)
@@ -329,7 +330,7 @@ class Legacy(Client):
 
 
 class Modern(Client):
-    """api.php/v2 with OAuth: GLPI 11 and newer. access(fresh): gives a token that is valid now, see glpi_oauth.py."""
+    """api.php with OAuth: GLPI 11 and newer. access(fresh): gives a token that is valid now, see glpi_oauth.py."""
     word = "v2"
 
     def __init__(self, s, access=None):
@@ -337,26 +338,77 @@ class Modern(Client):
         self.access = access
 
     def hello(self):
-        """The version of the API. This works without signing in."""
-        s = self.s
-        self.base = s["url"] + "/api.php/v2"
-        status, headers, hello = self.ask(self.base + "/")
-        if status >= 500 or status == 429:
-            raise self.refused("%s answers with status %d" % (host_of(s["url"]), status), status, headers)
-        if status == 403:
-            raise self.refused("the new API of GLPI is turned off; turn it on at Setup > General > API", status, code="disabled")
-        known = [str(v.get("version") or "") for v in hello["api_versions"] if isinstance(v, dict)] if isinstance(hello, dict) and isinstance(hello.get("api_versions"), list) else []
-        self.api = max([v for v in known if v.startswith("2")] or [""], key=lambda v: [number(p) for p in v.split(".")])
-        if not self.api:
-            raise self.refused("%s has no API of version 2 there; that needs GLPI 11 or newer" % host_of(s["url"]), status, code="missing")
-        return self.api
+        """The version of the API that is used here, of those that this GLPI offers.
+
+        GLPI tells them at /api.php/, also to somebody who has not signed in. /api.php/v2/ is no address of its own in GLPI 11
+        and 12: they answer with 401 there, and with 404 after signing in. It is only asked if the first one says nothing."""
+        s, first = self.s, 0
+        for path in ("/api.php/", "/api.php/v2/"):
+            status, headers, hello = self._get(s["url"] + path)
+            if status == 200 and isinstance(hello, dict) and isinstance(hello.get("api_versions"), list):
+                break
+            if status not in (200, 400, 404):
+                raise self._trouble(status, headers, hello)
+            first = first or status
+        else:
+            raise self._missing(first)
+        offered = [str(v.get("version") or "") for v in hello["api_versions"] if isinstance(v, dict)]
+        for major in MAJOR:
+            fitting = [v for v in offered if v.split(".")[0] == major]
+            if fitting:
+                self.api, self.base = max(fitting, key=lambda v: [number(p) for p in v.split(".")]), s["url"] + "/api.php/v" + major
+                return self.api
+        newer = ", ".join(text(v, 20) for v in offered if v.split(".")[0] not in ("", "1"))[:100]
+        raise self.refused("this GLPI offers its API in version %s, but NetMedic knows only %s" % (newer, " and ".join(MAJOR)) if newer else "%s has no new API there; that needs GLPI 11 or newer" % host_of(s["url"]), status, code="missing")
+
+    def awake(self):
+        """Raises Refused if GLPI is not well. Asked without the access, before a refresh token is used: it works only once, and an answer that gets lost would cost the access for good."""
+        status, headers, answer = self.ask(self.s["url"] + "/api.php/")
+        well = status == 401 or isinstance(answer, dict) and (isinstance(answer.get("api_versions"), list) if status == 200 else "status" in answer or "title" in answer)
+        if not well or status >= 500 or status == 429:
+            raise self._missing(status) if status in (200, 404) else self._trouble(status, headers, answer)
+
+    def _missing(self, status):
+        host = host_of(self.s["url"])
+        return self.refused("%s does not answer like GLPI; is the address right?" % host if status == 200 else "%s has no new API there (status %d); that needs GLPI 11 or newer. Is the address right?" % (host, status), status, code="missing")
+
+    def _get(self, where):
+        """One request, with the access if there is one. GLPI answers with 400 "Invalid OAuth token" when its hour is over; then it is asked again, once, with a new one."""
+        old = lambda status, answer: status == 401 or status == 400 and isinstance(answer, dict) and "token" in str(answer.get("title")).lower()
+        status, headers, answer = self.ask(where, headers=self.head)
+        if self.head and old(status, answer):
+            self.head = {"Authorization": "Bearer " + self.access(True)}
+            status, headers, answer = self.ask(where, headers=self.head)
+            status = 401 if old(status, answer) else status
+        return status, headers, answer
+
+    def _trouble(self, status, headers, answer, path=""):
+        """What it means that GLPI does not answer a question. Each status has its own reason: only 404 says that something is not there."""
+        host, code = host_of(self.s["url"]), ""
+        title, detail = [answer[k] if isinstance(answer, dict) and isinstance(answer.get(k), str) else "" for k in ("title", "detail")]
+        if status == 401:
+            code, words = "signin", "GLPI does not accept the access of NetMedic (status 401); press \"Connect to GLPI\" in the settings again" if self.head else "GLPI answers, but it tells nothing without signing in (status 401)"
+        elif status == 403 and "disabled" in detail.lower():
+            code, words = "disabled", "the new API of GLPI is turned off; turn it on at Setup > General > API"
+        elif status == 403 and "scope" in detail.lower():
+            code, words = "scope", "this OAuth client may not use the API; allow the scope \"api\" for it in GLPI"
+        elif status == 403:
+            words = "the user of NetMedic may not read this in GLPI (%s)" % path if path else "%s refuses its API to NetMedic (status 403); is the API turned on at Setup > General > API, and may the NetMedic server use it?" % host
+        elif status == 429:
+            words = "GLPI gets too many requests at the moment (status 429); try again later"
+        elif status >= 500:
+            words = "%s answers with status %d; something is wrong there, and the log of GLPI may say what" % (host, status)
+        else:
+            said = text("%s %s" % (title, detail))
+            words = "GLPI says: " + said if said else "%s answers with status %d" % (host, status)
+        return self.refused(words, status, headers, code)
 
     def at_least(self, *v):
         return tuple(number(p) for p in self.api.split("."))[:2] >= v
 
     def open(self):
+        self.head = {"Authorization": "Bearer " + self.access(False)}          # first: a server may want it even for the question after the version
         self.hello()
-        self.head = {"Authorization": "Bearer " + self.access(False)}
         try:
             session = self.call("session")[0]
             profile = session.get("active_profile")
@@ -364,20 +416,15 @@ class Modern(Client):
         except AttributeError:
             pass
         except Refused as e:
-            if e.status not in (400, 403, 404):
+            if e.status not in (400, 403, 404) or e.code in ("scope", "disabled"):
                 raise
 
     def call(self, path, query=None):
         """One request. This class knows no other method than GET: it cannot change anything."""
-        where = "%s/%s%s" % (self.base, path, "?" + urlencode(query) if query else "")
-        status, headers, answer = self.ask(where, headers=self.head)
-        if status == 401 or status == 400 and isinstance(answer, dict) and "token" in str(answer.get("title")).lower():          # GLPI answers with 400 "Invalid OAuth token" when its hour is over
-            self.head = {"Authorization": "Bearer " + self.access(True)}
-            status, headers, answer = self.ask(where, headers=self.head)
+        status, headers, answer = self._get("%s/%s%s" % (self.base, path, "?" + urlencode(query) if query else ""))
         if status in (200, 206):
             return answer, headers
-        said = text("%s %s" % (answer.get("title") or "", answer.get("detail") if isinstance(answer.get("detail"), str) else "")) if isinstance(answer, dict) else ""
-        raise self.refused("the user of NetMedic may not read this in GLPI (%s)" % path if status == 403 else "GLPI says: " + said if said else "%s answers with status %d" % (host_of(self.s["url"]), status), status, headers, str(answer.get("status") or "") if isinstance(answer, dict) else "")
+        raise self._trouble(status, headers, answer, path)
 
     def pages(self, path, more=(), most=MANY, size=PAGE):
         out, at = {}, 0
@@ -441,7 +488,7 @@ class Modern(Client):
         for kind, x in rows:
             groups = x.get("group") if isinstance(x.get("group"), list) else [x.get("group")]
             place = of(x, "location")
-            a = asset(kind, x["id"], x.get("name"), user=people.get(of(x, "user").get("id")) or text(of(x, "user").get("name")), login=text(x.get("contact")), comment=text(x.get("comment"), 500), maker=text(of(x, "manufacturer").get("name")), model=text(of(x, "model").get("name")), serial=text(x.get("serial")), asset=text(x.get("otherserial")),
+            a = asset(kind, x["id"], x.get("name"), user=people.get(of(x, "user").get("id")) or text(of(x, "user").get("name") or of(x, "user").get("username")), login=text(x.get("contact")), comment=text(x.get("comment"), 500), maker=text(of(x, "manufacturer").get("name")), model=text(of(x, "model").get("name")), serial=text(x.get("serial")), asset=text(x.get("otherserial")),
                       type=text(of(x, "type").get("name")), status=text(of(x, "status").get("name")), location=places.get(place.get("id")) or text(place.get("completename") or place.get("name"), 500), department=next((text(g.get("completename") or g.get("name")) for g in groups if isinstance(g, dict)), ""),
                       entity=text(of(x, "entity").get("completename") or of(x, "entity").get("name"), 500), uuid=text(x.get("uuid"), 60).lower(), inventoried=stamp(x.get("last_inventory_update")), changed=str(x.get("date_mod") or "")[:25])
             old = before.get(a["ref"]) or {}

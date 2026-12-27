@@ -9,7 +9,7 @@ import re
 from urllib.parse import urlsplit
 
 from . import glpi_api, glpi_oauth, inventory, matching, settings, unify
-from .connections import MISSING, Service, host_of, without
+from .connections import MISSING, Refused, Service, host_of, without
 from .core import UserError
 
 EVERY = [(0, "Only by hand"), (60, "Hour"), (360, "6 hours"), (720, "12 hours"), (1440, "Day")]
@@ -160,7 +160,12 @@ class Glpi(Service):
         c = None
         try:
             if not glpi_api.ways(s):
-                step(True, "GLPI answers, with the new API in version %s" % glpi_api.Modern(s).hello())
+                try:
+                    step(True, "GLPI answers, with the new API in version %s" % glpi_api.Modern(s).hello())
+                except Refused as e:
+                    if e.code != "signin":
+                        raise
+                    step(None, "%s. Its version will be known after that" % e)
                 step(False, "NetMedic has no access yet: %s" % ("enter the API token of a user" if s["api"] == "v1" else "press \"Connect to GLPI\", or enter the API token of a user"))
                 return steps
             c = glpi_api.connect(s, self.access.token)

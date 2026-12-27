@@ -149,7 +149,7 @@ What NetMedic may do in GLPI is decided by the profile of this user. The scope `
 
 **GLPI 11 and newer: Connect to GLPI**
 
-1. In GLPI, turn on the API at **Setup → General → API**.
+1. In GLPI, turn on the API at **Setup → General → API**. NetMedic knows versions 2 and 3 of it; GLPI 12 offers both.
 2. In NetMedic, open **Settings → Connections → GLPI**, enter the address of GLPI, and check **Address of NetMedic**: it is the one in your browser. Below it is the **Redirect URI**, which ends with `/api/connections/glpi/callback`. Press **Copy**.
 3. In GLPI, make a client at **Setup → OAuth Clients**: grant **Authorization Code**, scope **api**, and as redirect URI the copied text, exactly as it is. GLPI shows the client ID and the client secret; the secret only once.
 4. Enter both in NetMedic and press **Connect to GLPI**. GLPI opens. Sign in **as the user for NetMedic**, not as yourself, and allow the access. If GLPI already knows you in this browser, sign out there first, or use a private window for both.
@@ -406,7 +406,7 @@ If the firewall of the server is on, open the port there as well, for example `u
 | NetBox | real servers 4.0 and 4.7, and a simulated one |
 | SNMP | the real agent and trap sender of Net-SNMP 5.9 on Linux, with every way of signing in and both encryptions in the table above, though not every combination of them; and simulated switches, a UPS and a NAS |
 | Expired tokens, refused access, limits on requests, broken, empty and endless answers | the simulated servers of all four systems, and simulated SNMP devices |
-| GLPI | **only a simulated server** with both APIs and the sign-in, made after the documentation and the public source of GLPI 10 and 11. No real GLPI was used. |
+| GLPI | **only a simulated server** with both APIs and the sign-in, made after the documentation and the public source of GLPI 10, 11 and 12. No real GLPI was used. |
 | Zoho Desk | **only a simulated server**, made after the documentation of Zoho. No real account was used. |
 | Devices of Cisco, Meraki, Ubiquiti, APC, Eaton, Dell and Synology | **only simulated**, after the published descriptions. No real device was available. |
 
@@ -425,7 +425,14 @@ If a device shows something wrong or nothing at all, choose *Only standard objec
 | GLPI shows an error about the redirect URI | It has to be the same in GLPI and in NetMedic, letter by letter, with the port and without a `/` at the end. |
 | GLPI: "this answer does not belong to an attempt of this browser" | You came back to another address of NetMedic than the one you began at, or it took longer than 10 minutes. Open NetMedic at **Address of NetMedic** and begin again. |
 | GLPI: "no longer accepts the access" | A month without use, or the client was deleted. Press **Connect to GLPI** again. |
-| GLPI: "the new API of GLPI is turned off" or "no API of version 2" | Turn the API on at **Setup → General → API**, or GLPI is older than 11: use the API token. |
+| GLPI: "the new API of GLPI is turned off" | Turn the API on at **Setup → General → API**. |
+| GLPI: "no new API there (status 404)" | GLPI is older than 11: use the API token. Or the address is not that of GLPI, or a proxy in front of it does not let `/api.php/` through. |
+| GLPI: "tells nothing without signing in (status 401)" | Nothing is wrong. Press **Connect to GLPI**; the version is known after that. |
+| GLPI: "does not accept the access of NetMedic (status 401)" | Press **Connect to GLPI** again. If it stays, a proxy in front of GLPI may remove the header `Authorization`. |
+| GLPI: "refuses its API to NetMedic (status 403)" | A proxy or a firewall in front of GLPI does not let the NetMedic server use `/api.php/`. |
+| GLPI: "allow the scope" | Add the scope **api** to the OAuth client in GLPI, and connect again. |
+| GLPI: "too many requests" (429), or status 500 and above | GLPI or a proxy in front of it has the trouble. NetMedic keeps its access and tries again by itself. |
+| GLPI: "has no API of version 2 there" | A mistake of NetMedic 1.8.0, also with GLPI 11 and 12. Update to 1.8.1 and press **Connect to GLPI** again; the OAuth client stays. |
 | GLPI: assets are missing | The user may not see their entity, or not the entities below it; or the settings limit what is read. |
 | Zoho Desk: the one-time code is refused | It is older than the time that you chose, or was used once. Make a new one, and save right after. |
 | Zoho Desk asks for a new code | The access was ended in Zoho, or somebody removed the client. |

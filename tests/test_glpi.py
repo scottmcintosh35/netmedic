@@ -421,6 +421,169 @@ class SigningIn(Assets):
         self.assertEqual(self.links.db.all("SELECT * FROM remote"), [], "a test stores nothing")
 
 
+class Versions(Assets):
+    """Which API a GLPI offers, and what its answers mean. 1.8.0 asked at /api.php/v2/ without the access, and took 401 for "too old"."""
+    TWELVE = "2.3.0 3.0.0"
+
+    def paths(self):
+        return [p.split("?")[0] for _, p, *_ in self.sim.asked]
+
+    def why(self, **more):
+        with self.assertRaises(UserError) as e:
+            self.connect(**more)
+        self.assertFalse(self.g.on)
+        return str(e.exception)
+
+    def tried(self, **more):
+        return [(s["ok"], s["text"]) for s in self.g.try_settings(dict({"url": self.sim.url}, **more))]
+
+    def whole(self, api):
+        """From the button to a device with its asset."""
+        n = sim.example(self.sim)
+        device = self.device("PC-ACCT-10", "192.0.2.110")
+        self.connect()
+        info = self.round()
+        self.assertEqual((info["api"], info["assets"], info["reads_only"], info["hidden"], info["waiting"]), (api, 6, True, [], 0))
+        a = self.g.assets()["Computer:%d" % n["pc"]]
+        self.assertEqual((a["user"], a["os"], a["memory"], a["disks"], a["model"], a["serial"]), ("Dana Reed", "Windows 11 Pro", 16384, [["C:", 487424]], "Micro 7010", "EXC7010A"))
+        self.assertEqual(info["linked"], 1)
+        self.assertEqual(self.refs(), {a["ref"]: device})
+        self.assertEqual({k: self.fact(device).get(k) for k in ("model", "serial")}, {"model": "Micro 7010", "serial": "EXC7010A"})
+        self.assertEqual({m for m, p, *_ in self.sim.asked if "/token" not in p}, {"GET"}, "nothing but questions")
+
+    def test_glpi_11(self):
+        self.whole("2.3.0")
+        self.assertNotIn("/api.php/v2/", self.paths(), "there is no such address in GLPI")
+
+    def test_glpi_12(self):
+        self.sim.api = self.TWELVE
+        self.whole("2.3.0")
+
+    def test_only_version_3(self):
+        self.sim.api = "3.0.0"
+        self.whole("3.0.0")
+        self.assertIn("/api.php/v3/session", self.paths())
+
+    def test_versions_only_after_signing_in(self):
+        self.sim.api, self.sim.root_open = self.TWELVE, False
+        self.whole("2.3.0")
+        asked = [(p.split("?")[0], h.get("Authorization") or "") for _, p, _, h, _ in self.sim.asked]
+        self.assertEqual([p for p, _ in asked][:3], ["/api.php/token", "/api.php/", "/api.php/v2/session"])
+        self.assertTrue(asked[1][1].startswith("Bearer eyJ"), "the access is sent with the question after the version")
+
+    def test_versions_only_at_version_2(self):
+        self.sim.welcome = ("v2",)
+        for self.sim.root_open in (True, False):
+            self.connect()
+            self.assertEqual(self.round()["api"], "2.3.0")
+
+    def test_the_connection_test_without_an_access(self):
+        self.assertEqual(self.tried()[0], (True, "GLPI answers, with the new API in version 2.3.0"))
+        self.sim.root_open = False
+        steps = self.tried()
+        self.assertEqual([ok for ok, _ in steps], [None, False])
+        self.assertIn("without signing in (status 401)", steps[0][1])
+        self.assertIn("press \"Connect to GLPI\"", steps[1][1])
+        self.assertNotIn("GLPI 11 or newer", json.dumps(steps))
+        self.assertEqual([h.get("Authorization") for _, _, _, h, _ in self.sim.asked], [None] * len(self.sim.asked))
+
+    def test_an_access_that_ran_out(self):
+        for self.sim.bad_token in (400, 401):
+            for self.sim.root_open in (True, False):
+                with self.subTest(status=self.sim.bad_token, root_open=self.sim.root_open):
+                    self.connect()
+                    self.sim.expire()
+                    self.sim.asked.clear()
+                    self.round()
+                    self.assertEqual(self.paths()[:4], ["/api.php/", "/api.php/", "/api.php/token", "/api.php/"], "is GLPI well? then one new access, and the same question again")
+                    self.assertEqual(self.paths().count("/api.php/token"), 1)
+
+    def test_a_refresh_token_is_not_risked_while_glpi_is_unwell(self):
+        """It works only once: if the answer with the new one gets lost, somebody has to connect again."""
+        self.connect()
+        self.g.access.now = ("", 0.0, "")                  # as after a restart
+        for status in (429, 500, 502, 503):
+            self.sim.down = status
+            self.sim.asked.clear()
+            self.assertIn("status %d" % status, self.fails())
+            self.assertEqual(self.paths(), ["/api.php/"])
+        self.sim.down = None
+        self.round()
+
+    def test_a_proxy_that_wants_the_access_everywhere(self):
+        """Its 401 is not from GLPI. NetMedic can renew its access all the same."""
+        self.connect()
+        whole = self.sim.answer
+        self.sim.answer = lambda method, path, query, headers, body: whole(method, path, query, headers, body) if headers.get("Authorization") or path.endswith("/token") else (401, b"<html>Sign in</html>", {"Content-Type": "text/html"})
+        self.g.access.now = ("", 0.0, "")
+        self.round()
+
+    def test_an_access_that_is_never_accepted(self):
+        for self.sim.bad_token in (400, 401):
+            self.connect()
+            kept = self.g.set["refresh"]
+            with mock.patch.object(self.g.access, "token", return_value="made-up-access-0123456789"):
+                self.sim.asked.clear()
+                said = self.fails()
+            self.assertIn("does not accept the access of NetMedic (status 401)", said)
+            self.assertNotIn("GLPI 11 or newer", said)
+            self.assertNotIn("made-up-access", said)
+            self.assertEqual((len(self.sim.asked), self.g.set["refresh"]), (2, kept), "it does not ask for ever, and forgets nothing")
+
+    def test_each_status_has_its_own_reason(self):
+        words = {401: "does not accept", 403: "refuses its API to NetMedic (status 403)", 404: "no new API there (status 404); that needs GLPI 11 or newer", 429: "too many requests at the moment (status 429)", 500: "answers with status 500; something is wrong there", 200: "does not answer like GLPI"}
+        for status, reason in words.items():
+            with self.subTest(status):
+                self.sim.root_status = status
+                said = self.why()
+                self.assertIn(reason, said)
+                self.assertEqual("GLPI 11 or newer" in said, status == 404)
+                self.assertEqual([o for k, o in words.items() if k != status and o in said], [])
+        self.sim.root_status = None
+        self.connect()
+        self.round()
+
+    def test_turned_off_and_without_the_scope(self):
+        self.sim.enabled = False
+        self.assertIn("the new API of GLPI is turned off", self.why())
+        self.assertIn("the new API of GLPI is turned off", self.tried()[0][1])
+        self.sim.enabled, self.sim.scopes = True, False
+        self.assertIn("allow the scope \"api\"", self.why())
+
+    def test_versions_that_nobody_knows_yet(self):
+        self.sim.api = "4.0.0"
+        self.assertIn("offers its API in version 4.0.0, but NetMedic knows only 2 and 3", self.why())
+        self.sim.api = "20.1.0"
+        self.assertIn("version 20.1.0", self.why(), "20 is not 2")
+        self.sim.api = "2.3.0 2.10.0"
+        self.connect()
+        self.assertEqual(self.round()["api"], "2.10.0")
+
+    def test_only_reading_with_every_version(self):
+        for self.sim.api in ("2.3.0", self.TWELVE, "3.0.0"):
+            for self.sim.root_open in (True, False):
+                self.sim.rights = {"computer": 31, "networking": 1}
+                self.assertIn("could change computers", self.why())
+                self.assertEqual(self.g.set["refresh"], "")
+                self.sim.rights = {"computer": 1, "networking": 1}
+                self.connect()
+                self.assertTrue(self.round()["reads_only"])
+                self.g.disconnect("ada")
+
+    def test_an_existing_client_goes_on(self):
+        """After an update nobody has to enter anything again, also if connecting had failed before."""
+        self.sim.api = self.TWELVE
+        self.sim.redirects = [HERE + glpi_oauth.CALLBACK]
+        self.g.begin(dict(OAUTH, url=self.sim.url, on=False), "session-of-ada", "ada")          # 1.8.0 came as far as this
+        self.g.load()
+        self.assertEqual((self.g.set["client_id"], self.g.set["client_secret"]), (sim.CLIENT, sim.SECRET))
+        go, cookie = self.g.begin({}, "session-of-ada", "ada")
+        self.g.access.finish({k: v[0] for k, v in parse_qs(urlsplit(self.sim.allow(go)).query).items()}, cookie, lambda session: True)
+        self.round()
+        self.g.load()
+        self.assertEqual(self.round()["api"], "2.3.0")
+
+
 class Matching(unittest.TestCase):
     """The rules by themselves: which signs are enough, and which are not."""
 

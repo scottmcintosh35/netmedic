@@ -917,6 +917,8 @@ What you may notice, coming from 1.2.0 or earlier:
 * `netmedic check URL` now tests exactly that page. It ends with exit code 1 when the page is missing or the server reports an error.
 * Runs that an older version showed are not taken over, because it kept them only in memory.
 
+**To go back to 1.8.0**, set `NETMEDIC_VERSION` to `1.8.0`. Everything goes on, but **Connect to GLPI** does not work there.
+
 **To go back to 1.7.1**, set `NETMEDIC_VERSION` to `1.7.1`. Everything goes on. Dashboards, wallboards, branding, map, status page and notes about devices are not shown there, and GLPI is not used; values that were taken over into name, kind, location, department and description stay. All of it is back when you return.
 Own roles go on without the permissions that 1.7.1 does not know; if you change something under **Accounts and access** there, give them again later. Whoever had chosen Technician mode sees Simple mode there.
 1.7.1 cannot restore a backup made by 1.8.0 that contains something of GLPI, branding, dashboards, wallboards, the map, the status page or notes about devices, or kinds of devices that are not reported as missing in NetBox.

@@ -15,6 +15,7 @@ from urllib.parse import urlencode, urlsplit
 
 from .connections import LOCAL, Refused, Unsure, host_of, patience, request, without
 from .core import UserError
+from .glpi_api import Modern
 from .sso import challenge
 
 CALLBACK, MINUTES, ATTEMPTS = "/api/connections/glpi/callback", 10, 20
@@ -133,6 +134,7 @@ class Access:
             token, until, belongs = self.now
             if token and not fresh and belongs == s["refresh"] and time.monotonic() < until:
                 return token
+            Modern(s).awake()
             try:
                 got = self._ask(s, grant_type="refresh_token", refresh_token=s["refresh"])
             except Refused as e:
