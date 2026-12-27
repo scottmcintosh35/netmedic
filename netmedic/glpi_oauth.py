@@ -64,7 +64,8 @@ class Access:
             while len(self.tries) >= ATTEMPTS:
                 self.tries.pop(next(iter(self.tries)))
             self.tries[state] = {"until": now + MINUTES * 60, "verifier": verifier, "cookie": cookie, "session": session, "who": who, "for": self._for(s), "redirect": redirect(s)}
-        query = {"response_type": "code", "client_id": s["client_id"], "redirect_uri": redirect(s), "scope": "api", "state": state, "code_challenge": challenge(verifier), "code_challenge_method": "S256"}
+        # GLPI gives only those scopes that are ticked at its client: without "graphql" everything works but the hardware addresses of network ports
+        query = {"response_type": "code", "client_id": s["client_id"], "redirect_uri": redirect(s), "scope": "api graphql", "state": state, "code_challenge": challenge(verifier), "code_challenge_method": "S256"}
         return s["url"] + "/api.php/v2/authorize?" + urlencode(query), cookie
 
     @staticmethod

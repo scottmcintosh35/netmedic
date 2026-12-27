@@ -2,13 +2,13 @@
 
 Both give the same here: a list of assets, each as one plain dictionary. Nothing in this file changes anything in GLPI.
 The older API tells more: only there, a network port comes with its IP addresses. NetMedic therefore takes it first if it
-has a token for it. Neither way needs the password of a user: see glpi_oauth.py for the newer one.
+has a token for it. What the new one tells about the network is in glpi_net.py. Neither way needs the password of a user: see glpi_oauth.py for the newer one.
 """
 import re
 import time
 from urllib.parse import urlencode
 
-from . import unify
+from . import glpi_net, unify
 from .connections import Refused, host_of, patience, request, without
 from .core import UserError
 from .privacy import safe_note
@@ -22,7 +22,7 @@ BUDGET = 150                                           # seconds for the details
 VIRTUAL = re.compile(r"virtual(?!io)|vpn|tunnel|\btap\d*\b|\btun\d*\b|anyconnect|fortinet|globalprotect|pangp|wireguard|zerotier|tailscale|vethernet|\bveth|docker|\bbr-|virbr|vmnet|npcap|loopback|teredo|isatap|miniport|bluetooth|pseudo|wi-?fi direct", re.I)
 # What manufacturers write where a serial number belongs.
 NO_SERIAL = re.compile(r"^(?:0+|1234567890?|x+|n/?a|none|null|unknown|default( string)?|not (?:specified|applicable|available)|(?:system |chassis )?serial ?(?:number|no\.?)?|to be filled.*|o\.?e\.?m\.?|empty|invalid|[-. ]*)$", re.I)
-MAJOR = ("2", "3")                                     # versions of the new API that NetMedic knows, the preferred one first: GLPI 12 has both, and what NetMedic reads is the same in both
+MAJOR = ("2", "3")                                     # versions of the new API that NetMedic knows, the preferred one first: GLPI 12 has both, and what they tell about assets is the same
 AWAY = ("disabled", "ERROR_LOGIN_WITH_TOKEN_DISABLED", "missing")          # this API is not there; the other one may be
 RIGHTS, CHANGING = ("computer", "networking", "printer", "phone", "peripheral", "monitor"), 2 | 4 | 8 | 16 | 64 | 128 | 512 | 2048          # how GLPI names the rights to assets, and which bits are more than reading
 WORDS = {
@@ -99,6 +99,7 @@ class Client:
     def __init__(self, s):
         self.s, self.base, self.head, self.hidden, self.version, self.api, self.left = s, "", {}, [], "", "", 0
         self.denied, self.cut = [], False                  # kinds that may not be read; were there more than NetMedic reads?
+        self.totals, self.total, self.offered, self.network = {}, 0, [], {}          # {kind: how many GLPI has, and why some are not used}; the versions that this GLPI has; what it says about the network, see glpi_net.py
         self.user, self.profile, self.may_change = "", "", None          # who NetMedic is there, and what this person could change: names, or None if GLPI does not say
 
     def __enter__(self):
@@ -119,6 +120,15 @@ class Client:
 
     def ask(self, url, **more):
         return request(url, self.s["ca"], self.s["plain"], **more)
+
+    def usable(self, kind, found):
+        """[(kind, row)] without the trash and the templates of GLPI. Its own numbers count both, so they are written down."""
+        trash = [x for x in found.values() if number(x.get("is_deleted"))]
+        models = [x for x in found.values() if number(x.get("is_template")) and not number(x.get("is_deleted"))]
+        rows = [(kind, x) for x in found.values() if not number(x.get("is_deleted")) and not number(x.get("is_template"))]
+        self.totals[kind] = {"total": max(self.total, len(found)), "trash": len(trash), "templates": len(models), "read": len(rows)}
+        self.cut = self.cut or len(found) >= MANY
+        return rows
 
     def hide(self, what):
         if what not in self.hidden:
@@ -187,7 +197,7 @@ class Legacy(Client):
 
     def pages(self, kind, keys=(), more=(), most=MANY, size=PAGE):
         """Every entry of one kind, with the names of what its numbers mean in "_keys_names"."""
-        out, at = {}, 0
+        out, at, self.total = {}, 0, 0
         while len(out) < most:
             query = [("range", "%d-%d" % (at, at + size - 1)), ("get_hateoas", 0)] + [("add_keys_names[%d]" % i, k) for i, k in enumerate(keys)] + list(more)
             try:
@@ -201,7 +211,8 @@ class Legacy(Client):
             out.update({x["id"]: x for x in got if isinstance(x, dict) and isinstance(x.get("id"), int)})
             at += size
             m = re.search(r"/(\d+)\s*$", headers.get("Content-Range") or "")
-            if not got or at >= (int(m.group(1)) if m else 0):
+            self.total = int(m.group(1)) if m else len(out)
+            if not got or at >= (self.total if m else 0):
                 break
         return out
 
@@ -259,8 +270,7 @@ class Legacy(Client):
                     raise
                 denied.append(kind)
                 continue
-            self.cut = self.cut or len(found) >= MANY
-            rows += [(kind, x) for x in found.values() if not number(x.get("is_deleted")) and not number(x.get("is_template"))]
+            rows += self.usable(kind, found)
         if denied and len(denied) == len(kinds):
             raise UserError("the user of NetMedic may not read any assets in GLPI; give its profile the right to read them")
         for kind in denied:
@@ -352,8 +362,9 @@ class Modern(Client):
             first = first or status
         else:
             raise self._missing(first)
-        offered = [str(v.get("version") or "") for v in hello["api_versions"] if isinstance(v, dict)]
-        for major in MAJOR:
+        offered = self.offered = [text(v.get("version"), 20) for v in hello["api_versions"] if isinstance(v, dict)]
+        first = s.get("version", "auto")
+        for major in sorted(MAJOR, key=lambda v: v != first):
             fitting = [v for v in offered if v.split(".")[0] == major]
             if fitting:
                 self.api, self.base = max(fitting, key=lambda v: [number(p) for p in v.split(".")]), s["url"] + "/api.php/v" + major
@@ -372,13 +383,13 @@ class Modern(Client):
         host = host_of(self.s["url"])
         return self.refused("%s does not answer like GLPI; is the address right?" % host if status == 200 else "%s has no new API there (status %d); that needs GLPI 11 or newer. Is the address right?" % (host, status), status, code="missing")
 
-    def _get(self, where):
+    def _get(self, where, **more):
         """One request, with the access if there is one. GLPI answers with 400 "Invalid OAuth token" when its hour is over; then it is asked again, once, with a new one."""
         old = lambda status, answer: status == 401 or status == 400 and isinstance(answer, dict) and "token" in str(answer.get("title")).lower()
-        status, headers, answer = self.ask(where, headers=self.head)
+        status, headers, answer = self.ask(where, headers=self.head, **more)
         if self.head and old(status, answer):
             self.head = {"Authorization": "Bearer " + self.access(True)}
-            status, headers, answer = self.ask(where, headers=self.head)
+            status, headers, answer = self.ask(where, headers=self.head, **more)
             status = 401 if old(status, answer) else status
         return status, headers, answer
 
@@ -420,22 +431,23 @@ class Modern(Client):
                 raise
 
     def call(self, path, query=None):
-        """One request. This class knows no other method than GET: it cannot change anything."""
+        """One request. This method knows nothing but GET, and the only other one is ask_ports() of glpi_net.py: this class cannot change anything."""
         status, headers, answer = self._get("%s/%s%s" % (self.base, path, "?" + urlencode(query) if query else ""))
         if status in (200, 206):
             return answer, headers
         raise self._trouble(status, headers, answer, path)
 
     def pages(self, path, more=(), most=MANY, size=PAGE):
-        out, at = {}, 0
-        while len(out) < most:
-            got, headers = self.call(path, [("start", at), ("limit", size)] + list(more))
+        out, at, self.total = {}, 0, 0
+        while len(out) < most:                             # sorted: without that, a list in parts may show an entry twice and another one never
+            got, headers = self.call(path, [("start", at), ("limit", size), ("sort", "id")] + list(more))
             if not isinstance(got, list):
                 raise self.refused("GLPI answers in a way that NetMedic does not know (%s)" % path, 0)
             out.update({x["id"]: x for x in got if isinstance(x, dict) and isinstance(x.get("id"), int)})
             at += size
             m = re.search(r"/(\d+)\s*$", headers.get("Content-Range") or "")
-            if not got or (at >= int(m.group(1)) if m else len(got) < size):
+            self.total = int(m.group(1)) if m else len(out)
+            if not got or (at >= self.total if m else len(got) < size):
                 break
         return out
 
@@ -464,9 +476,7 @@ class Modern(Client):
         denied = self.denied
         for kind in kinds:
             try:
-                found = self.pages("Assets/" + kind)
-                self.cut = self.cut or len(found) >= MANY
-                rows += [(kind, x) for x in found.values() if not x.get("is_deleted") and not x.get("is_template")]
+                rows += self.usable(kind, self.pages("Assets/" + kind))
             except Refused as e:
                 if e.status not in (403, 404):
                     raise
@@ -485,6 +495,7 @@ class Modern(Client):
                 break
         out, end = [], time.time() + BUDGET
         self.gone, self.left = set(), 0
+        cards, agents = glpi_net.ports(self, [k for k in kinds if k not in denied]), glpi_net.agents(self)
         for kind, x in rows:
             groups = x.get("group") if isinstance(x.get("group"), list) else [x.get("group")]
             place = of(x, "location")
@@ -492,13 +503,15 @@ class Modern(Client):
                       type=text(of(x, "type").get("name")), status=text(of(x, "status").get("name")), location=places.get(place.get("id")) or text(place.get("completename") or place.get("name"), 500), department=next((text(g.get("completename") or g.get("name")) for g in groups if isinstance(g, dict)), ""),
                       entity=text(of(x, "entity").get("completename") or of(x, "entity").get("name"), 500), uuid=text(x.get("uuid"), 60).lower(), inventoried=stamp(x.get("last_inventory_update")), changed=str(x.get("date_mod") or "")[:25])
             old = before.get(a["ref"]) or {}
-            if old.get("complete") and old.get("changed") == a["changed"]:
-                a.update({k: old[k] for k in ("os", "os_version", "cpu", "memory", "disks", "nics", "complete")})
-            elif kind != "Monitor" and time.time() < end:
-                self._parts(a, "Assets/%s/%d/" % (kind, x["id"]))
+            agent = agents.get(a["ref"]) or {}
+            same = old.get("complete") and old.get("changed") == a["changed"] and (not self.s.get("files") or not agent or old.get("filed") is not None)
+            if same or kind != "Monitor" and time.time() >= end:
+                a.update({k: old[k] for k in ("os", "os_version", "cpu", "memory", "disks") if k in old}, cards=old.get("cards", old.get("nics", [])), filed=old.get("filed") if self.s.get("files") else None, complete=bool(same))
+                self.left += not same
             elif kind != "Monitor":
-                self.left += 1
-                a.update({k: old[k] for k in ("os", "os_version", "cpu", "memory", "disks", "nics") if k in old})
+                self._parts(a, "Assets/%s/%d/" % (kind, x["id"]))
+                a["filed"] = glpi_net.filed(self, agent["id"]) if self.s.get("files") and agent else None
+            a["nics"] = glpi_net.merged(a.get("filed") or [], cards.get(a["ref"], []), a.get("cards", []), agent.get("nics", []))
             out.append(a)
         return out
 
@@ -523,7 +536,7 @@ class Modern(Client):
             a.update(os=name(system[0], "operatingsystem"), os_version=name(system[0], "version"))
         a["cpu"] = cpus([name(x, "processor") for x in self._list(path, "Component/Processor", "processors")])
         a["memory"] = sum(number(x.get("size")) for x in self._list(path, "Component/Memory", "memory"))
-        a["nics"] = [nic(name(x, "network_card"), x.get("mac")) for x in self._list(path, "Component/NetworkCard", "network cards")]
+        a["cards"] = [nic(name(x, "network_card"), x.get("mac")) for x in self._list(path, "Component/NetworkCard", "network cards")]
         if self.at_least(2, 3):
             a["disks"] = [[text(x.get("mount_point") or x.get("name") or x.get("device"), 60), number(x.get("total_size"))] for x in self._list(path, "Volume", "storage") if number(x.get("total_size"))][:24]
         a["complete"] = True
