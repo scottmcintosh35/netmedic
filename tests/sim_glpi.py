@@ -1,7 +1,10 @@
 """A simulated GLPI for tests: the older API (apirest.php), the new one (api.php/v2) and OAuth, as far as NetMedic talks to them.
 
-It follows the public documentation and the public source of GLPI 10 and 11; it was not compared with a running GLPI. Nothing
+It follows the public documentation and the public source of GLPI 10, 11 and 12; it was not compared with a running GLPI. Nothing
 leaves this computer, and every name, number, token and password here is made up.
+
+Which addresses the new API has is as in ApiController.php and Router.php of GLPI 11.0.0 to 12.0.3: "/api.php/" tells the versions
+to everybody. "/api.php/v2/" is no address of its own there: without an access it answers with 401, and with one with 404.
 """
 import base64
 import hashlib
@@ -23,7 +26,8 @@ class Glpi(Site):
     """asset() enters something; the attributes say how this GLPI is set up."""
 
     def __init__(self, port=0, version="10.0.18", api="2.3.0", cert=None):
-        self.version, self.api = version, api              # api "": a GLPI without the new one
+        self.version, self.api = version, api              # api: the versions of the new one, as "2.3.0 3.0.0" for GLPI 12; "": a GLPI without it
+        self.enabled, self.root_open, self.root_status, self.welcome, self.bad_token, self.scopes = True, True, None, ("",), 400, True          # root_open: are the versions told to everybody? welcome: where they are told
         self.legacy, self.need_app, self.by_token = True, False, True
         self.rights = {"computer": 1, "networking": 1, "printer": 1, "phone": 1, "peripheral": 1, "monitor": 1}
         self.tells_rights, self.forbidden, self.sessions = True, set(), {}
@@ -84,9 +88,12 @@ class Glpi(Site):
             return 204, None, {}
         if path.startswith(("/apirest.php", "/api.php/v1")):
             return self._legacy(method, path.split(".php/v1" if path.startswith("/api.php") else ".php", 1)[1].strip("/"), query, headers, body)
-        m = re.match(r"^/api\.php(?:/v2(?:\.\d+)*)?/(.*)$", path)
+        m = re.match(r"^/api\.php(?:/(.*))?$", path)
         if m and self.api:
-            return self._modern(method, m.group(1).strip("/"), query, headers, body)
+            rest, offered = (m.group(1) or "").strip("/"), sorted(self.api.split())
+            v = re.match(r"^v(\d+(?:\.\d+)*)/(.*)$", rest)          # "v2" alone is not taken for a version, just as in GLPI
+            asked = max([o for o in offered if v and o.startswith(v.group(1))] or offered[-1:])
+            return self._modern(method, v.group(2) if v else rest, query, headers, body, asked)
         return 404, b"<html>Not found</html>", {"Content-Type": "text/html"}
 
     # the older API
@@ -172,25 +179,32 @@ class Glpi(Site):
 
     # the new API
 
-    def _modern(self, method, path, query, headers, body):
-        no = lambda status, code, title: (status, {"status": code, "title": title, "detail": None}, {})
-        if path == "" and method == "GET":
-            return 200, {"message": "Welcome to GLPI API", "api_versions": [{"api_version": "1", "version": "1.0.0", "endpoint": self.url + "/api.php/v1"}, {"api_version": "2", "version": self.api, "endpoint": self.url + "/api.php/v2"}]}, {}
+    def _modern(self, method, path, query, headers, body, api):
+        no = lambda status, code, title, detail=None: (status, {"status": code, "title": title, "detail": detail}, {})
+        sign = headers.get("Authorization") or ""
+        t = self.tokens.get(sign[7:]) if sign.startswith("Bearer ") else None
+        if sign and self.enabled and (not t or t["until"] < time.time()):          # also where nobody has to sign in
+            return no(400, "ERROR_INVALID_PARAMETER", "Invalid OAuth token", "The access token could not be verified") if self.bad_token == 400 else no(self.bad_token, "ERROR_UNAUTHENTICATED", "You are not authenticated", "The Authorization header is missing or invalid")
+        if not self.enabled and path != "token":
+            return no(403, "ERROR_RIGHT_MISSING", "You don't have permission to perform this action.", "The High-Level API is disabled")
+        if path in self.welcome and method == "GET":
+            if self.root_status:
+                return self.root_status, b"<html>Something else</html>", {"Content-Type": "text/html"}
+            if t or self.root_open:
+                return 200, {"message": "Welcome to GLPI API", "api_versions": [{"api_version": "1", "version": "1.0.0", "endpoint": self.url + "/api.php/v1"}] + [{"api_version": v[0], "version": v, "endpoint": self.url + "/api.php/v" + v[:3]} for v in self.api.split()]}, {}
         if path == "authorize":
             return self._authorize(method, query, body)
         if path == "token" and method == "POST":
             return self._token(headers, body)
-        sign = headers.get("Authorization") or ""
         if not sign:
-            return no(401, "ERROR_UNAUTHENTICATED", "You are not authenticated")
-        t = self.tokens.get(sign[7:]) if sign.startswith("Bearer ") else None
-        if not t or t["until"] < time.time():
-            return 400, {"status": "ERROR_INVALID_PARAMETER", "title": "Invalid OAuth token", "detail": "The access token could not be verified"}, {}
+            return no(401, "ERROR_UNAUTHENTICATED", "You are not authenticated", "The Authorization header is missing or invalid")
+        if not self.scopes:
+            return no(403, "ERROR_RIGHT_MISSING", "You don't have permission to perform this action.", "You do not have the required scope(s) to access this endpoint.")
         if method != "GET":
             return no(405, "ERROR", "this simulated GLPI is not written to")
         if path.lower() == "session":
             profile = {"id": 5, "name": "Read inventory", "interface": "central"}
-            if self.tells_rights and self.api >= "2.2":
+            if self.tells_rights and api >= "2.2":
                 profile["rights"] = dict(self.rights)
             return 200, {"current_time": "2027-01-15T08:00:00+00:00", "user_id": 9, "name": t["person"], "friendly_name": "NetMedic", "active_profile": profile, "active_entity": {"id": 0, "short_name": "Example Company", "complete_name": "Example Company", "recursive": 1}}, {}
         m = re.match(r"^Assets/([A-Za-z]+)(?:/(\d+)/(.+))?$", path)
@@ -199,7 +213,7 @@ class Glpi(Site):
             if kind in self.forbidden:
                 return no(403, "ERROR_RIGHT_MISSING", "You don't have permission to perform this action.")
             if m.group(2):
-                got = self._part(kind, int(m.group(2)), m.group(3))
+                got = self._part(kind, int(m.group(2)), m.group(3), api)
                 return no(404, "ERROR_ITEM_NOT_FOUND", "Item not found") if got is None else self._some(got, query)
             return self._some([self._shown(kind, x) for x in self.tables.get(kind, {}).values()], query)
         if path == "Dropdowns/Location" and "Location" not in self.forbidden:
@@ -228,11 +242,11 @@ class Glpi(Site):
             out["last_inventory_update"] = x["last_inventory_update"].replace(" ", "T") + "+00:00"
         return out
 
-    def _part(self, kind, i, part):
+    def _part(self, kind, i, part, api):
         mine = lambda table: [x for x in self.tables.get(table, {}).values() if x["itemtype"] == kind and x["items_id"] == i]
         if i not in self.tables.get(kind, {}):
             return None
-        if part == "OSInstallation" and self.api >= "2.2":
+        if part == "OSInstallation" and api >= "2.2":
             return [{"id": x["id"], "operatingsystem": self._of("OperatingSystem", x["operatingsystems_id"]), "version": self._of("OperatingSystemVersion", x["operatingsystemversions_id"]), "is_deleted": False} for x in mine("Item_OperatingSystem")]
         if part == "Component/Processor":
             return [{"id": x["id"], "processor": self._of("DeviceProcessor", x["deviceprocessors_id"]), "nbcores": x["nbcores"]} for x in mine("Item_DeviceProcessor")]
@@ -240,7 +254,7 @@ class Glpi(Site):
             return [{"id": x["id"], "size": x["size"]} for x in mine("Item_DeviceMemory")]
         if part == "Component/NetworkCard":
             return [{"id": n + 1, "network_card": {"id": n + 1, "name": name}, "mac": mac} for n, (_, name, mac, _) in enumerate(self.ports.get((kind, i), []))]
-        if part == "Volume" and self.api >= "2.3":
+        if part == "Volume" and api >= "2.3":
             return [{"id": x["id"], "name": x["name"], "mount_point": x["mountpoint"], "total_size": x["totalsize"], "free_size": x["freesize"]} for x in mine("Item_Disk")]
         return None
 
