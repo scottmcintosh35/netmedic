@@ -73,7 +73,7 @@ def main():
     a = alerts.Alerts(FOLDER)
     a.store = db
     summaries.make_due(db, a, now)
-    a.save_window({"name": "Backup night", "repeat": "weekly", "days": [6], "start": "02:00", "minutes": 120})
+    a.save_window({"name": "Backup night", "repeat": "weekly", "days": [(time.localtime(now).tm_wday + 3) % 7], "start": "02:00", "minutes": 120})          # never while the tests run: during a maintenance much is shown differently
     db.write(("INSERT INTO message (created, channel, kind, title, body, tries, next, sent) VALUES (?, 'email', 'problem', 'NetMedic: The internet cannot be reached', ?, 1, NULL, ?)", (now - 9.4 * H, json.dumps({"body": "", "facts": []}), now - 9.4 * H)))
     db._old_incidents()                                    # one incident for each outage with what it caused, as an update from an older version makes them
     db.db.commit()
