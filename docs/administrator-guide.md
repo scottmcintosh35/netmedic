@@ -917,6 +917,8 @@ What you may notice, coming from 1.2.0 or earlier:
 * `netmedic check URL` now tests exactly that page. It ends with exit code 1 when the page is missing or the server reports an error.
 * Runs that an older version showed are not taken over, because it kept them only in memory.
 
+**To go back to 1.8.1**, set `NETMEDIC_VERSION` to `1.8.1`. Everything goes on, and imported devices stay in the list. 1.8.1 looks for all devices whose hardware address it knows, also for imported ones, and calls those that it has never seen *Not known*. It cannot undo an import; if you want to, do that first.
+
 **To go back to 1.8.0**, set `NETMEDIC_VERSION` to `1.8.0`. Everything goes on, but **Connect to GLPI** does not work there.
 
 **To go back to 1.7.1**, set `NETMEDIC_VERSION` to `1.7.1`. Everything goes on. Dashboards, wallboards, branding, map, status page and notes about devices are not shown there, and GLPI is not used; values that were taken over into name, kind, location, department and description stay. All of it is back when you return.
@@ -1011,7 +1013,7 @@ Python 3.8 or later and the standard library, nothing else; `cryptography` is op
 | `connections.py`, `linkroutes.py` | what all connections share: settings, secrets, requests, waiting, the list of changes, `connect.db`; their addresses in the web interface |
 | `zabbix.py`, `zabbix_words.py`, `zabbix_template.yaml` | Zabbix, explanations of its problems, the template |
 | `netbox.py`, `desk.py`, `tickettext.py` | NetBox; Zoho Desk, and the words of a ticket |
-| `glpi.py`, `glpi_api.py`, `glpi_oauth.py` | GLPI: settings and rounds, both of its APIs, Connect to GLPI |
+| `glpi.py`, `glpi_api.py`, `glpi_net.py`, `glpi_oauth.py`, `glpi_import.py` | GLPI: settings and rounds, both of its APIs, ports and addresses, Connect to GLPI, importing assets |
 | `matching.py`, `inventory.py` | which asset is which device; comparing, taking over, undoing |
 | `snmp.py`, `mibs.py`, `ports.py`, `traps.py` | the protocol, what devices report and the profiles of manufacturers, ports with their history, the receiver |
 | `unify.py`, `about.py`, `profile.py` | which entries belong to which device, and the page that shows them together, with its history and notes |

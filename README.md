@@ -19,7 +19,7 @@ and the wire directly, so it works on minimal servers where `dig`, `mtr`, `tcpdu
 * **[Administrator guide](docs/administrator-guide.md)**: accounts, Active Directory, single sign-on, services, monitoring, devices, locations, reports, alerts, backups, settings, upgrading, troubleshooting.
 * **[Dashboards](docs/dashboards.md)**, **[Wallboards](docs/wallboards.md)**, **[Network map](docs/network-map.md)**, **[Service status page](docs/status-page.md)**, **[Branding](docs/branding.md)**.
 * **[Connections](docs/connections.md)**: Zabbix, NetBox, GLPI, Zoho Desk, and switches, UPSs and servers over SNMP.
-* **[Changelog](CHANGELOG.md)**: what is new in 1.8.1.
+* **[Changelog](CHANGELOG.md)**: what is new in 1.8.2.
 
 ## Install with Portainer
 
@@ -59,7 +59,7 @@ the source can stay.
 | `NETMEDIC_PASSWORD` | made up | Left empty, a password is made up at the first start and printed in the container log. |
 | `NETMEDIC_PORT` | `8787` | Choose another one if this port is taken. |
 | `NETMEDIC_BIND` | `0.0.0.0` | One address of the server, to listen only there. |
-| `NETMEDIC_VERSION` | `latest` | For example `1.8.1`, to stay on one version. |
+| `NETMEDIC_VERSION` | `latest` | For example `1.8.2`, to stay on one version. |
 | `TZ` | `UTC` | Time zone of the times in the output, for example `America/Chicago`. |
 
 To update, open the stack, choose **Pull and redeploy**, turn on **Re-pull image and redeploy**, then **Update**. Without
@@ -95,7 +95,7 @@ The command line is there too: `docker exec -it netmedic netmedic doctor`.
 * **Ports of a switch**, drawn as they are: what is connected, how fast, how busy, with errors, VLAN and power; and the health of switches, UPSs and servers. Read with SNMP, encrypted with version 3. Devices can also report by themselves (traps).
 * **Zabbix**: its problems, explained in plain words next to the incidents of NetMedic, and a test that starts from there. NetMedic can send its measurements back; a template is included.
 * **NetBox**: the inventory next to the device, and a list of what does not fit reality. You decide about each difference.
-* **GLPI**: which device is which asset, who uses it, its model, serial number and equipment. NetMedic fills in what is missing here, shows it before it changes anything more, and only reads GLPI.
+* **GLPI**: which device is which asset, who uses it, its model, serial number and equipment. NetMedic fills in what is missing here, shows it before it changes anything more, and only reads GLPI. Assets that no scan has found can be [imported](docs/connections.md#import-assets), with a preview, and undone.
 * **Zoho Desk**: a ticket from what was found, which you read before it is sent. One problem makes one ticket.
 * **Locations**: other installations report to this one, signed, once a minute. You see whether an outage affects one location or several.
 * **Backups** by hand or by schedule, without passwords or encrypted. Before a restore you see what would change.
