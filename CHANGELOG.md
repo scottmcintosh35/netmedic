@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.8.0 (not released yet)
+## 1.8.0
 
 A new look, dashboards, wallboards, a network map, reports, a status page, and GLPI. What is new is optional; nothing is shared or public until somebody does it. Files and settings of 1.7.1 go on without a step in between, and you can go back, see
 [Upgrading](docs/administrator-guide.md#upgrading).
