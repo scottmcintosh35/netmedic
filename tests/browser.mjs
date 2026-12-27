@@ -141,7 +141,7 @@ const links = linked && await import(process.argv[2] === "--look" ? "./browser_l
   async "a step that was not tested says so"() {
     const p = await open(); await p.js('localStorage.setItem("mode", "advanced")'); await p.cmd("Page.reload"); await sleep(800); await p.go("run/doctor"); await p.until('$("#f-name")', "the form");
     await p.js('const e = $("#f-name"); e.value = "name-that-does-not-exist.example"; e.dispatchEvent(new Event("input", {bubbles: true})); $$("#main form button").find(b => b.textContent.trim() === "Run").click()');
-    await p.until('$(".item.skip")', "a step that was left out", 90);
+    await p.until('location.hash.startsWith("#/job/") && / took /.test($("#main .pagehead").innerText)', "the end of the run", 90); await p.until('$(".item.skip")', "a step that was left out");          // the page of the tool has an example with such a step as well
     const [text, place, before] = await p.js('const e = $(".item.skip"), r = e.getBoundingClientRect(), b = e.previousElementSibling.getBoundingClientRect(); return [e.innerText, [r.left, r.top + scrollY, r.width], [b.left, b.bottom + scrollY]]');
     has(text, "skipped, because"); must(place[2] > 100 && place[0] >= before[0] - 1 && place[1] >= before[1] - 1, "the line is not below the one before it: " + JSON.stringify([place, before]));
     return p;
