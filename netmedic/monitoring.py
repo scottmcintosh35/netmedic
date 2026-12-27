@@ -136,6 +136,7 @@ class Monitor:
         self.ports, self.behind = lambda: [], {}           # the important ports of switches, as _wanted() lists targets, and {number of a device: key of the port to which it is connected}
         self.beat, self.tested, self.told = None, None, 0.0       # when the loop last went round, and when a test last ended
         self.on, self.alerts, self.early = False, Alerts(data), Early(self)          # on: the network of this installation is watched
+        self.awaited = frozenset                           # gives the numbers of imported devices that a scan may still find; set by the connections
         self.devices, self.sites = devices.Devices(self), Sites(self)
         self.open_store()
 

@@ -8,17 +8,20 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from . import glpi_api, glpi_oauth, inventory, matching, settings, unify
+from . import glpi_api, glpi_import, glpi_net, glpi_oauth, inventory, matching, settings, unify
 from .connections import MISSING, Refused, Service, host_of, without
 from .core import UserError
 
 EVERY = [(0, "Only by hand"), (60, "Hour"), (360, "6 hours"), (720, "12 hours"), (1440, "Day")]
 AUTO = [("missing", "Fill in what is missing"), ("all", "Also replace what comes from a source that counts less"), ("off", "Change nothing by itself")]
+BRING = [("update", "Update existing devices only"), ("found", "Import missing GLPI devices, as soon as a scan has found them"), ("all", "Import missing GLPI devices, even if never discovered")]
+VERSION = [("auto", "Choose by itself: 2, or 3 where there is no 2"), ("2", "Version 2"), ("3", "Version 3 (GLPI 12 and newer)")]
 FIRST = [("kind", "By kind: NetBox for switches, routers, access points and UPSs, GLPI for all others"), ("glpi", "GLPI"), ("netbox", "NetBox"), ("netmedic", "NetMedic: what the device itself reports with SNMP"), ("zabbix", "Zabbix")]
 FIELDS = [
     ("read", "on", "flag", False, "Use GLPI", "NetMedic reads your assets. It cannot change anything there.", None),
     ("read", "url", "address", "", "Address of GLPI", "As in the browser, for example https://glpi.example.com.", None),
-    ("read", "api", "choice", "auto", "Which API", "GLPI 11 has both. Only the older one tells the IP addresses of an asset; NetMedic finds most devices without them.", [("auto", "Choose by itself"), ("v2", "The new one, with Connect to GLPI (GLPI 11 and newer)"), ("v1", "The older one, with an API token (GLPI 9.5 and newer)")]),
+    ("read", "api", "choice", "auto", "Which API", "GLPI 11 and 12 have both. The older one tells the IP addresses of all assets, the new one only of those with a GLPI agent.", [("auto", "Choose by itself"), ("v2", "The new one, with Connect to GLPI (GLPI 11 and newer)"), ("v1", "The older one, with an API token (GLPI 9.5 and newer)")]),
+    ("read", "version", "choice", "auto", "Version of the new API", "GLPI 12 offers 2 and 3. Both tell the same about assets and their network.", VERSION),
     ("read", "strict", "flag", True, "Accept only a GLPI user who cannot change assets", "NetMedic looks at the profile of this user, and refuses it if it has more than the right to read.", None),
     ("read", "ca", "pem", "", "Certificate of your own certificate authority", "Only if the certificate of GLPI was issued inside your company. Paste it as text (PEM).", None),
     ("read", "plain", "flag", False, "Allow an address without encryption (http://)", "The access can then be read on the way. Use it only in a protected network.", None),
@@ -31,18 +34,23 @@ FIELDS = [
     ("sync", "every", "choice", 360, "Synchronize every", "", EVERY),
     ("sync", "after_scan", "flag", True, "Also after each scan of the network", "So that a device that was just found gets its details at once.", None),
     ("what", "kinds", "many", [k for k, _ in glpi_api.KINDS if k != "Monitor"], "Kinds of assets", "", glpi_api.KINDS),
+    ("what", "files", "flag", False, "Also read the IP addresses in the inventories of the GLPI agents", "Only with the new API. GLPI gives the whole last inventory of a computer, also with names of users and programs. NetMedic keeps nothing of it but the network cards.", None),
     ("what", "entities", "text", "", "Only these entities", "One in each line, by name, with everything below it. Empty: all that the user may see.", None),
     ("what", "locations", "text", "", "Only these locations", "One in each line, by name, with everything below it. Empty: all.", None),
     ("use", "auto", "choice", "missing", "After each synchronization", "Only for devices that clearly belong to an asset. What somebody has entered by hand is never replaced.", AUTO),
     ("use", "fields", "many", [k for k, _ in inventory.LABELS if k != "text"], "What is taken over", "Without Assigned user, NetMedic keeps no names of users from GLPI. The description of an asset may contain anything, also about persons; everybody who sees the devices can read it here.", inventory.LABELS),
-    ("use", "adopt", "flag", False, "Put found devices into the list of devices", "If a scan has found them, and they clearly belong to an asset. Otherwise they wait under New until somebody names them.", None),
     ("use", "department", "choice", "group", "Department", "", [("group", "The group of the asset"), ("entity", "The entity of the asset")]),
     ("use", "silent", "choice", 30, "An asset was not seen lately after", "", [(7, "7 days"), (14, "14 days"), (30, "30 days"), (60, "60 days"), (90, "90 days"), (180, "180 days")]),
+    ("bring", "bring", "choice", "update", "Which devices get into the list", "This is about what happens by itself. In doubt, NetMedic never does it: such assets wait until somebody has looked at them. By hand, Devices > GLPI > Import works in any case.", BRING),
+    ("bring", "groups", "many", glpi_import.USUAL, "Asset categories to import", "", glpi_import.GROUPS),
+    ("bring", "preview", "flag", True, "Preview changes before importing", "Nothing is imported until somebody has seen it at Devices > GLPI > Import. Without it, each synchronization imports what is clear.", None),
+    ("bring", "associate", "flag", True, "Automatically associate future network discoveries", "When a scan finds a device that clearly is an imported one, both become one device. Otherwise somebody decides.", None),
 ] + [("first", "first_" + k, "choice", "kind", dict(inventory.LABELS)[k], "", FIRST) for k in inventory.SHARED]
 GROUPS = [("read", "Reading", "Works with GLPI 9.5 and newer. Make a user of its own for NetMedic in GLPI. Its profile needs the right to read computers, network equipment, printers, phones and devices, and nothing else."),
-          ("oauth", "Connect to GLPI (GLPI 11 and newer)", "Make an OAuth client in GLPI at Setup > OAuth Clients, with the grant \"Authorization Code\" and the scope \"api\", and enter the redirect address below there. Then press Connect to GLPI, and sign in there as the user made for NetMedic. NetMedic never sees a password."),
+          ("oauth", "Connect to GLPI (GLPI 11 and newer)", "Make an OAuth client in GLPI at Setup > OAuth Clients, with the grant \"Authorization Code\" and the scopes \"api\" and \"graphql\" (it tells the hardware addresses of network ports; without it, NetMedic knows only those of computers), and enter the redirect address below there. Then press Connect to GLPI, and sign in there as the user made for NetMedic. NetMedic never sees a password."),
           ("token", "API token (GLPI 9.5 and newer)", "The other way in, for a GLPI without OAuth. Turn the older API on in GLPI at Setup > General > API. Leave this empty if you use Connect to GLPI."),
           ("sync", "When", ""), ("what", "What is read", ""), ("use", "What NetMedic does with it", "Every change is noted at Devices > GLPI, and can be undone there."),
+          ("bring", "Devices that are only in GLPI", "An imported device is only entered in the list. NetMedic neither watches nor scans it because of that, and never calls it offline before it has seen it."),
           ("first", "Which source counts more", "When several systems know something about the same device. What was entered in NetMedic by hand always counts most. Who uses a device, its processor, memory, storage and entity come only from GLPI.")]
 RIGHT = {"computer": "computers", "networking": "network equipment", "printer": "printers", "phone": "phones", "peripheral": "devices", "monitor": "monitors"}
 FOREVER = 10 * 365 * 86400
@@ -79,6 +87,23 @@ class Glpi(Service):
             raise UserError("choose at least one kind of asset")
         return s
 
+    def load(self):
+        super().load()
+        self.older(self.stored())
+
+    def stored(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                out = json.load(f)
+            return out if isinstance(out, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def older(self, stored, into=None):
+        """Up to version 1.8.1 there was one switch for what is a choice now. It worked without a preview, so it still does."""
+        if stored.get("adopt") is True and "bring" not in stored:
+            (self.set if into is None else into).update(bring="found", preview=False)
+
     def cleaned(self, data):
         out, old = super().cleaned(data), self.set
         if out["client_id"] != old["client_id"]:           # another client: its secret and its access are other ones too
@@ -90,7 +115,8 @@ class Glpi(Service):
         return out
 
     def fitting(self, stored):
-        out, missing = super().fitting(stored)
+        out, missing = super().fitting({k: v for k, v in stored.items() if k != "adopt"})
+        self.older(stored, out)
         if self.set["refresh"] and (out["url"], out["client_id"]) == (self.set["url"], self.set["client_id"]):
             out["refresh"] = self.set["refresh"]           # GLPI replaces it each time, so the one in a backup is worth nothing any more
         if not glpi_api.ways(out):
@@ -176,11 +202,15 @@ class Glpi(Service):
                 step(False if s["strict"] else None, "The profile %s may also change %s in GLPI. NetMedic never does, but a user who can only read is safer" % (c.profile, ", ".join(RIGHT[k] for k in c.may_change)))
             else:
                 step(True, "The profile %s can only read assets" % c.profile)
+            if len([v for v in c.offered if v.split(".")[0] in glpi_api.MAJOR]) > 1:
+                step(None, "This GLPI offers its API in the versions %s. NetMedic uses %s; they tell the same about assets, and another one can be chosen above" % (" and ".join(v for v in c.offered if v.split(".")[0] in glpi_api.MAJOR), c.api))
             for kind in s["kinds"]:
                 n, words = c.count(kind), dict(glpi_api.KINDS)[kind]
                 step(n is not None, "%s: %s" % (words, "%d" % n if n is not None else "this user may not read them"))
+            step(None, "These are the numbers of GLPI. With the new API they include the trash and the templates, which NetMedic does not use. Devices > GLPI > Import shows after a synchronization what was left out, and why")
             if c.word == "v2":
-                step(None, "The new API does not tell the IP addresses of an asset. Devices are found by hardware address, serial number and host name")
+                for ok, words in glpi_net.tried(c, s["kinds"]):
+                    step(ok, words)
         except UserError as e:
             step(False, without(e, *self.access.hidden(s)))
         finally:
@@ -231,9 +261,15 @@ class Glpi(Service):
             db.write(*[("DELETE FROM link WHERE service = 'glpi' AND ref = ?", (ref,)) for ref in gone])
         self.again = self.again or bool(c.left)            # the new API is asked for each asset; what did not fit into this round comes next
         matching.join(self.links, now)
+        glpi_import.automatic(self.links, now)
         filled = inventory.automatic(self.links, now)
         found = inventory.Book(self.links, now).counts()
-        return {"version": c.version, "api": c.api, "way": c.word, "user": c.user, "profile": c.profile, "reads_only": None if c.may_change is None else not c.may_change, "assets": len(mine), "left_out": len(assets) - len(mine), "linked": found["confirmed"], "possible": found["possible"], "conflicts": found["conflict"],
+        kinds = {}
+        for a in assets:
+            kinds.setdefault(a["kind"], []).append(a["ref"] in chosen)
+        for kind, t in c.totals.items():
+            t.update(outside=kinds.get(kind, []).count(False), used=kinds.get(kind, []).count(True))
+        return {"totals": c.totals, "offered": [v for v in c.offered if v.split(".")[0] in glpi_api.MAJOR], "network": c.network, "version": c.version, "api": c.api, "way": c.word, "user": c.user, "profile": c.profile, "reads_only": None if c.may_change is None else not c.may_change, "assets": len(mine), "left_out": len(assets) - len(mine), "linked": found["confirmed"], "possible": found["possible"], "conflicts": found["conflict"],
                 "filled": filled, "hidden": c.hidden, "waiting": c.left, "cut": c.cut}
 
     def unwanted(self, assets, fields, now):
@@ -281,7 +317,7 @@ class Glpi(Service):
 
     def clean_up(self, db, s, now, born):
         old = min(now - s["monitor_days"] * 86400, now - 730 * 86400)
-        db.write(("DELETE FROM enrich WHERE time < ?", (old,)))
+        db.write(("DELETE FROM enrich WHERE time < ? AND field != 'import'", (old,)))
         if born:
             for table in ("fact", "ignored"):
                 db.write(*[("DELETE FROM %s WHERE device = ? AND born = ?" % table, (r["device"], r["born"])) for r in db.all("SELECT DISTINCT device, born FROM " + table) if born.get(r["device"]) != r["born"]])

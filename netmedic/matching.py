@@ -142,12 +142,12 @@ def against(d, ref, found, assets, devices):
 
 def match(assets, devices, joined=None, refused=()):
     """joined: {ref: device} of those that belong together already; refused: {(device, ref)}, and (None, ref) for an asset that belongs to none.
-    Returns ({ref: (device, how)}, [{"device", "ref", "text", "conflict"}] of what somebody should look at)."""
+    Returns ({ref: (device, how)}, [{"device", "ref", "text", "conflict", "second", "signs"}] of what somebody should look at). second: the device clearly is this asset, but another one is as well."""
     joined = joined or {}
     taken, claims, open_ = {d: ref for ref, d in joined.items()}, {}, []
 
-    def ask(d, ref, text, conflict=False):
-        open_.append({"device": d["id"], "ref": ref, "text": text, "conflict": conflict})
+    def ask(d, ref, text, conflict=False, second=False):
+        open_.append({"device": d["id"], "ref": ref, "text": text, "conflict": conflict, "second": second, "signs": sorted(found.get(ref, ()))})
     for d in devices.all.values():
         found = {ref: s for ref, s in signs(d, assets, devices).items() if (d["id"], ref) not in refused and (None, ref) not in refused}
         if d["id"] in taken:                               # what belongs together stays so, but a sign for another asset is worth a look
@@ -168,7 +168,7 @@ def match(assets, devices, joined=None, refused=()):
             if no:
                 ask(d, ref, no, bool(sure) or "serial number" in no)
             elif ref in joined:
-                ask(d, ref, "%s, but this asset belongs to another device already. Perhaps it is a second network card of the same machine" % "; ".join(found[ref][k] for k in ("mac", "serial", "name") if k in found[ref]))
+                ask(d, ref, "%s, but this asset belongs to another device already. Perhaps it is a second network card of the same machine" % "; ".join(found[ref][k] for k in ("mac", "serial", "name") if k in found[ref]), second=True)
             else:
                 claims.setdefault(ref, []).append((d, found[ref]))
             continue
@@ -181,6 +181,7 @@ def match(assets, devices, joined=None, refused=()):
         d, s = rows[0]
         out[ref] = (d["id"], next(k for k in ("mac", "serial", "name") if k in s))
         for other, s in rows[1:]:                          # a laptop with a cable and with wireless is in the list twice
+            found = {ref: s}
             ask(other, ref, "%s, but this asset fits %s better. Perhaps it is a second network card of the same machine" % ("; ".join(s[k] for k in ("mac", "serial", "name") if k in s), d["name"]))
     return out, open_
 
