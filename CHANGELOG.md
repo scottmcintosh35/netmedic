@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.8.1
+
+Corrections. Nothing has to be converted: files, settings and backups keep the format of 1.8.0, and you can go back to it at any time.
+
+### Corrected
+
+* **Connect to GLPI** did not work: after signing in, NetMedic said that GLPI "has no API of version 2 there; that needs GLPI 11 or newer". It asked for the version at an address that GLPI 11 and 12 do not have, without the access it had just got, and took the answer 401 for a missing API.
+  Now it asks at the right address, and sends the access with it. The OAuth client in GLPI, its client ID and its secret stay as they are: press **Connect to GLPI** again. The way with an API token was not affected.
+* **GLPI 12**: NetMedic looks which versions of the API are offered. It takes version 2 if it is there, as in GLPI 11 and 12, and otherwise version 3. What it reads is the same in both.
+* **Errors of GLPI** each have their own words: not signed in (401), not allowed, turned off or without the scope `api` (403), not there (404), too many requests (429), and trouble in GLPI itself (500 and above). Only 404 means that the API is missing.
+* *Test Connection* without an access says so if GLPI wants a sign-in before it tells its version.
+* **Ending the server**: a signal to end that came while a request was just being taken could get lost, and a container was then ended the hard way after 10 seconds.
+* The page for signing in shows your own name and logo from the first moment.
+
 ## 1.8.0
 
 A new look, dashboards, wallboards, a network map, reports, a status page, and GLPI. What is new is optional; nothing is shared or public until somebody does it. Files and settings of 1.7.1 go on without a step in between, and you can go back, see
