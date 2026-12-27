@@ -801,7 +801,7 @@ def _device(d):
     plan = json.loads(d["schedule"]) if d["schedule"] else None
     c = devices.clean({f: bool(d[f]) if f in ("important", "tell") else plan if f == "schedule" else d[f] for f in devices.FIELDS})
     out = dict(d, **{f: json.dumps(c[f]) if f == "schedule" and c[f] else c[f] for f in devices.FIELDS})
-    if isinstance(d["id"], bool) or not isinstance(d["id"], int) or d["state"] not in ("known", "new", "ignored") or d["source"] not in ("manual", "csv", "found", "zabbix", "netbox") or any(isinstance(d[k], bool) or not isinstance(d[k], (int, float, type(None))) for k in ("created", "first", "last")) or not isinstance(d["ip"], (str, type(None))):
+    if isinstance(d["id"], bool) or not isinstance(d["id"], int) or d["state"] not in ("known", "new", "ignored") or d["source"] not in ("manual", "csv", "found", "zabbix", "netbox", "glpi") or any(isinstance(d[k], bool) or not isinstance(d[k], (int, float, type(None))) for k in ("created", "first", "last")) or not isinstance(d["ip"], (str, type(None))):
         raise ValueError
     return {k: out[k] for k in DEVICE}
 

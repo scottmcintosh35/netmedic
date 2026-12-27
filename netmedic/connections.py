@@ -412,6 +412,8 @@ class Connections:
         self.monitor, self.data, self.log, self._db, self.lock, self.pool, self.cleaned = monitor, data, log, None, threading.RLock(), None, 0.0
         self.services, self.parts = {}, []                 # parts: what else has a tick(settings, now)
         self.ports = self.traps = None
+        self.notes = None                                  # tells if somebody has written a note about a device; set by web.py
+        self._awaited = (0.0, frozenset())
 
     def all(self):
         return list(self.services.values()) + self.parts
@@ -564,6 +566,21 @@ class Connections:
         store = self.monitor.store
         return {d["id"]: d["created"] for d in store.all("SELECT id, created FROM device")} if store else {}
 
+    def awaited(self):
+        """The numbers of imported devices that the next scan may find. Asked for every row of a list, so the answer is kept for a moment."""
+        from . import glpi_import
+        now, (until, out) = time.monotonic(), self._awaited
+        if now >= until:
+            out = glpi_import.awaited(self)
+            self._awaited = (now + 10, out)
+        return out
+
+    def changed(self):
+        self._awaited = (0.0, frozenset())
+
+    def remarked(self, device):
+        return bool(self.notes and self.notes(device))
+
     # --- in the background
 
     def wake(self):
@@ -644,6 +661,7 @@ def installed(monitor, data, log=None):
     links.ports = Ports(links)
     links.traps = Traps(links, links.ports)
     links.parts += [links.ports, links.traps]
+    monitor.awaited = links.awaited
     return links
 
 

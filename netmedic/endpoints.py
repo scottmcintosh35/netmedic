@@ -136,7 +136,7 @@ def _warnings(c, rest):
 
 def _devices(c, rest):
     c.need("devices")
-    store, s, may_scan, m = c.store(), settings.current(), allowed(c.who, "monitoring"), re.match(r"^/(\d{1,12})(?:/(log|state)(?:/(\d{1,12}))?)?$", rest)
+    store, s, may_scan, m = c.store(), settings.current(), allowed(c.who, "monitoring"), re.match(r"^/(\d{1,12})(?:/(log|state|look)(?:/(\d{1,12}))?)?$", rest)
 
     def page(part=False):
         people = allowed(c.who, "people")
@@ -181,6 +181,10 @@ def _devices(c, rest):
             return {"ok": True}
         elif c.method == "POST" and what == "state" and not entry:
             devices.set_state(store, key, c.body().get("state"))
+        elif c.method == "POST" and what == "look" and not entry:
+            c.body()
+            words = devices.look_now(c.monitor, key, c.now)
+            return dict(devices.load(c.monitor, key, s, c.now), said=words)
         elif c.method == "POST" and what == "log" and not entry:
             devices.add_log(store, key, c.who["name"], c.body(), c.now)
         elif c.method == "DELETE" and what == "log" and entry:

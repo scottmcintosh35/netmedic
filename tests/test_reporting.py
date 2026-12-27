@@ -112,7 +112,7 @@ class Reports(Helpers):
                 if s["type"] == "chart" and s["data"]["shape"] == "bars":
                     self.assertGreaterEqual(s["data"].get("max", 0), max(x["value"] or 0 for x in s["data"]["rows"]), "%s: %s" % (key, s["title"]))
         r = self.report("inventory")
-        self.assertEqual(sum(int(self.figure(r, x) or 0) for x in ("Online", "Offline", "Off as expected", "Not known")), int(self.figure(r, "Devices")), "every device has one state")
+        self.assertEqual(sum(int(self.figure(r, x) or 0) for x in ("Online", "Offline", "Off as expected", "Not known", "Never seen")), int(self.figure(r, "Devices")), "every device has one state")
 
     def test_the_numbers_are_those_of_the_history(self):
         now = time.time()

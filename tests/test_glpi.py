@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sim_glpi as sim  # noqa: E402
-from netmedic import backup, connections, devices, glpi, glpi_api, glpi_oauth, inventory, matching, unify, web  # noqa: E402
+from netmedic import backup, connections, devices, glpi, glpi_api, glpi_import, glpi_oauth, inventory, matching, settings, unify, web  # noqa: E402
 from netmedic.core import UserError  # noqa: E402
 from test_connect import Installation  # noqa: E402
 from test_web import Base  # noqa: E402
@@ -96,7 +96,8 @@ class Reading(Assets):
         self.sim.asked.clear()
         self.connect(user_token=None)
         self.round()
-        self.assertEqual({(m, p) for m, p, *_ in self.sim.asked if m != "GET"}, {("POST", "/api.php/token")})
+        self.assertEqual({(m, p) for m, p, *_ in self.sim.asked if m != "GET"}, {("POST", "/api.php/token"), ("POST", "/api.php/v2/GraphQL")})
+        self.assertTrue(self.sim.questions and all(q.startswith("{ NetworkPort(") for q in self.sim.questions), "a question, and no mutation")
 
     def test_many_assets_come_in_parts(self):
         for i in range(450):
@@ -234,7 +235,7 @@ class SigningIn(Assets):
         go, cookie = self.start()
         u, q = urlsplit(go), {k: v[0] for k, v in parse_qs(urlsplit(go).query).items()}
         self.assertEqual((go.split("?")[0], u.username), (self.sim.url + "/api.php/v2/authorize", None))
-        self.assertEqual({k: q[k] for k in ("response_type", "client_id", "redirect_uri", "scope", "code_challenge_method")}, {"response_type": "code", "client_id": sim.CLIENT, "redirect_uri": HERE + "/api/connections/glpi/callback", "scope": "api", "code_challenge_method": "S256"})
+        self.assertEqual({k: q[k] for k in ("response_type", "client_id", "redirect_uri", "scope", "code_challenge_method")}, {"response_type": "code", "client_id": sim.CLIENT, "redirect_uri": HERE + "/api/connections/glpi/callback", "scope": "api graphql", "code_challenge_method": "S256"})
         self.assertNotIn(sim.SECRET, go)
         self.assertNotIn(next(iter(self.g.access.tries.values()))["verifier"], go)
         self.assertFalse(self.g.on, "not before somebody has allowed it")
@@ -408,7 +409,8 @@ class SigningIn(Assets):
         self.assertEqual([ok for ok, _ in said()], [True, False])
         self.assertIn("NetMedic has no access yet", said()[1][1])
         steps = said(user_token=sim.TOKEN)
-        self.assertEqual({ok for ok, _ in steps}, {True})
+        self.assertEqual({ok for ok, _ in steps}, {True, None})
+        self.assertEqual(len([1 for ok, _ in steps if ok is None]), 1, "only the remark about trash and templates")
         self.assertIn("Signed in to GLPI 10.0.18 as NetMedic, with the older API", steps[0][1])
         self.assertIn("The profile Read inventory can only read assets", steps[1][1])
         self.assertIn("Computers, laptops and servers: 3", steps[2][1])
@@ -417,7 +419,7 @@ class SigningIn(Assets):
         self.connect()
         steps = said(**OAUTH)
         self.assertIn("with the new API in version 2.3.0", steps[0][1])
-        self.assertIn("does not tell the IP addresses", steps[-1][1])
+        self.assertIn("the new API does not tell them of others", steps[-1][1])
         self.assertEqual(self.links.db.all("SELECT * FROM remote"), [], "a test stores nothing")
 
 
@@ -449,7 +451,8 @@ class Versions(Assets):
         self.assertEqual(info["linked"], 1)
         self.assertEqual(self.refs(), {a["ref"]: device})
         self.assertEqual({k: self.fact(device).get(k) for k in ("model", "serial")}, {"model": "Micro 7010", "serial": "EXC7010A"})
-        self.assertEqual({m for m, p, *_ in self.sim.asked if "/token" not in p}, {"GET"}, "nothing but questions")
+        self.assertEqual({m for m, p, *_ in self.sim.asked if "/token" not in p and not p.endswith("/GraphQL")}, {"GET"}, "nothing but questions")
+        self.assertTrue(all(q.startswith("{ NetworkPort(") for q in self.sim.questions), "a question, and no mutation")
 
     def test_glpi_11(self):
         self.whole("2.3.0")
@@ -861,13 +864,13 @@ class Filling(Assets):
         self.round()
         d = self.row(key)
         self.assertEqual((d["state"], d["name"], d["category"], self.fact(key)["user"]), ("new", "PC-ACCT-10", "workstation", "Dana Reed"))
-        self.on(adopt=True)
+        self.on(bring="found", preview=False)
         self.round()
         self.assertEqual(self.row(key)["state"], "known")
         self.assertEqual(len(self.monitor.store.all("SELECT * FROM device")), 1, "no second one is made")
 
     def test_no_device_is_ever_made_twice(self):
-        self.ready(adopt=True)
+        self.ready(bring="found", preview=False)
         self.device("PC-ACCT-10", mac="00:00:5e:00:53:10")
         self.found("Device 192.0.2.111", "192.0.2.111", "00:00:5e:00:53:11")          # its wireless card
         self.found("nb-sales-04", "192.0.2.120", "00:00:5e:00:53:20")
@@ -1010,7 +1013,7 @@ class Filling(Assets):
         self.assertEqual(self.row(key)["location"], "Main office > Floor 2 > Accounting")
 
     def test_undoing_brings_a_found_device_back(self):
-        self.ready(adopt=True)
+        self.ready(bring="found", preview=False)
         key = self.found("Device 192.0.2.110", "192.0.2.110", "00:00:5e:00:53:10")
         self.round()
         self.assertEqual((self.row(key)["state"], self.row(key)["name"]), ("known", "PC-ACCT-10"))
@@ -1261,6 +1264,22 @@ class Backups(Installation):
         self.g.run()
         self.assertEqual(self.facts(), before, "the next synchronization knows the rest")
 
+    def test_imported_devices_there_and_back(self):
+        page = glpi_import.page(self.links, True, time.time())
+        glpi_import.apply(self.links, "ada", {"refs": "all", "groups": None, "stamp": page["stamp"]}, time.time())
+        rows = lambda: self.monitor.store.all("SELECT id, name, category, mac, source, state, created, last FROM device ORDER BY id")          # noqa: E731
+        before, joined, name = rows(), unify.linked(self.links, "glpi")[0], self.app.backups.make()
+        self.assertEqual(len(before), 6)
+        for d in before[1:]:
+            devices.delete(self.monitor.store, d["id"])
+        self.links.clean_up(settings.current(), time.time())
+        self.app.backups.restore(name, ["devices", "connections"], None, "Ada")
+        self.assertEqual((rows(), unify.linked(self.links, "glpi")[0]), (before, joined))
+        self.g.run()
+        self.assertEqual(rows(), before)
+        self.links.changed()
+        self.assertEqual({devices.show(d, self.monitor, settings.current(), time.time())["status"] for d in self.monitor.store.all("SELECT * FROM device WHERE source = 'glpi'")}, {"awaiting"})
+
     @unittest.skipUnless(backup.Fernet, "cryptography is not installed")
     def test_with_a_password(self):
         b, secret = self.app.backups, "a password for the file"
@@ -1297,7 +1316,7 @@ class Backups(Installation):
                 self.links.checked(bad)
 
 
-class Pages(Base):
+class Accounts(Base):
     """Through the web server, with an account for each role."""
 
     @classmethod
@@ -1340,6 +1359,8 @@ class Pages(Base):
         self.assertEqual(status, 200, data)
         return json.loads(data)["go"], headers.getheader("Set-Cookie")
 
+
+class Pages(Accounts):
     def test_from_the_button_to_the_undo(self):
         for cookie, status in ((self.sam, 403), (self.toni, 403), ("netmedic_session=x", 401)):
             self.ask("POST", "/api/connections/glpi/connect", {"settings": self.settings(), "origin": self.here}, cookie, status)

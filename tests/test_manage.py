@@ -728,7 +728,7 @@ class Devices(Base):
         with mock.patch.object(devices.kernel, "neighbours", return_value=[]), mock.patch.object(devices, "look", lambda d, *x: (d["name"] == "UPS", "", None, d["address"])):
             m.devices._look(settings.current(), START + 900)
         rows = {d["id"]: devices.show(d, m, settings.current(), START + 960) for d in m.store.all("SELECT * FROM device")}
-        self.assertEqual((rows[a]["status"], rows[a]["last"], rows[b]["status"], rows[b]["last"]), ("unknown", None, "online", START + 900))
+        self.assertEqual((rows[a]["status"], rows[a]["last"], rows[b]["status"], rows[b]["last"]), ("never", None, "online", START + 900), "what was never seen is not called offline")
         rows = {d["id"]: devices.show(d, m, settings.current(), START + 90000) for d in m.store.all("SELECT * FROM device")}
         self.assertEqual(rows[b]["status"], "unknown")                                     # an old answer is not passed off as a new one
 

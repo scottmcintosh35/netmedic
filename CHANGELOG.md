@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.8.2
+
+Assets of GLPI become devices without a scan. The files keep their format, and you can go back to 1.8.1, see [Upgrading](docs/administrator-guide.md#upgrading).
+
+### Added
+
+* **[Import from GLPI](docs/connections.md#import-assets)** at *Devices → GLPI → Import*: choose categories (computers, servers, laptops, printers, switches, routers, firewalls, access points, phones, other equipment), see the preview, import. An imported device is neither watched nor scanned because of that.
+  Whatever is unclear, twice in GLPI, or was removed here before waits for a decision.
+* **Reconciliation**: for each category how many assets GLPI has, how many are imported, matched, missing, to review, twice, in conflict, without network information or never discovered, and why some were skipped. It also explains why GLPI counts more assets than NetMedic uses: trash, templates, and what the settings leave out.
+* **A later scan** that finds an imported device joins both, if it clearly is the same one. This can be turned off.
+* **Undo** for a whole import and for each joining. A device that somebody has worked with since then, or that was seen, stays.
+* **Hardware addresses of all assets** with the new API of GLPI (from version 2.2): NetMedic asks for the network ports with GraphQL. The OAuth client needs the scope `graphql` for it: tick it at the existing client, and press **Connect to GLPI** again. Without it everything works as before.
+* **IP addresses** with the new API (from version 2.3) for assets with a GLPI agent; on request also from the inventories of the agents.
+* **Version of the new API**: a setting chooses between 2 and 3, and *Test Connection* says which ones GLPI offers.
+* **States** for devices: *Never seen*, *Inventory only* and *Awaiting network discovery*, besides Online and Offline.
+* **Columns** in the list of devices: 14 to choose from, each can be sorted, with a link to the asset in GLPI. The choice stays in the browser.
+* **Look for it now** on the page of a device that was never seen.
+* Up to 10,000 devices instead of 5,000.
+
+### Changed
+
+* *Put found devices into the list of devices* is now a choice with three steps. Whoever had it turned on keeps what they had.
+* A device that was never seen is called *Never seen* instead of *Not known*.
+
 ## 1.8.1
 
 Corrections. Nothing has to be converted: files, settings and backups keep the format of 1.8.0, and you can go back to it at any time.

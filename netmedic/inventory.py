@@ -19,7 +19,7 @@ from .netbox import same
 
 LABELS = [("name", "Name"), ("user", "Assigned user"), ("category", "Kind"), ("maker", "Manufacturer"), ("model", "Model"), ("serial", "Serial number"), ("asset", "Asset tag"), ("os", "Operating system"), ("cpu", "Processor"), ("memory", "Memory"), ("storage", "Storage"),
           ("location", "Location"), ("department", "Department"), ("status", "State"), ("entity", "Entity"), ("text", "Description")]
-LABEL = dict(LABELS, state="In the list of devices")
+LABEL = dict(LABELS, state="In the list of devices", **{"import": "Import", "fold": "Joined with a found device"})
 CORE = {"name": 60, "category": 20, "location": 60, "department": 60, "text": 200}          # fields of the list of devices itself, and how long they may be
 SHARED = ("category", "maker", "model", "serial", "asset", "os", "location", "department", "status")          # fields about which more than one system may know something
 SOURCES = {"glpi": "GLPI", "netbox": "NetBox", "netmedic": "NetMedic", "zabbix": "Zabbix", "hand": "Entered by hand", "scan": "Found by a scan"}
@@ -205,7 +205,7 @@ class Book:
                 state = "ignored"
             out.append({"field": field, "label": label, "ours": ours, "source": source, "theirs": v, "state": state})
         if d["state"] == "new":
-            out.append({"field": "state", "label": LABEL["state"], "ours": FOUND, "source": "scan", "theirs": KNOWN, "state": "ignored" if (d["id"], "state") in self.ignored else "missing" if self.s["adopt"] else "other"})
+            out.append({"field": "state", "label": LABEL["state"], "ours": FOUND, "source": "scan", "theirs": KNOWN, "state": "ignored" if (d["id"], "state") in self.ignored else "missing" if self.s["bring"] != "update" else "other"})
         return out
 
     def plan(self, device, mode="missing", fields=None):
@@ -315,7 +315,8 @@ def automatic(links, now, only=None):
         if only is not None and device != only:
             continue
         if x.set["auto"] != "off":
-            done = put(book, device, book.plan(device, x.set["auto"]), batch, "NetMedic", now)
+            rows = book.plan(device, x.set["auto"])        # a found device that waits for a preview stays where it is
+            done = put(book, device, [r for r in rows if r["field"] != "state" or only is not None or not x.set["preview"]], batch, "NetMedic", now)
             n, at = n + len(done), at + bool(done)
         theirs = values(book.assets[ref], x.set)
         same_ = [f for f, r in book.facts.get(device, {}).items() if r["source"] == "glpi" and r["synced"] != now and theirs.get(f) == r["value"]]
@@ -380,7 +381,14 @@ def undo(links, who, body, now):
     if not rows:
         raise UserError("that was undone already, or it is no longer known")
     n, kept, names, gone = 0, [], set(), {}
+    whole = [r for r in rows if r["field"] in ("import", "fold")]          # a whole device, and not a value
+    if whole:
+        from . import glpi_import
+        n, kept = glpi_import.undo(links, who, whole, now)
+        names = set(range(n))
     for r in rows:
+        if r["field"] in ("import", "fold"):
+            continue
         device, field, before, after = r["device"], r["field"], r["before"], r["after"]
         old = unify.stored_json(r["fact"]) if r["fact"] else None
         with store.lock:
@@ -404,7 +412,7 @@ def undo(links, who, body, now):
     if n:                                                  # otherwise the next synchronization would fill it in again; it may, as soon as GLPI says something new
         book = Book(links, now)
         db.write(*[("INSERT OR REPLACE INTO ignored VALUES (?, ?, ?, ?, ?, ?, ?)", (k, book.born[k], r["field"], r["ours"], r["theirs"], who, now)) for k, fields in gone.items() if k in book.ref_of for r in book.compare(book.rows[k], book.assets[book.ref_of[k]]) if fields.get(r["field"]) == r["theirs"]])
-        note(links, who, "Information from GLPI undone", "%d values at %d device%s" % (n, len(names), "" if len(names) == 1 else "s"))
+        note(links, who, "Import from GLPI undone" if whole else "Information from GLPI undone", "%d values at %d device%s" % (n, len(names), "" if len(names) == 1 else "s"))
     return {"values": n, "kept": kept[:20], "more": max(0, len(kept) - 20)}
 
 
@@ -433,11 +441,21 @@ def associate(links, who, body, now):
     """Somebody says which asset a device is. device None: the asset belongs to no device."""
     if not isinstance(body, dict) or set(body) != {"ref", "device"}:
         raise UserError("bad request")
+    if body["device"] is not None and isinstance(body["ref"], str) and isinstance(body["device"], int):
+        from . import glpi_import
+        if glpi_import.replaced(links, body["ref"], body["device"], who, now) == "kept":          # the imported device has taken over what the scan had found
+            kept = unify.linked(links, "glpi")[0][body["ref"]]
+            links.changed()
+            automatic(links, now, kept)
+            links.audit("data", "Joined with an asset of GLPI", who, body["ref"])
+            return kept
     unify.pair_by_hand(links, "glpi", body, now)
     if body["device"] is not None:
+        links.changed()
         links.db.write(("DELETE FROM ignored WHERE device = ? AND field = ?", (body["device"], "asset:" + body["ref"])))
         automatic(links, now, body["device"])
     links.audit("data", "Joined with an asset of GLPI" if body["device"] is not None else "An asset of GLPI belongs to no device", who, body["ref"])
+    return body["device"]
 
 
 # --- what the pages show -------------------------------------------------------------------------------------------------------
@@ -549,11 +567,18 @@ def decorate(links, rows, people, now):
     """Add to the rows of the list of devices which systems know them, and what these say about them, for looking something up."""
     marks, x = badges(links), links.services.get("glpi")
     book = Book(links, now) if x and x.on and links.used() else None
+    asked = {o["device"] for o in book.open()} if book else ()
     for r in rows:
         r["badges"] = marks.get(r["id"], [])
         d = book and book.rows.get(r["id"])
         if d and (d["id"] in book.facts or d["id"] in book.others):
             r["facts"] = {f: v for f in ("user", "maker", "model", "serial", "asset", "os") if people or f not in PRIVATE for v in [book.ours(d, f)[0]] if v}
+        a = d and book.assets.get(book.ref_of.get(d["id"]))
+        if d:
+            r["verified"] = "yes" if a else "review" if d["id"] in asked else "no"
+        if a:                                              # only for reading: an address in GLPI may be an old one, so it is never entered in the list
+            real = [n for n in a["nics"] if not n["virtual"]] or a["nics"]
+            r["glpi"] = {"link": x.link(a["ref"]), "ip": "" if d["address"] or d["ip"] else next((ip for n in real for ip in n["ips"]), ""), "mac": "" if d["mac"] else next((n["mac"] for n in real if n["mac"]), "")}
     return rows
 
 

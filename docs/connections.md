@@ -151,9 +151,11 @@ What NetMedic may do in GLPI is decided by the profile of this user. The scope `
 
 1. In GLPI, turn on the API at **Setup → General → API**. NetMedic knows versions 2 and 3 of it; GLPI 12 offers both.
 2. In NetMedic, open **Settings → Connections → GLPI**, enter the address of GLPI, and check **Address of NetMedic**: it is the one in your browser. Below it is the **Redirect URI**, which ends with `/api/connections/glpi/callback`. Press **Copy**.
-3. In GLPI, make a client at **Setup → OAuth Clients**: grant **Authorization Code**, scope **api**, and as redirect URI the copied text, exactly as it is. GLPI shows the client ID and the client secret; the secret only once.
+3. In GLPI, make a client at **Setup → OAuth Clients**: grant **Authorization Code**, scopes **api** and **graphql**, and as redirect URI the copied text, exactly as it is. GLPI shows the client ID and the client secret; the secret only once.
 4. Enter both in NetMedic and press **Connect to GLPI**. GLPI opens. Sign in **as the user for NetMedic**, not as yourself, and allow the access. If GLPI already knows you in this browser, sign out there first, or use a private window for both.
 5. GLPI sends you back, and NetMedic begins to read.
+
+**A client that was made before 1.8.2** stays as it is: tick **graphql** at it in GLPI, and press **Connect to GLPI** again. Without that scope everything works, but NetMedic knows hardware addresses only of computers. *Test Connection* says so.
 
 ![Connect to GLPI, with the redirect URI to copy](glpi-connect.jpg)
 
@@ -166,7 +168,20 @@ It is used for reading, for getting the access, and nowhere else. Your browser n
 **Older versions: an API token**
 
 Turn on the older API at **Setup → General → API**, with *login with external token*, and allow the address of the NetMedic server in the entry of the API client. The API token of the user is in the settings of that user, under *Remote access keys*. Enter it, and the application token if GLPI wants one.
-GLPI 11 has this API too. It has one advantage: it tells the **IP addresses** of an asset. We found none in the new one. NetMedic seldom needs them, because an address alone proves nothing.
+GLPI 11 and 12 have this API too, and it tells the most about the network.
+
+**What each API tells about the network**
+
+| | Hardware addresses | IP addresses |
+|---|---|---|
+| Older API | of all network ports | of all network ports |
+| New API 2.2 and newer, scopes `api` and `graphql` | of all network ports | see the next line |
+| New API 2.3 and newer | | the one from which a GLPI agent has reported; with **Also read the IP addresses in the inventories of the GLPI agents**, those of every network card of that computer. The user needs the right to read agents |
+| New API without `graphql`, or 2.0 and 2.1 | of the network cards of computers | none |
+
+No version of the new API up to 12.0 has the IP address of a network port. We looked through all addresses and data types of GLPI 11.0.4, 12.0.1 and 12.0.3. An inventory of an agent also names users and programs, so it is read only if you want it; NetMedic keeps nothing of it but the network cards.
+
+**Version 2 or 3?** GLPI 12 offers both. They tell the same about assets and their network, so NetMedic takes 2, which GLPI 11 has as well, and 3 where there is no 2. **Version of the new API** chooses another one.
 
 **What is read** can be limited to kinds of assets, entities and locations, each by its name and with everything below it. **Synchronize every** is six hours at first, and after each scan of the network; **Synchronize now** and **Reconcile with GLPI** do it at once.
 
@@ -178,7 +193,7 @@ GLPI 11 has this API too. It has one advantage: it tells the **IP addresses** of
 | Serial number | the same, at one asset and one device only |
 | Host name | exactly the same, at one asset and one device only, and not a name such as `printer1` or `localhost` that many have |
 
-If two signs contradict each other, or only a similar name or the IP address fits, it is a **possible match**: NetMedic shows what speaks for it and what against it, and somebody decides. A decision stays. An IP address never joins anything, and no device is ever made or deleted by GLPI.
+If two signs contradict each other, or only a similar name or the IP address fits, it is a **possible match**: NetMedic shows what speaks for it and what against it, and somebody decides. A decision stays. An IP address never joins anything.
 A name in GLPI such as `PC-ACCT-10 (Dana Reed)` counts as the computer `PC-ACCT-10` and its user.
 
 ### Reconcile with GLPI
@@ -202,13 +217,50 @@ press the button below it. **Leave it as it is** ends a difference until one of 
 
 **Changes** has every value that was taken over: when, by whom, before, after. Each one can be undone, or all of one time together. If somebody has changed the value meanwhile, it stays, and NetMedic says so. What was undone is not filled in again by itself, until GLPI says something new.
 
+### Import assets
+
+**Devices → GLPI → Import** enters assets in the list of devices, also those that no scan has found.
+
+![How many assets are here, what is missing, and the import](glpi-import.jpg)
+
+At the top are the numbers for each category. Every asset is counted once, as imported, matched, or missing. Of the missing ones, some can be imported, some need a decision, and some are skipped; the reasons are below the table.
+
+1. Leave the categories ticked that you want, and press **Preview the import**. It shows what would be entered. Nothing has been changed yet.
+2. Press **Import**. If GLPI or your list has changed since the preview, NetMedic asks you to look again.
+3. **Undo the import** removes the devices again, also later at **Changes**. A device stays if it was seen in the network since then, or if somebody has changed it, written about it or uses it elsewhere. NetMedic names those.
+
+**Import marked assets** is for single ones, also for those that NetMedic would leave alone:
+
+| | |
+|---|---|
+| To review | Something fits a device here, but it is not certain. **Compare** shows both. |
+| Twice in GLPI | Two assets have the same serial number, hardware address or name. |
+| Skipped | The category is not chosen, nothing says that it has a network connection, it has neither a name nor a number, it was removed or undone here before, or somebody has said that it belongs to no device. |
+
+**What an import does, and what not.** The device gets its name, its kind and what is chosen at **What is taken over**. An IP address of GLPI is shown as *from GLPI* and never entered as the address, because it may be an old one. The device is **not watched and not looked for**, and GLPI is not changed.
+
+**States.** A device that NetMedic has never seen is not called offline: *Awaiting network discovery* if the next scan can recognize it, *Inventory only* if not, and *Never seen* if somebody has looked for it. **Look for it now** on its page does that once, and NetMedic looks for it from then on.
+
+**When a scan finds it**, both become one device, if it clearly is the same one: the entry in the list stays, with all that people have written, and gets the address. If two found devices fit, somebody has to decide. Such a joining can be undone at **Changes**.
+
+What happens **by itself** is set at **Settings → Connections → GLPI**, *Devices that are only in GLPI*. Importing by hand works in any case.
+
+| | |
+|---|---|
+| Which devices get into the list | *Update existing devices only* (at first), *Import missing GLPI devices, as soon as a scan has found them*, or *even if never discovered* |
+| Asset categories to import | All but mobile phones and equipment without a sign of a network connection |
+| Preview changes before importing | On at first: nothing is imported until somebody has seen it. Without it, each synchronization imports what is clear, and never what needs a decision |
+| Automatically associate future network discoveries | On at first |
+
+**Why GLPI says other numbers.** *Test Connection* shows the totals of GLPI. With the new API they include the **trash** and the **templates**, and NetMedic uses neither. Entities and locations in the settings leave out more. *Why GLPI says other numbers* shows each of them for each kind.
+
 ### By itself, and what counts more
 
 After each synchronization NetMedic fills in what is missing at devices that **clearly belong to an asset**, and nothing else. This can be extended or turned off (**After each synchronization**).
 
 * **What somebody entered by hand** in NetMedic always counts most. It is replaced only when somebody takes the other value over.
 * For all else, **Which source counts more** decides, field by field: NetBox for switches, routers, access points and UPSs and GLPI for all others at first, or always one of GLPI, NetBox, Zabbix, or what the device itself reports. If a source counts less, its value is shown next to the other one, as a conflict.
-* Devices that a scan has found stay "new" until somebody names them, unless you turn on **Put found devices into the list of devices**.
+* Devices that a scan has found stay "new" until somebody names them, unless you choose at **Which devices get into the list** that missing devices are imported.
 
 The page of a device shows it under **GLPI Asset Information**, with the source of each value and when it was read, and badges: *GLPI Verified*, *NetBox Verified*, *Zabbix Monitored*, *SNMP Enabled*, *Zoho Desk Ticket*. The search in **Devices** finds a user, a model or a serial number too.
 

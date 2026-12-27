@@ -99,7 +99,7 @@ def describe(monitor, s, now, full=False):
     cases = store.all("SELECT * FROM cases WHERE site = 0 AND part != 'site' AND (end IS NULL OR end > ?) ORDER BY end IS NOT NULL, start DESC LIMIT 200", now - 30 * 86400 if full else start)
     window = monitor.alerts.maintenance("site:0", now)
     out = {"format": 1, "version": VERSION, "time": now, "watching": monitor.on, "maintenance": window and window["until"], "status": status, "headline": headline, "text": text, "parts": parts,
-           "devices": {k: sum(1 for x in states.values() if x[0] == k) for k in ("online", "offline", "resting", "unknown")},
+           "devices": dict({k: sum(1 for x in states.values() if x[0] == k) for k in ("online", "offline", "resting")}, unknown=sum(1 for x in states.values() if x[0] in ("unknown",) + devices.UNSEEN)),
            "warnings": store.all("SELECT kind, severity, title FROM warning WHERE ended IS NULL AND dismissed IS NULL ORDER BY severity = 'problem' DESC, first DESC LIMIT 20"),
            "incidents": [{"id": c["id"], "root": c["root"], "name": c["name"], "part": stored(c["part"]), "start": c["start"], "end": c["end"], "planned": bool(c["planned"]), "cut": bool(c["cut"]),
                           "parts": [dict({k: p[k] for k in ("name", "kind", "start", "end")}, part=stored(p["part"])) for p in incidents.parts_of(store, c)[:30]]} for c in cases]}

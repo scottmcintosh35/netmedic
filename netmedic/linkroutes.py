@@ -1,7 +1,7 @@
 """The addresses under /api/ of the connections to other systems, of switch ports and of traps. See endpoints.py for how they are called."""
 import re
 
-from . import about, desk, incidents, inventory, netbox
+from . import about, desk, glpi_import, incidents, inventory, netbox
 from . import ports as portpages
 from .connections import MISSING
 from .core import UserError
@@ -159,6 +159,11 @@ def _glpi(c, rest):
         return dict(inventory.search(links, c.get("kind", "confirmed"), c.get("q"), c.number("page", 0, 0, 100000), people, c.now), may=may, people=people)
     if c.method == "GET" and rest == "/pair":
         return dict(inventory.pair(links, c.number("device"), c.get("ref"), people, c.now), may=may, people=people)
+    if c.method == "GET" and rest == "/import":
+        return dict(glpi_import.page(links, people, c.now, c.get("q"), c.get("group"), c.get("do"), c.number("page", 0, 0, 100000)), may=may, people=people)
+    if c.method == "POST" and rest == "/import":
+        c.need("glpi")
+        return glpi_import.apply(links, who, c.body(1 << 20), c.now)
     if c.method == "POST" and rest in ("/preview", "/apply", "/ignore", "/link", "/now"):
         c.need("glpi")
         body = c.body(1 << 20)
@@ -168,8 +173,10 @@ def _glpi(c, rest):
             return inventory.apply(links, who, body, c.now)
         if rest == "/now":
             links.hurry(g)
+        elif rest == "/link":
+            return {"ok": True, "device": inventory.associate(links, who, body, c.now)}
         else:
-            (inventory.ignore if rest == "/ignore" else inventory.associate)(links, who, body, c.now)
+            inventory.ignore(links, who, body, c.now)
         return {"ok": True}
     return MISSING
 
@@ -243,7 +250,9 @@ def _about(c, rest):
         body = c.body()
         if isinstance(body, dict) and body.get("service") == "glpi":
             c.need("glpi")
-        about.choose(c.app, c.who, key, body, c.now)
+        now = about.choose(c.app, c.who, key, body, c.now)
+        if now != key:
+            return dict(about.device(c.app, c.who, now, c.now), moved=now)
     return about.device(c.app, c.who, key, c.now)
 
 

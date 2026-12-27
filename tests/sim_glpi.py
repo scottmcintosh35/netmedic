@@ -28,6 +28,8 @@ class Glpi(Site):
     def __init__(self, port=0, version="10.0.18", api="2.3.0", cert=None):
         self.version, self.api = version, api              # api: the versions of the new one, as "2.3.0 3.0.0" for GLPI 12; "": a GLPI without it
         self.enabled, self.root_open, self.root_status, self.welcome, self.bad_token, self.scopes = True, True, None, ("",), 400, True          # root_open: are the versions told to everybody? welcome: where they are told
+        self.questions = []                                # what was asked with GraphQL
+        self.graphql, self.agents = True, {}               # is the scope "graphql" ticked at the OAuth client? {number of an agent: {"itemtype", "items_id", "remote_address", "file"}}
         self.legacy, self.need_app, self.by_token = True, False, True
         self.rights = {"computer": 1, "networking": 1, "printer": 1, "phone": 1, "peripheral": 1, "monitor": 1}
         self.tells_rights, self.forbidden, self.sessions = True, set(), {}
@@ -77,6 +79,12 @@ class Glpi(Site):
         for where, total in disks:
             part("Item_Disk", mountpoint=where, name=where, totalsize=total, freesize=total // 2)
         return i
+
+    def agent(self, kind, i, address="", **file):
+        """A GLPI agent on this asset, and the address from which it reported. file: networks=[…] and whatever else is in its last inventory."""
+        n = self.number()
+        self.agents[n] = {"id": n, "name": "agent-%d" % n, "itemtype": kind, "items_id": i, "remote_address": address, "last_contact": "2026-12-20T08:15:00+00:00", "file": {"itemtype": kind, "deviceid": "agent-%d" % n, "content": file} if file else None}
+        return n
 
     def change(self, kind, i, **new):
         self.tables[kind][i].update(new, date_mod="2026-12-21 08:%02d:%02d" % divmod(self.number(), 60))
@@ -200,8 +208,18 @@ class Glpi(Site):
             return no(401, "ERROR_UNAUTHENTICATED", "You are not authenticated", "The Authorization header is missing or invalid")
         if not self.scopes:
             return no(403, "ERROR_RIGHT_MISSING", "You don't have permission to perform this action.", "You do not have the required scope(s) to access this endpoint.")
+        if path == "GraphQL" and method == "POST":
+            return self._graphql(t, body, api, no)
         if method != "GET":
             return no(405, "ERROR", "this simulated GLPI is not written to")
+        m = re.match(r"^Inventory/Agent(?:/(\d+)/InventoryFile)?$", path)
+        if m and api >= "2.3":
+            if "Agent" in self.forbidden:
+                return no(403, "ERROR_RIGHT_MISSING", "You don't have permission to perform this action.")
+            if not m.group(1):
+                return self._some([{k: v for k, v in x.items() if k != "file"} for x in self.agents.values()], query)
+            x = self.agents.get(int(m.group(1)))
+            return (200, x["file"], {}) if x and x["file"] else no(404, "ERROR_ITEM_NOT_FOUND", "Item not found")
         if path.lower() == "session":
             profile = {"id": 5, "name": "Read inventory", "interface": "central"}
             if self.tells_rights and api >= "2.2":
@@ -215,7 +233,7 @@ class Glpi(Site):
             if m.group(2):
                 got = self._part(kind, int(m.group(2)), m.group(3), api)
                 return no(404, "ERROR_ITEM_NOT_FOUND", "Item not found") if got is None else self._some(got, query)
-            return self._some([self._shown(kind, x) for x in self.tables.get(kind, {}).values()], query)
+            return self._some([self._shown(kind, x, api) for x in self.tables.get(kind, {}).values()], query)
         if path == "Dropdowns/Location" and "Location" not in self.forbidden:
             return self._some(list(self.tables.get("Location", {}).values()), query)
         if path == "Administration/User" and "User" not in self.forbidden:
@@ -223,8 +241,27 @@ class Glpi(Site):
             return self._some([{"id": i, "username": x["name"], "realname": x.get("realname", ""), "firstname": x.get("firstname", "")} for i, x in self.tables.get("User", {}).items() if wanted and str(i) in wanted.group(1).split(",")], query)
         return no(403, "ERROR_RIGHT_MISSING", "You don't have permission to perform this action.") if path in ("Dropdowns/Location", "Administration/User") else no(404, "ERROR_ITEM_NOT_FOUND", "Item not found")
 
+    def _graphql(self, t, body, api, no):
+        """Only what NetMedic asks: a list of network ports. As in GLPI there is no IP address in it, and an unknown field is an error of the question."""
+        if "graphql" not in t["scope"]:
+            return no(403, "ERROR_RIGHT_MISSING", "You don't have permission to perform this action.", "You do not have the required scope(s) to access this endpoint.")
+        q = json.loads(body.decode())["query"]
+        self.questions.append(q)
+        m = re.match(r'^\{ NetworkPort\(filter: "itemtype=in=\(([A-Za-z,]+)\)", sort: "id", start: (\d+), limit: (\d+)\) \{ ([a-z_ ]+) \} \}$', q)
+        known = ["id", "name", "mac", "is_deleted"] + ["itemtype", "items_id", "instantiation_type"] * (api >= "2.2")
+        if not m or set(m.group(4).split()) - set(known):
+            return 200, {"errors": [{"message": "Cannot query field on type \"NetworkPort\"."}]}, {}
+        if "NetworkPort" in self.forbidden:
+            return 200, {"errors": [{"message": "You don't have permission to perform this action."}], "data": {"NetworkPort": None}}, {}
+        rows = [{"id": i * 1000 + n, "itemtype": kind, "items_id": i, "name": name, "mac": mac, "instantiation_type": "NetworkPort" + sort, "is_deleted": False} for (kind, i), cards in sorted(self.ports.items()) if kind in m.group(1).split(",") for n, (sort, name, mac, _) in enumerate(cards)]
+        a, n = int(m.group(2)), int(m.group(3))
+        out = [{k: x[k] for k in m.group(4).split()} for x in rows[a:a + n]]
+        return 200, {"data": {"NetworkPort": out}, "extensions": {"pagination": {"NetworkPort": {"start": a, "limit": n, "total_count": len(rows)}}}}, {"Content-Range": "%d-%d/%d" % (a, max(a + n - 1, 0), len(rows))}
+
     @staticmethod
     def _some(rows, query):
+        if query.get("sort") == ["id"]:
+            rows = sorted(rows, key=lambda x: x["id"])
         a, n = int(query.get("start", ["0"])[0]), int(query.get("limit", ["100"])[0])
         out = rows[a:a + n]
         return (206 if len(out) < len(rows) else 200), out, {"Content-Range": "%d-%d/%d" % (a, max(a, a + len(out) - 1), len(rows))}
@@ -233,11 +270,15 @@ class Glpi(Site):
         r = self.tables.get(table, {}).get(i)
         return dict({"id": i, "name": r["name"]}, **({"completename": r["completename"]} if long else {})) if r else None
 
-    def _shown(self, kind, x):
+    def _shown(self, kind, x, api):
         low, g = kind.lower(), self._of("Group", x["groups_id"])
         out = {k: x[k] for k in ("id", "name", "comment", "contact", "serial", "otherserial", "uuid")}
         out.update(status=self._of("State", x["states_id"]), location=self._of("Location", x["locations_id"]), entity=self._of("Entity", x["entities_id"], True), type=self._of(kind + "Type", x[low + "types_id"]), manufacturer=self._of("Manufacturer", x["manufacturers_id"]), model=self._of(kind + "Model", x[low + "models_id"]),
                    user=self._of("User", x["users_id"]), group=[g] if g else [], date_mod=x["date_mod"].replace(" ", "T") + "+00:00", is_deleted=bool(x["is_deleted"]), is_template=bool(x["is_template"]))
+        if api >= "3" and out["user"]:                     # the one difference that matters here
+            out["user"] = {"id": out["user"]["id"], "username": out["user"]["name"]}
+        if api < "2.3":
+            del out["is_template"]
         if "last_inventory_update" in x:
             out["last_inventory_update"] = x["last_inventory_update"].replace(" ", "T") + "+00:00"
         return out
@@ -253,7 +294,7 @@ class Glpi(Site):
         if part == "Component/Memory":
             return [{"id": x["id"], "size": x["size"]} for x in mine("Item_DeviceMemory")]
         if part == "Component/NetworkCard":
-            return [{"id": n + 1, "network_card": {"id": n + 1, "name": name}, "mac": mac} for n, (_, name, mac, _) in enumerate(self.ports.get((kind, i), []))]
+            return [{"id": n + 1, "network_card": {"id": n + 1, "name": name}, "mac": mac} for n, (_, name, mac, _) in enumerate(self.ports.get((kind, i), []) if kind == "Computer" else [])]          # GLPI knows the parts of other assets only if somebody enters them
         if part == "Volume" and api >= "2.3":
             return [{"id": x["id"], "name": x["name"], "mount_point": x["mountpoint"], "total_size": x["totalsize"], "free_size": x["freesize"]} for x in mine("Item_Disk")]
         return None
@@ -268,7 +309,7 @@ class Glpi(Site):
         if q.get("response_type") != "code" or not re.match(r"^[A-Za-z0-9._~-]{43,128}$", q.get("code_challenge", "")) or q.get("code_challenge_method") != "S256":
             return 400, {"error": "invalid_request", "hint": "Check the `code_challenge` parameter"}, {}
         back = lambda **more: (302, None, {"Location": q["redirect_uri"] + "?" + urlencode(dict(more, state=q["state"]))})
-        if q.get("scope") != "api":
+        if "api" not in q.get("scope", "").split():
             return back(error="invalid_scope", error_description="The requested scope is invalid, unknown, or malformed")
         said = parse_qs(body.decode()) if method == "POST" else {}
         if not said:
@@ -276,7 +317,7 @@ class Glpi(Site):
         if "deny" in said:
             return back(error="access_denied", error_description="The resource owner or authorization server denied the request.", hint="The user denied the request")
         code = secrets.token_hex(200)
-        self.codes[code] = {"until": time.time() + 600, "redirect": q["redirect_uri"], "challenge": q["code_challenge"], "person": self.person}
+        self.codes[code] = {"until": time.time() + 600, "redirect": q["redirect_uri"], "challenge": q["code_challenge"], "person": self.person, "scope": [s for s in q["scope"].split() if s == "api" or s == "graphql" and self.graphql]}          # GLPI drops what is not ticked, without a word
         return back(code=code)
 
     def _token(self, headers, body):
@@ -298,7 +339,7 @@ class Glpi(Site):
                 return no(400, "invalid_request", "Invalid redirect URI")
             if base64.urlsafe_b64encode(hashlib.sha256(str(f.get("code_verifier")).encode()).digest()).rstrip(b"=").decode() != c["challenge"]:
                 return no(400, "invalid_grant", "Failed to verify `code_verifier`.")
-            person = c["person"]
+            person = c["person"], c["scope"]
         elif grant == "refresh_token":
             person = self.refreshes.pop(f.get("refresh_token"), None)          # each one works once
             if not person:
@@ -306,7 +347,7 @@ class Glpi(Site):
         else:
             return no(400, "invalid_grant")
         access, refresh = "eyJ" + secrets.token_hex(300), secrets.token_hex(300)
-        self.tokens[access], self.refreshes[refresh] = {"until": time.time() + 3600, "person": person}, person
+        self.tokens[access], self.refreshes[refresh] = {"until": time.time() + 3600, "person": person[0], "scope": person[1]}, person
         return 200, {"token_type": "Bearer", "expires_in": 3600, "access_token": access, "refresh_token": refresh}, {}
 
     def expire(self):
