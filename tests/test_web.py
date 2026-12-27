@@ -221,6 +221,30 @@ class Base(unittest.TestCase):
         return [json.loads(x) for x in re.findall(rb"^data: (.*)$", data, re.M)]
 
 
+class Leaving(Base):
+    """A server that is told to end while it takes a request. Python can make another error of an exception that a signal raises there ("release unlocked lock"), and the server goes on after an error in a request."""
+    how = ["-c", """if 1:
+        import os, runpy, signal, socketserver, sys
+        take = socketserver.ThreadingMixIn.process_request
+        def process_request(self, request, address):
+            take(self, request, address)
+            if os.path.exists(os.path.join(sys.argv[sys.argv.index("--data") + 1], "now")):
+                try:
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    sum(range(1000))
+                except KeyboardInterrupt:
+                    raise RuntimeError("release unlocked lock")
+        socketserver.ThreadingMixIn.process_request = process_request
+        sys.argv[0] = "netmedic"
+        runpy.run_module("netmedic", run_name="__main__")"""]
+
+    def test_the_signal_is_not_lost(self):
+        with open(os.path.join(self.dir, "now"), "w"):
+            pass
+        with socket.create_connection(("127.0.0.1", self.port), 5):
+            self.assertEqual(self.p.wait(timeout=5), 0)
+
+
 class Server(Base):
     def test_nothing_without_signing_in(self):
         for method, path in (("GET", "/api/status"), ("GET", "/api/help"), ("POST", "/api/solve"), ("GET", "/api/settings"), ("POST", "/api/settings"), ("GET", "/api/services"), ("POST", "/api/services"),

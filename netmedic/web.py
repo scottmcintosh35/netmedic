@@ -1264,6 +1264,12 @@ class Server(http.server.ThreadingHTTPServer):
         self.context, self.slots = context, threading.BoundedSemaphore(200)
         super().__init__(address, handler)
 
+    leaving = False
+
+    def service_actions(self):                   # serve_forever asks here after every request, and several times a second
+        if self.leaving:
+            raise KeyboardInterrupt
+
     def process_request(self, request, client_address):
         if not self.slots.acquire(blocking=False):
             return self.shutdown_request(request)
@@ -1350,10 +1356,15 @@ def cmd_web(args):
         ui.item("warn", "plain HTTP: use it on a trusted network, or add --cert and --key, or put an HTTPS proxy in front")
 
     def leave(*_):
-        raise KeyboardInterrupt
-    signal.signal(signal.SIGTERM, leave)
+        """Only a note: an exception from here can get lost if the server is just taking a request, and then it would never end."""
+        if server.leaving:                       # asked a second time
+            raise KeyboardInterrupt
+        server.leaving = True
+    for s in (signal.SIGTERM, signal.SIGINT):
+        if signal.getsignal(s) != signal.SIG_IGN:
+            signal.signal(s, leave)
     try:
-        server.serve_forever()
+        server.serve_forever(0.2)
     except KeyboardInterrupt:
         pass
     Handler.app.monitor.stop()
