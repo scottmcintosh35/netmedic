@@ -1,11 +1,12 @@
 // The device inventory: what is there, what it is, when it was last seen, and what was done to it.
-import {$, ago, api, button, check, choose, deviceTabs, errorLine, h, input, linkButton, linked, marks, plural, poll, queryText, redraw, say, state, statusIcon, table, upper, when} from "/api.js";
+import {$, ago, api, button, can, check, choose, deviceTabs, errorLine, h, input, linkButton, linked, marks, plural, poll, queryText, redraw, say, state, statusIcon, table, upper, when} from "/api.js";
+import {columns} from "/columns.js";
 import {devicePage} from "/device.js";
 import {reconcile} from "/glpi.js";
 import {icon} from "/icons.js";
 
 export const PIC = {server: "server", workstation: "browser", laptop: "browser", printer: "printer", switch: "local", router: "gateway", access_point: "gateway", phone: "phone", ups: "heart", storage: "archive", camera: "app", other: "cube"};
-const STATE = {online: ["healthy", "healthy", "Online"], offline: ["problem", "problem", "Offline"], resting: ["untested", "stopped", "Off, as expected"], unknown: ["untested", "untested", "Not known"]}, DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const STATE = {online: ["healthy", "healthy", "Online"], offline: ["problem", "problem", "Offline"], resting: ["untested", "stopped", "Off, as expected"], never: ["untested", "untested", "Never seen"], inventory: ["untested", "archive", "Inventory only"], awaiting: ["untested", "waiting", "Awaiting network discovery"], unknown: ["untested", "untested", "Not known"]}, DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 export const badge = d => { const [cls, pic, text] = STATE[d.status]; return h("span", {class: "badge " + cls, title: d.status_text}, icon(pic, 16), text); };
 export const planText = p => p ? `${p.days.length === 7 ? "Every day" : p.days.map(x => DAYS[x]).join(", ")}, ${p.from} to ${p.to}` : "Always";
 export const devicesPage = (main, id, query, part) => id && /^\d+$/.test(id) ? devicePage(main, id, query, part) : list(main, query);
@@ -31,7 +32,8 @@ export function form(d, categories, places, save, cancel) {
 export const place = (box, f) => { box.replaceChildren(f); f.scrollIntoView({block: "start"}); f.first.focus({preventScroll: true}); };
 
 async function list(main, query) {
-  const f = Object.fromEntries(["q", "category", "status", "location", "department", "show", "page"].map(k => [k, query.get(k) || ""])), error = errorLine(), counts = h("div", {class: "tiles four"}), rows = h("div"), editor = h("div"), found = h("p", {class: "dim", role: "status"}), scan = h("section", {class: "panel"});
+  const f = Object.fromEntries(["q", "category", "status", "location", "department", "show", "verified", "sort", "order", "page"].map(k => [k, query.get(k) || ""])), error = errorLine(), counts = h("div", {class: "tiles four"}), rows = h("div"), editor = h("div"), found = h("p", {class: "dim", role: "status"}), scan = h("section", {class: "panel"});
+  const own = {}, cols = columns(own, {people: can("people"), glpi: linked("glpi")}, () => draw());
   let d = null, known = "", built = false, turn = 0, wait = null;
   /** What the server looks for, and what the address of this page says: the same. */
   const wanted = () => queryText({...f, page: Number(f.page) || ""}), go = (later = 0) => { f.page = ""; clearTimeout(wait); wait = setTimeout(() => load().catch(failed), later); }, failed = e => { if (e.status !== 401) error.textContent = e.message; };
@@ -48,28 +50,30 @@ async function list(main, query) {
   }
   function build() {
     built = true;
-    const search = h("input", {type: "search", id: "d-q", value: f.q, placeholder: "Name, address, model, person or note", autocomplete: "off", oninput: () => { f.q = search.value; go(200); }}), pick = (key, label, options) => { const [e, box] = choose("d-f-" + key, label, [["", "All"], ...options], f[key]); e.addEventListener("change", () => { f[key] = e.value; go(); }); return box; };
-    filters.append(h("div", {class: "field grow"}, h("label", {htmlFor: "d-q"}, "Search"), search), pick("category", "Kind", d.categories), pick("status", "State", [["online", "Online"], ["offline", "Offline"], ["resting", "Off, as expected"], ["unknown", "Not known"], ["important", "Important only"]]), h("div", {class: "field", id: "d-place"}));
+    const search = h("input", {type: "search", id: "d-q", value: f.q, placeholder: "Name, address, model, person or note", autocomplete: "off", oninput: () => { f.q = search.value; go(200); }}), pick = (key, label, options, none = "All") => { const [e, box] = choose("d-f-" + key, label, [["", none], ...options], f[key]); e.addEventListener("change", () => { f[key] = e.value; go(); }); return box; };
+    filters.append(h("div", {class: "field grow"}, h("label", {htmlFor: "d-q"}, "Search"), search), pick("category", "Kind", d.categories), pick("status", "State", [...d.statuses, ["important", "Important only"]]), ...(linked("glpi") ? [pick("verified", "GLPI", [["yes", "Verified"], ["review", "To review"], ["no", "Not in GLPI"]])] : []), h("div", {class: "field", id: "d-place"}), pick("sort", "Sort by", cols.names, "Important first"));
   }
   function draw() {
     const n = d.counts;
-    redraw(counts, [["Devices", n.known], ["Online", n.online], ["Offline", n.offline], ["Found by a scan, not named yet", n.new]].map(([t, v]) => h("article", {class: "tile"}, h("p", {class: "dim"}, t), h("p", {class: "big"}, v))));
+    redraw(counts, [["Devices", n.known], ["Online", n.online], ["Offline", n.offline], ["Found by a scan, not named yet", n.new], ...(n.unseen ? [["Never seen yet", n.unseen]] : [])].map(([t, v]) => h("article", {class: "tile"}, h("p", {class: "dim"}, t), h("p", {class: "big"}, v))));
     const all = [...d.locations.map(x => ["location", x]), ...d.departments.map(x => ["department", x])], box = $("d-place");
     if (box && box.dataset.all !== all.join("|")) { box.dataset.all = all.join("|"); const e = h("select", {id: "d-f-place", onchange: () => { const [k, x] = all[e.value] || []; f.location = f.department = ""; if (k) f[k] = x; go(); }}, h("option", {value: ""}, "All"), all.map(([k, x], i) => h("option", {value: i, selected: x === f[k]}, `${upper(k)}: ${x}`))); box.replaceChildren(h("label", {htmlFor: "d-f-place"}, "Location or department"), e); box.hidden = !all.length; }
     const fit = d.devices, kinds = Object.fromEntries(d.categories);
     const tab = (key, text) => h("button", {type: "button", "aria-pressed": f.show === key, onclick: () => { f.show = key; go(); }}, text);
     redraw(found, h("span", {class: "row spread"}, h("span", {class: "segments", role: "group", "aria-label": "List"}, tab("", "Known"), tab("new", `New (${n.new})`), ...(n.ignored || f.show === "ignored" ? [tab("ignored", `Ignored (${n.ignored})`)] : [])), h("span", null, d.fit === d.pool ? plural(d.pool, "device") : `${d.fit} of ${d.pool} devices`)));
     const seen = x => x.last ? h("span", {title: when(x.last)}, ago(x.last, d.now)) : "Never", what = x => h("span", {class: "row nowrap start"}, icon(PIC[x.category] || "cube", 22), h("span", null, h("a", {href: "#/devices/" + x.id}, x.name), x.important && h("span", {class: "badge running inline"}, "Important"), h("span", {class: "dim small"}, h("br"), [kinds[x.category], x.facts && [x.facts.maker, x.facts.model].filter(Boolean).join(" "), x.facts && x.facts.user, x.text].filter(Boolean).join(" · ")), marks(x.badges)));
+    Object.assign(own, {name: what, status: badge, category: x => kinds[x.category]});
     const change = async (x, to) => { try { await api(`/api/devices/${x.id}/state`, {body: {state: to}}); known = ""; await load(); } catch (e) { error.textContent = e.message; } };
     redraw(rows, !fit.length ? h("p", null, d.pool ? "Nothing fits." : f.show === "new" ? "No unknown device was found. Scans are set up below." : f.show ? "None." : "None yet. Add the first device by hand, import a CSV file, or let a scan find what is there.")
       : f.show ? table(["Device", "Address", "First seen", "Last seen", "Actions"], fit.map(x => [what(x), h("span", {class: "mono"}, x.address || x.ip || "–", h("br"), h("span", {class: "dim"}, [x.mac, x.vendor].filter(Boolean).join(" "))), x.first ? when(x.first) : "–", seen(x), h("div", {class: "row"}, h("button", {type: "button", "aria-label": "Name " + x.name, onclick: () => add(x)}, "Name it"), x.state === "new" ? h("button", {type: "button", "aria-label": "Ignore " + x.name, onclick: () => change(x, "ignored")}, "Ignore") : h("button", {type: "button", "aria-label": "No longer ignore " + x.name, onclick: () => change(x, "new")}, "No longer ignore"))]), {label: "Devices"})
-      : table(["Device", "State", "Address", "Where", "Last seen"], fit.map(x => [what(x), badge(x), h("span", {class: "mono"}, x.address || x.ip || "–"), [x.location, x.department].filter(Boolean).join(", ") || "–", seen(x)]), {label: "Devices"}), turnPages());
+      : [cols.chooser, table(cols.heads(f, sorted), fit.map(x => cols.cells(x, d.now)), {label: "Devices", class: cols.wide() ? "wide" : ""})], turnPages());
     const s = d.scan, every = s.every ? ` NetMedic scans by itself every ${s.every === 1 ? "hour" : s.every + " hours"}.` : "";
     redraw(scan, h("h2", null, "Find devices in the network"), h("p", null, s.networks.length ? ["A scan sends one small message to every address in ", h("b", null, s.networks.join(", ")), "." + every] : "A scan can find what is there. Because it sends a message to every address, an administrator first has to enter the networks that may be scanned."),
       s.running ? h("p", {class: "row", role: "status"}, statusIcon("running", 18), "A scan is running…") : s.last && linked("glpi") ? h("div", {class: "row"}, h("span", {class: "dim"}, `Last scan: ${when(s.last.time || s.last)}${s.last.found === undefined ? "" : `, ${plural(s.last.found, "device")} answered`}.`), compare()) : s.last ? h("p", {class: "dim"}, `Last scan: ${when(s.last.time || s.last)}${s.last.found === undefined ? "" : `, ${plural(s.last.found, "device")} answered`}.`) : null, s.error && h("p", {class: "error"}, s.error),
       !d.watching ? h("p", {class: "dim"}, "Monitoring is turned off. Without it, nobody looks whether the devices are there. ", h("a", {href: "#/monitor"}, "See how to turn it on")) : null,
       s.allowed && h("div", {class: "row"}, s.networks.length && d.watching ? button("Scan now", "again", async ev => { ev.currentTarget.disabled = true; error.textContent = ""; try { await api("/api/devices/scan", {body: {}}); known = ""; await load(); } catch (e) { error.textContent = e.message; } }, {disabled: s.running}) : null, linkButton(s.networks.length ? "Settings" : "Enter the networks", "settings", "#/settings/monitoring")));
   }
+  const sorted = k => { const e = $("d-f-sort"); if (e) e.value = k; f.order = f.sort === k && f.order !== "down" ? "down" : ""; f.sort = k; go(); };
   /** Pages of a long list: with their numbers, and the way to the first and the last one. */
   function turnPages() {
     if (d.pages < 2) return null;
@@ -81,7 +85,7 @@ async function list(main, query) {
     if (!alive() || mine !== turn) return;
     d = x; f.page = d.page ? String(d.page) : ""; if (!built) build(); error.textContent = "";
     if (location.hash.split("?")[0] === "#/devices") history.replaceState(null, "", "#/devices" + wanted());
-    const now = JSON.stringify([d.devices, d.counts, d.fit, d.scan, d.watching, Math.floor(d.now / 60)]);
+    const now = JSON.stringify([d.devices, d.counts, d.fit, d.scan, d.watching, f.sort, f.order, Math.floor(d.now / 60)]);
     if (now !== known) { known = now; draw(); }
   }
   const stop = poll(load, 10000, failed);

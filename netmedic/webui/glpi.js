@@ -1,17 +1,18 @@
 // GLPI: which asset belongs to which device, both sides next to each other, what would be taken over, and undoing it. And the way to connect to GLPI in the settings.
 import {ago, api, button, can, choose, confirmButton, copy, deviceTabs, errorLine, h, linkButton, loading, pager, plural, poll, queryText, redraw, say, state, statusIcon, table, when} from "/api.js";
 import {extend, stateLine} from "/connections.js";
+import {importPage} from "/glpiimport.js";
 import {icon} from "/icons.js";
 
 const outside = (href, text) => h("a", {class: "button", href, target: "_blank", rel: "noopener noreferrer"}, icon("arrow", 18), h("span", null, text));
 const value = v => v ? h("span", {class: "pre"}, v) : h("span", {class: "dim"}, "nothing");
 const failure = error => e => { if (e.status !== 401) error.textContent = e.message; };
-export const glpiPage = (main, id, query) => id === "history" ? past(main, query) : id === "pair" ? pair(main, query) : list(main, query);
+export const glpiPage = (main, id, query) => id === "history" ? past(main, query) : id === "import" ? importPage(main, query) : id === "pair" ? pair(main, query) : list(main, query);
 /** From the list of devices: read GLPI again, and show the comparison. Whoever may not change anything sees the last one. */
 export async function reconcile() { if (can("glpi")) await api("/api/glpi/now", {body: {}}); location.hash = "#/glpi"; }
 
-function frame(main, here, lead) {
-  main.append(h("div", {class: "pagehead"}, h("h1", null, "GLPI"), h("p", {class: "lead"}, lead)), deviceTabs("glpi") || "", h("nav", {class: "tabs second", "aria-label": "GLPI"}, [["glpi", "Compare"], ["glpi/history", "Changes"]].map(([k, t]) => h("a", {href: "#/" + k, "aria-current": k === here ? "page" : null}, t))));
+export function frame(main, here, lead) {
+  main.append(h("div", {class: "pagehead"}, h("h1", null, "GLPI"), h("p", {class: "lead"}, lead)), deviceTabs("glpi") || "", h("nav", {class: "tabs second", "aria-label": "GLPI"}, [["glpi", "Compare"], ["glpi/import", "Import"], ["glpi/history", "Changes"]].map(([k, t]) => h("a", {href: "#/" + k, "aria-current": k === here ? "page" : null}, t))));
 }
 
 // --- what would change, and doing it --------------------------------------------------------------------------------------
@@ -30,7 +31,7 @@ async function look(box, body, done) {
   panel(h("p", null, `${plural(d.values, "value")} would change at ${plural(d.devices, "device")}: `, d.fields.map(([t, n]) => `${t} (${n})`).join(", "), ". Nothing has been changed yet."), table(["Device", "Asset in GLPI", "What changes"], d.rows.map(r => [h("b", null, r.name), r.asset, h("ul", {class: "plainlist"}, r.changes.map(c => h("li", null, h("span", {class: "dim"}, c.label + ": "), value(c.ours), " → ", h("b", null, c.theirs))))]), {label: "Preview"}),
     d.devices > d.rows.length ? h("p", {class: "dim"}, `Only the first ${d.rows.length} are shown, but all ${d.devices} are changed. Choose fewer at a time to see each one.`) : null, error, h("div", {class: "row"}, go, close));
 }
-const told = (panel, x) => panel(h("p", {class: "row nowrap start", role: "status"}, statusIcon("healthy", 20), h("span", null, `${plural(x.values, "value")} undone.`)), x.kept.length ? [h("p", null, "These were changed again since then, and stay as they are:"), h("ul", null, x.kept.map(t => h("li", null, t)), x.more ? h("li", null, `and ${x.more} more`) : null)] : null);
+export const told = (panel, x) => panel(h("p", {class: "row nowrap start", role: "status"}, statusIcon("healthy", 20), h("span", null, `${plural(x.values, "change")} undone.`)), x.kept.length ? [h("p", null, "These were changed again since then, and stay as they are:"), h("ul", null, x.kept.map(t => h("li", null, t)), x.more ? h("li", null, `and ${x.more} more`) : null)] : null);
 
 // --- the lists ------------------------------------------------------------------------------------------------------------
 const HELP = {confirmed: "The hardware address, the serial number or the full name belongs to exactly one device and one asset, or somebody has joined them.", possible: "Something fits, but it is not enough to be sure. Look at both sides, and decide.", missing: "Confirmed matches where GLPI knows something that is missing here.", conflict: "Both sides say something different, or the signs contradict each other. NetMedic changes nothing here by itself.",
@@ -121,7 +122,7 @@ async function pick(main, device, ref, error) {
 function past(main, query) {
   const f = {device: query.get("device") || "", page: 0}, error = errorLine(), box = h("div", {class: "stack"}), out = h("div");
   let known = "";
-  frame(main, "glpi/history", "What was taken over from GLPI, when, and by whom. Each change can be undone.");
+  frame(main, "glpi/history", "What was imported or taken over from GLPI, when, and by whom. Each change can be undone.");
   main.append(error, out, box);
   const undo = async body => { error.textContent = ""; try { told((...kids) => { out.replaceChildren(h("section", {class: "panel"}, h("h2", null, "Undone"), ...kids)); }, await api("/api/glpi/undo", {body})); say("Undone"); known = ""; await load(); } catch (e) { failure(error)(e); } };
   async function load(alive = () => true) {
@@ -155,6 +156,6 @@ extend("glpi", async () => ({
   below: async d => {
     const i = d.info || {};
     return d.on && i.assets !== undefined ? [h("section", {class: "panel"}, h("h2", null, "What was read"), h("dl", {class: "kv"}, [["Assets", `${i.assets}${i.left_out ? ` (${i.left_out} more are left out)` : ""}`], ["Belong to a device", String(i.linked)], ["To look at", `${i.possible} possible, ${plural(i.conflicts, "conflict")}`], ["GLPI", [i.version && "version " + i.version, i.way === "v1" ? "older API" : `new API ${i.api || ""}`].filter(Boolean).join(", ")], ["Signed in as", [i.user, i.profile && `profile ${i.profile}`].filter(Boolean).join(", ")],
-      ["Rights in GLPI", i.reads_only === true ? "Can only read assets" : i.reads_only === false ? "Could change assets. NetMedic never does, but a user who can only read is safer" : "GLPI does not say what this user may do. Check it in GLPI"], ["Not readable for this user", (i.hidden || []).join(", ")]].filter(r => r[1]).map(([k, v]) => [h("dt", null, k), h("dd", null, v)])), i.cut ? h("p", {class: "dim"}, "GLPI has more assets than NetMedic reads. Choose entities, locations or kinds above.") : null, h("div", {class: "row"}, linkButton("Compare with the devices", "compare", "#/glpi")))] : [];
+      ["Rights in GLPI", i.reads_only === true ? "Can only read assets" : i.reads_only === false ? "Could change assets. NetMedic never does, but a user who can only read is safer" : "GLPI does not say what this user may do. Check it in GLPI"], ["Not readable for this user", (i.hidden || []).join(", ")]].filter(r => r[1]).map(([k, v]) => [h("dt", null, k), h("dd", null, v)])), i.cut ? h("p", {class: "dim"}, "GLPI has more assets than NetMedic reads. Choose entities, locations or kinds above.") : null, h("div", {class: "row"}, linkButton("Compare with the devices", "compare", "#/glpi"), linkButton("Import assets", "archive", "#/glpi/import")))] : [];
   },
 }));

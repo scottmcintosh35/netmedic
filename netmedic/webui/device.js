@@ -57,12 +57,13 @@ export async function devicePage(main, id, query, part = "") {
 
 // --- the tabs: each returns {parts, draw(d) for new values of the head, stop} --------------------------------------------------------------------
 
-function overview({id}) {
+function overview({id, failed, load}) {
   const facts = h("div"), now = h("div"), notes = h("div"), [others, stop] = aboutDevice(id, ["ports"]);
   return {parts: [h("div", {class: "widgets"}, h("div", {class: "stack"}, now, others), h("div", {class: "stack"}, facts, notes))], stop, draw(d) {
+    const target_ = x => x.address || x.ip || x.mac, lookFor = x => button("Look for it now", "search", async ev => { const b = ev.currentTarget; b.disabled = true; try { say((await api(`/api/devices/${id}/look`, {body: {}, patience: 30000})).said || "Done"); await load(); } catch (e) { failed(e); b.disabled = false; } });
     const x = d.device, target = x.address || x.ip, next = d.windows.find(w => !w.now), going = d.windows.find(w => w.now);
     redraw(facts, panel("About this device", h("table", {class: "aboutrows"}, h("thead", {class: "offscreen"}, h("tr", null, ["What", "Value", "Known from"].map(t => h("th", {scope: "col"}, t)))), h("tbody", null, [...d.rows, {label: "Address", value: target, mono: true}, {label: "Hardware address", value: x.mac, mono: true, source: x.vendor || ""}].map(r => h("tr", null, h("th", {scope: "row"}, r.label), h("td", {class: r.mono && r.value ? "mono" : null}, r.value || h("span", {class: "dim"}, "Not known")), h("td", {class: "dim small"}, r.source)))))));
-    redraw(now, panel("Now", h("p", {class: "row nowrap start"}, statusIcon({online: "healthy", offline: "problem"}[x.status] || "untested", 22), h("span", null, h("b", null, x.status_text))),
+    redraw(now, panel("Now", h("p", {class: "row nowrap start"}, statusIcon({online: "healthy", offline: "problem"}[x.status] || "untested", 22), h("span", null, h("b", null, x.status_text))), !x.last && target_(x) ? h("div", {class: "row"}, lookFor(x)) : null,
       kv([["Last successful check", d.checked ? h("span", {title: when(d.checked)}, ago(d.checked, d.now) + (d.checked_by ? `, ${d.checked_by}` : "")) : "Never"], ["Running for", d.up !== null ? h("span", null, duration(d.up), h("span", {class: "dim"}, d.up_from === "Monitoring" ? " (reachable without an interruption)" : " (says the device)")) : h("span", {class: "dim"}, "Not known")], ["Expected to be on", planText(x.schedule)], ["Maintenance", going ? `${going.name}, until ${when(going.end)}` : next ? `${next.name}, ${when(next.start)}` : "None is planned"],
         ["First seen", x.first ? when(x.first) : "Never"], ["Last seen", x.last ? `${when(x.last)} (${ago(x.last, d.now)})` : "Never"], ["Added", when(x.created) + (ADDED[x.source] || "")], ["Messages", x.important ? x.tell ? "Sent when it fails" : "Not sent" : "Only for important devices"]])));
     redraw(notes, x.notes ? panel("Notes", h("p", {class: "pre"}, x.notes)) : null);

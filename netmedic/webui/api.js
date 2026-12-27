@@ -129,7 +129,7 @@ export function confirmButton(text, sure, action, props = {}) {
   return b;
 }
 export function table(headers, rows, props = {}) {
-  return h("div", {class: "scroll", tabIndex: 0, role: "region", "aria-label": props.label || "Table"}, h("table", {class: "cardlike " + (props.class || "")}, headers && h("thead", null, h("tr", null, headers.map(x => h("th", {scope: "col", class: x.num ? "num" : null}, x.text ?? x)))),
+  return h("div", {class: "scroll", tabIndex: 0, role: "region", "aria-label": props.label || "Table"}, h("table", {class: "cardlike " + (props.class || "")}, headers && h("thead", null, h("tr", null, headers.map(x => h("th", {scope: "col", class: x.num ? "num" : null, "aria-sort": x.sort || null}, x.onsort ? h("button", {type: "button", class: "sort", onclick: x.onsort, title: "Sort by " + x.text}, x.text, h("span", {"aria-hidden": "true"}, {ascending: " ▲", descending: " ▼"}[x.sort] || "")) : x.text ?? x)))),
     h("tbody", null, rows.map(r => h("tr", null, r.map((c, i) => c instanceof HTMLTableCellElement ? c : h("td", {"data-label": headers ? headers[i].text ?? headers[i] : null, class: headers && headers[i].num ? "num" : null}, c instanceof Node || Array.isArray(c) ? c : String(c ?? "–"))))))));
 }
 /** Put new content into a box that redraws itself, and leave the keyboard where it was. */

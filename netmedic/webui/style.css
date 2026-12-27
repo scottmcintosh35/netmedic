@@ -232,6 +232,9 @@ progress::-moz-progress-bar { background: var(--accent); }
 .scroll { overflow-x: auto; max-width: 100%; }
 table { border-collapse: collapse; width: 100%; font-size: .9375rem; }
 th { text-align: left; font-weight: 600; color: var(--dim); font-size: .875rem; white-space: nowrap; }
+th .sort { border: 0; background: none; box-shadow: none; color: inherit; font: inherit; padding: 4px 0; min-height: 0; text-align: inherit; cursor: pointer; } th .sort:hover { text-decoration: underline; } th[aria-sort="ascending"], th[aria-sort="descending"] { color: inherit; }
+table.wide td { white-space: nowrap; }
+table.numbers th { white-space: normal; vertical-align: bottom; } table.numbers th, table.numbers td { padding-left: 4px; padding-right: 4px; min-width: 0; } table.numbers .num { width: 1%; } table.numbers th { font-size: .8125rem; hyphens: auto; }
 th, td { padding: 9px 16px 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 td { overflow-wrap: anywhere; min-width: 92px; }
 td:first-child { min-width: min(150px, 40vw); }
@@ -491,6 +494,7 @@ p.onlysmall { display: none; }
   .daygrid > div { grid-template-columns: minmax(0, 1fr); }
   /* a table row becomes a small card with its headings in front */
   .cardlike thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .cardlike thead .sort { display: none; } table.wide td { white-space: normal; }
   .cardlike, .cardlike tbody { display: block; }
   .cardlike tr { display: grid; gap: 6px; padding: 12px 0; border-bottom: 1px solid var(--line); }
   .cardlike tr:last-child { border-bottom: 0; }
