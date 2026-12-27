@@ -9,6 +9,8 @@ import sys
 import time
 import unittest
 import zlib
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -285,6 +287,17 @@ class Widgets(Look):
         first = self.ask("sites")
         self.assertNotIn("data", self.ask("sites", have={"w1": first["mark"]}))
         self.assertIn("data", self.ask("sites", have={"w1": "0" * 16}))
+
+    def test_a_graph_is_not_sent_again_because_the_clock_goes_on(self):
+        minute, wanted = 1_800_000_000, [{"id": "w1", "kind": "latency"}]
+        graph = lambda r, f, o: {"shape": "lines", "series": [{"name": "Internet", "points": [[minute - 600, 12.5]]}], "start": r.now - 3600, "end": r.now}
+        with mock.patch.dict(widgets.KINDS, latency=dict(widgets.KINDS["latency"], make=graph)):
+            ask = lambda now, have=None: widgets.answer(SimpleNamespace(who={"kinds": ["latency"]}, names={0}, now=now), wanted, None, have)["w1"]
+            first = ask(minute + 5.3)
+            self.assertNotIn("data", ask(minute + 58.9, {"w1": first["mark"]}))
+            later = ask(minute + 61.2, {"w1": first["mark"]})["data"]
+        self.assertEqual((first["data"]["start"], first["data"]["end"]), (minute - 3600, minute + 60), "it begins and ends with a whole minute, and nothing is cut off")
+        self.assertEqual((later["start"], later["end"]), (minute - 3540, minute + 120))
 
     def test_one_broken_widget_does_not_stop_the_others(self):
         k, r = widgets.KINDS["note"], type("R", (), {"who": person("a", "administrator"), "names": {}})()

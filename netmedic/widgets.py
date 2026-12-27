@@ -206,7 +206,10 @@ def make(r, w, common=None):
     if f.get("site") is not None and f["site"] not in r.names:
         return off("This location no longer exists, or your account does not show it.")
     try:
-        return about["make"](r, f, dict({o["key"]: o["default"] for o in about["options"]}, **w.get("options") or {}))
+        out = about["make"](r, f, dict({o["key"]: o["default"] for o in about["options"]}, **w.get("options") or {}))
+        if out["shape"] == "lines":                          # whole minutes: otherwise each graph would be sent again with every question, only because the clock goes on
+            out.update(start=out["start"] // 60 * 60, end=-(-out["end"] // 60) * 60)
+        return out
     except UserError as e:
         text = str(e)
         return off(text[:1].upper() + text[1:] + ("" if text.endswith((".", "?", "!")) else "."))
