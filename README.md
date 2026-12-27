@@ -6,6 +6,8 @@ something fails, and warns before some of it does. Network engineers get 34 tool
 
 ![The home page in Simple mode](docs/simple.jpg)
 
+*All pictures show example data: made-up devices, names and addresses.*
+
 ![The result of a test, with the failing part marked](docs/result.jpg)
 
 ![A dashboard for network administrators](docs/dashboard.jpg)

@@ -73,7 +73,7 @@ def listing(app, who):
     for w in db.all("SELECT * FROM wall ORDER BY name COLLATE NOCASE, id"):
         d = json.loads(w["data"])
         walls.append({"id": w["id"], "name": w["name"], "data": d, "screens": screens.get(w["id"], []), "shown": [_title(db, b, names) for b in d["boards"]]})
-    return {"walls": walls, "boards": choices, "sites": [[k, v] for k, v in app.monitor.names().items()], "shows": SHOWS, "sizes": SIZES, "banners": BANNERS, "themes": THEMES, "secure": bool(app.secure)}
+    return {"walls": walls, "boards": choices, "sites": [[k, v] for k, v in app.monitor.names().items()], "shows": SHOWS, "sizes": SIZES, "banners": BANNERS, "themes": THEMES}
 
 
 def _title(db, key, names):

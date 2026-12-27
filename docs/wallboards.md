@@ -4,6 +4,8 @@ A wallboard shows dashboards on a television or a large monitor, one after the o
 
 ![A wallboard in the server room](wallboard.jpg)
 
+*The picture shows example data.*
+
 * [Set one up](#set-one-up)
 * [Connect a screen](#connect-a-screen)
 * [What it may show](#what-it-may-show)

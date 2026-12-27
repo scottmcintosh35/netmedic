@@ -67,6 +67,8 @@ Everybody chooses at the top of the page how much to see, and the browser rememb
 
 ![Advanced mode, dark: the state of the network, problems, tickets, and every tool in the menu](advanced.jpg)
 
+*All pictures show example data: made-up devices, names and addresses.*
+
 A new visitor starts in Simple mode, unless you choose another one under **Settings → Server → Interface for new visitors**.
 
 The menu at the side can be folded up. On a phone it opens with the button at the top left.

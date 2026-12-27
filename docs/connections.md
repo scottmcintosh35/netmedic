@@ -17,6 +17,8 @@ For the administrator who connects NetMedic with other systems. The rest is in t
 
 ![A switch: one square for each port](ports.jpg)
 
+*All pictures show example data: made-up devices, names and addresses.*
+
 ## What they have in common
 
 **Settings → Connections** has one page for each of them. All are optional and off, and each works without the others.

@@ -4,6 +4,8 @@ One page that says in plain words which services work, what is known already and
 
 ![The status page](status.jpg)
 
+*The picture shows example data.*
+
 It is **private until you open it**. It never shows addresses, names of devices, numbers of incidents or error messages.
 
 * [Set it up](#set-it-up)

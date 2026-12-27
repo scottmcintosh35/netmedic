@@ -5,6 +5,8 @@ changes a setting.
 
 ![The home page in Simple mode](simple.jpg)
 
+*All pictures show example data: made-up devices, names and addresses.*
+
 ## 1. Open it
 
 Open the address that your IT department gave you, for example `http://SERVER:8787`, and sign in. Your organization may have given NetMedic another name, logo and color.

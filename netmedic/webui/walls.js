@@ -21,15 +21,17 @@ export async function wallsPage(main) {
       h("div", {class: "row"}, button("Connect a screen", "screen", () => connect(w)), button("Use this browser as a screen", "full", () => here(w))))))];
   }
 
+  /** The screen gets the address of this page, so what holds here holds there. */
+  const asleep = () => isSecureContext ? "" : h("p", {class: "dim small"}, "Without https://, a browser cannot keep the screen on. Turn off the screen saver and the sleep mode of that computer.");
   function connect(w) {
     const bad = errorLine(), [code, codeField] = input("wall-code", "The code on the screen", "", null, {class: "codefield", maxLength: 12, autocapitalize: "characters", required: true}), [name, nameField] = input("wall-screen", "Name of the screen", "", "Optional, for example: Help desk, left", {maxLength: 60});
     const box = dialog("Connect a screen", h("form", {class: "stack", onsubmit: async ev => { ev.preventDefault(); bad.textContent = ""; try { draw(await api(`/api/walls/${w.id}/screens`, {body: {code: code.value, name: name.value.trim()}})); box.close(); say("The screen is connected"); } catch (e) { bad.textContent = e.message; } }},
-      h("p", null, "Open this address in the browser of the screen. It shows a code; type it here."), h("p", null, h("code", null, location.origin + "/wall")), codeField, nameField, bad, h("div", {class: "row"}, h("button", {class: "primary"}, "Connect"), button("Cancel", null, () => box.close()))));
+      h("p", null, "Open this address in the browser of the screen. It shows a code; type it here."), h("p", null, h("code", null, location.origin + "/wall")), codeField, nameField, asleep(), bad, h("div", {class: "row"}, h("button", {class: "primary"}, "Connect"), button("Cancel", null, () => box.close()))));
     code.focus();
   }
   function here(w) {
     const bad = errorLine(), [name, field] = input("wall-screen", "Name of the screen", "", "Optional", {maxLength: 60}), box = dialog("Use this browser as a screen", h("form", {class: "stack", onsubmit: async ev => { ev.preventDefault(); const tab = window.open("about:blank", "_blank"); try { draw(await api(`/api/walls/${w.id}/here`, {body: {name: name.value.trim()}})); box.close(); if (tab) tab.location = "/wall"; else location.href = "/wall"; } catch (e) { if (tab) tab.close(); bad.textContent = e.message; } }},
-      h("p", null, "The wallboard opens in a new tab. You stay signed in here: on a screen that others can reach, sign out in this tab afterwards."), field, bad, h("div", {class: "row"}, h("button", {class: "primary"}, "Open it"), button("Cancel", null, () => box.close()))));
+      h("p", null, "The wallboard opens in a new tab. You stay signed in here: on a screen that others can reach, sign out in this tab afterwards."), field, asleep(), bad, h("div", {class: "row"}, h("button", {class: "primary"}, "Open it"), button("Cancel", null, () => box.close()))));
   }
 
   function edit(w) {

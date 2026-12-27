@@ -5,6 +5,8 @@ Everybody who can sign in may have dashboards of their own, and each widget show
 
 ![The dashboard for network administrators](dashboard.jpg)
 
+*The picture shows example data.*
+
 * [Templates](#templates)
 * [A dashboard of your own](#a-dashboard-of-your-own)
 * [Filters](#filters)

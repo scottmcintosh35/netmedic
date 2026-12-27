@@ -4,6 +4,8 @@
 
 ![The network map, grouped by location](map.jpg)
 
+*The picture shows example data.*
+
 * [Where the lines come from](#where-the-lines-come-from)
 * [Find your way](#find-your-way)
 * [Arrange it](#arrange-it)

@@ -6,6 +6,8 @@ NetMedic can carry the name, the logo and the color of your organization. All of
 
 ![The branding settings with a preview of both themes](branding.jpg)
 
+*The picture shows example data.*
+
 ## What can be set
 
 | | Where it appears |
