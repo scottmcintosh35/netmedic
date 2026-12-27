@@ -105,7 +105,7 @@ function route() {
 addEventListener("hashchange", () => { if (!$("shell").hidden) route(); });
 async function start() {
   const me = await api("/api/session");
-  if (!me.role) return showLogin();
+  if (!me.role) { applyBrand(me.brand); return showLogin(); }      // the name of the organization is there from the first moment on, not only after the next answer
   state.me = me; state.glossary = null; applyBrand(me.brand); preferences.apply();
   if (me.must) { state.leave(); state.leave = () => {}; $("password").value = ""; only("must"); document.title = appName(); mustPage($("must-page"), start); return; }
   if (can("tools") && me.here) await loadTools(); else state.favorites = [];
