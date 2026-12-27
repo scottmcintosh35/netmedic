@@ -152,7 +152,7 @@ class Base(unittest.TestCase):
             with socket.socket() as s:
                 s.bind(("127.0.0.1", 0))
                 cls.port = s.getsockname()[1]
-            cls.p = subprocess.Popen([sys.executable] + cls.how + ["web", "-p", str(cls.port), "--data", cls.dir], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            cls.p = subprocess.Popen(["sh", "-c", 'trap "" INT; exec "$@"', "sh", sys.executable] + cls.how + ["web", "-p", str(cls.port), "--data", cls.dir], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             for _ in range(100):
                 try:
                     socket.create_connection(("127.0.0.1", cls.port), 1).close()
@@ -205,8 +205,16 @@ class Base(unittest.TestCase):
         status, data, _ = self.call("POST", "/api/jobs", {"command": command, "values": values}, self.cookie)
         self.assertEqual(status, 201, data)
         job = json.loads(data)["id"]
-        if stop_after:
-            time.sleep(stop_after)
+        before = b""
+        if stop_after is not None:                         # after this text was shown: a busy computer may need seconds to start a command
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+            c.request("GET", "/api/jobs/%s/events" % job, headers={"Cookie": self.cookie})
+            stream = c.getresponse()
+            while stop_after not in before:
+                line = stream.readline()
+                self.assertTrue(line, before)
+                before += line
+            c.close()
             self.assertEqual(self.call("POST", "/api/jobs/%s/stop" % job, {}, self.cookie)[0], 200)
         _, data, r = self.call("GET", "/api/jobs/%s/events" % job, cookie=self.cookie)
         self.assertEqual(r.getheader("Content-Type"), "text/event-stream")
@@ -223,7 +231,9 @@ class Server(Base):
                 self.assertEqual(self.call(method, path, {} if method == "POST" else None, cookie)[0], 401, path)
         for path in list(web.ASSETS) + ["/healthz"]:
             self.assertEqual(self.call("GET", path)[0], 200, path)
-        self.assertEqual(json.loads(self.call("GET", "/api/session")[1]), {"accounts": False, "sso": ""})
+        about = json.loads(self.call("GET", "/api/session")[1])
+        self.assertEqual(set(about.pop("brand")), {"name", "organization", "welcome", "contact", "own", "logo", "favicon", "colors", "wall"})
+        self.assertEqual(about, {"accounts": False, "sso": ""})
 
     def test_page_headers(self):
         _, body, r = self.call("GET", "/")
@@ -258,9 +268,18 @@ class Server(Base):
         self.assertEqual(events[-1]["code"], 2)
 
     def test_stop_still_summarises(self):
-        events = self.events("ping", {"targets": "127.0.0.1", "count": "0"}, stop_after=2.5)
+        events = self.events("ping", {"targets": "127.0.0.1", "count": "0"}, stop_after=b"ttl")
         self.assertTrue(events[-1]["stopped"])
         self.assertIn("loss", json.dumps(events).lower())
+
+    def test_stop_in_the_first_moment(self):
+        """The command is still starting. Until 1.7.1, the stop was lost if NetMedic had been started with SIGINT ignored: the command ran for 12 more seconds until it was killed."""
+        for _ in range(3):
+            began = time.monotonic()
+            events = self.events("ping", {"targets": "127.0.0.1", "count": "0"}, stop_after=b"")
+            self.assertTrue(events[-1]["stopped"])
+            self.assertNotEqual(events[-1]["code"], -9, events)
+            self.assertLess(time.monotonic() - began, 11)
 
     @needs_netlink
     def test_report_and_snapshot(self):

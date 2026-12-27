@@ -1,0 +1,82 @@
+/* Dashboards: the grid, the cards, and what the widgets draw. The columns follow the room that is there, not the window. */
+.boardhead { display: flex; flex-wrap: wrap; gap: 12px 24px; justify-content: space-between; align-items: center; }
+.boardhead > div { min-width: 0; }
+.freshness { font-size: .875rem; color: var(--dim); display: flex; gap: 6px; align-items: center; min-height: 1.5em; }
+.freshness.late { color: var(--attention); font-weight: 600; }
+.filterrow { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); gap: 12px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+.menuwrap { position: relative; }
+.boardmenu { width: 280px; z-index: 5; }
+.boardmenu .links { border: 0; padding: 0; }
+.boardmenu .links .danger, .boardmenu .links .danger .icon { color: var(--problem); }
+.boardcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 16px; }
+.boardcard { display: grid; gap: 8px; align-content: space-between; grid-template-rows: auto 1fr auto; }
+.boardcard h3 { display: flex; gap: 10px; align-items: center; min-width: 0; overflow-wrap: anywhere; }
+.boardcard h3 .icon { color: var(--accent); }
+.boardcard h3 a { color: var(--text); text-decoration-color: var(--edge); }
+.quiet.chosen { color: var(--accent); font-weight: 600; }
+
+.page:has(> .board) { container-type: inline-size; }
+.board { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: 52px; gap: 16px; align-items: stretch; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 12px 16px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 8px; min-width: 0; position: relative; }
+.card[data-w="3"] { grid-column: span 3; } .card[data-w="4"] { grid-column: span 4; } .card[data-w="6"] { grid-column: span 6; } .card[data-w="8"] { grid-column: span 8; } .card[data-w="9"] { grid-column: span 9; } .card[data-w="12"] { grid-column: span 12; }
+.card[data-h="2"] { grid-row: span 2; } .card[data-h="3"] { grid-row: span 3; } .card[data-h="4"] { grid-row: span 4; } .card[data-h="5"] { grid-row: span 5; } .card[data-h="6"] { grid-row: span 6; } .card[data-h="7"] { grid-row: span 7; } .card[data-h="8"] { grid-row: span 8; } .card[data-h="9"] { grid-row: span 9; } .card[data-h="10"] { grid-row: span 10; }
+.card > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; min-width: 0; }
+.card h2 { display: flex; align-items: center; gap: 8px; font-size: .9375rem; min-width: 0; }
+.card h2 .icon { color: var(--dim); }
+.card h2 span { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cardtools { display: flex; flex: none; margin-right: -8px; }
+.cardtools .square { width: 30px; min-height: 30px; padding: 0; border-radius: 6px; }
+.cardtools .square[aria-pressed="true"] { color: var(--accent); }
+.cardbody { overflow: auto; min-height: 0; display: flex; flex-direction: column; gap: 10px; font-size: .9375rem; scrollbar-width: thin; }
+.cardbody.more, .cardbody > .more { mask-image: linear-gradient(to top, transparent, #000 34px); }
+.cardbody > * { flex: none; } .cardbody > .chart.fit { flex: 1 1 0; min-height: 84px; overflow: hidden; } .cardbody > .scroll { flex: 0 1 auto; min-height: 60px; }
+.card[data-shape="lines"] .cardbody, .card[data-shape="columns"] .cardbody { overflow: hidden; mask-image: none; }
+.cardfoot { color: var(--dim); font-size: .8125rem; display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.cardfoot .old { color: var(--attention); display: inline-flex; gap: 5px; align-items: center; font-weight: 600; }
+.board.outdated .cardbody { filter: grayscale(1); opacity: .9; }
+.nothing { display: flex; gap: 8px; align-items: center; color: var(--dim); margin: auto 0; }
+.nothing .icon { color: var(--healthy); }
+
+/* what the widgets draw */
+.mark-healthy, .is-healthy > .icon { color: var(--healthy); } .mark-attention { color: var(--attention); } .mark-problem { color: var(--problem); } .mark-untested, .mark-off { color: var(--off); } .mark-maintenance { color: var(--maintenance); } .mark-info, .mark-running { color: var(--info); }
+[class^="mark-"] { display: inline-flex; flex: none; }
+.cardbody .state { display: flex; gap: 14px; align-items: center; } .cardbody .words { font-size: 1.1875rem; font-weight: 650; line-height: 1.3; display: flex; gap: 8px; align-items: center; overflow-wrap: anywhere; }
+.scorebox { display: flex; gap: 14px; align-items: center; } .scorebox.is-healthy .words .icon, .scorebox.is-healthy .fill { color: var(--healthy); } .scorebox.is-attention .words .icon, .scorebox.is-attention .fill { color: var(--attention); } .scorebox.is-problem .words .icon, .scorebox.is-problem .fill { color: var(--problem); }
+.dial { width: 92px; flex: none; } .dial circle { fill: none; stroke-width: 9; stroke-linecap: round; } .dial .back { stroke: var(--off-soft); } .dial .fill { stroke: currentColor; } .dial text { fill: var(--text); font-size: 27px; font-weight: 700; }
+.why { font-size: .875rem; color: var(--dim); display: grid; gap: 3px; }
+.card .figures { display: flex; flex-wrap: wrap; gap: 8px 26px; margin: 0; } .card .figures div { min-width: 0; } .card .figures dt { color: var(--dim); font-size: .8125rem; display: flex; gap: 5px; align-items: center; } .card .figures dd { margin: 0; font-size: 1.375rem; font-weight: 650; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.card .is-problem > dt .icon { color: var(--problem); } .card .is-attention > dt .icon { color: var(--attention); }
+.card[data-shape="figures"] .figures dd { font-size: 1.75rem; } .card[data-shape="figures"][data-w="3"] .figures dd { font-size: 1.375rem; } .card[data-w="3"] .words { font-size: 1.0625rem; } .card[data-w="3"] .state { gap: 10px; } .card[data-w="3"] .state .icon { width: 34px; height: 34px; }
+.card .facts { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0; font-size: .875rem; } .card .facts div { display: flex; gap: 6px; } .card .facts dt { color: var(--dim); } .card .facts dd { margin: 0; font: inherit; font-weight: 600; } .facts .is-problem { color: var(--problem); } .facts .is-attention { color: var(--attention); }
+.rows { list-style: none; padding: 0; display: grid; } .rows li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 2px 10px; padding: 7px 0; border-bottom: 1px solid var(--line); align-items: start; } .rows li:last-child { border-bottom: 0; } .rows li > .icon { color: var(--dim); margin-top: 1px; } .rows p { overflow-wrap: anywhere; } .rows a { color: var(--text); text-decoration-color: var(--edge); } .rows .when { color: var(--dim); font-size: .8125rem; text-align: right; max-width: 12em; }
+.bars { list-style: none; padding: 0; display: grid; gap: 9px; } .bars li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; } .bars .name { display: flex; gap: 6px; align-items: center; min-width: 0; overflow-wrap: anywhere; } .bars a { color: var(--text); text-decoration-color: var(--edge); } .bars .amount { font-weight: 600; font-variant-numeric: tabular-nums; } .bars .track, .bars > li > .dim { grid-column: 1 / -1; }
+.cardbody .track { display: block; height: 8px; border-radius: 4px; background: var(--off-soft); position: relative; overflow: hidden; } .cardbody .track i { display: block; height: 100%; background: var(--series-1); border-radius: 4px; } .cardbody .track.is-problem i { background: var(--problem); } .cardbody .track.is-attention i { background: var(--attention); } .cardbody .track b { position: absolute; top: 0; width: 2px; height: 100%; background: var(--text); }
+.tilegroups { display: flex; flex-wrap: wrap; gap: 12px 16px; } .tilegroups section { min-width: 0; } .tilegroups h4 { margin-bottom: 6px; }
+.statetiles { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 10px; } .statetiles li { border: 1px solid var(--line); border-left: 4px solid var(--off); border-radius: 8px; padding: 9px 12px; display: grid; gap: 3px; align-content: start; min-width: 0; overflow-wrap: anywhere; } .statetiles .is-healthy { border-left-color: var(--healthy); } .statetiles .is-attention { border-left-color: var(--attention); } .statetiles .is-problem { border-left-color: var(--problem); } .statetiles .is-maintenance { border-left-color: var(--maintenance); }
+.cardbody .tilehead { display: flex; gap: 8px; align-items: center; } .cardbody .tilehead a { color: var(--text); text-decoration-color: var(--edge); }
+.card td.is-problem, .card td.is-attention { font-weight: 600; } .card td > [class^="mark-"] { margin-right: 6px; vertical-align: -2px; } .card table { font-size: .875rem; } .card th { white-space: normal; vertical-align: bottom; }
+.minimonth { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; font-size: .8125rem; text-align: center; } .minimonth .head { color: var(--dim); }
+.miniday { border-radius: 5px; padding: 3px 0; min-height: 28px; display: flex; gap: 3px; justify-content: center; align-items: center; color: var(--text); text-decoration: none; background: var(--off-soft); } .miniday.is-healthy { background: var(--healthy-soft); color: var(--healthy); } .miniday.is-attention { background: var(--attention-soft); color: var(--attention); } .miniday.is-problem { background: var(--problem-soft); color: var(--problem); font-weight: 700; } .miniday.is-maintenance { background: var(--maintenance-soft); color: var(--maintenance); } .miniday.future { background: none; color: var(--dim); } .miniday.today { outline: 2px solid var(--accent); } .miniday i { font-style: normal; font-weight: 700; }
+.cardbody .actions { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 10px; } .action { display: flex; gap: 12px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; min-height: 52px; color: var(--text); text-decoration: none; } .action:hover { border-color: var(--edge); background: var(--sunken); } .action .icon { color: var(--accent); } .action > span { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.contactlines { display: grid; gap: 6px; } .contactlines p { display: flex; gap: 9px; align-items: center; overflow-wrap: anywhere; } .contactlines .icon { color: var(--accent); }
+.findform input { flex: 1; } .owntext { font-size: 1rem; overflow-wrap: anywhere; } .offbox { display: grid; gap: 10px; justify-items: start; color: var(--dim); margin: auto 0; }
+.card .chart text { paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.column { fill: var(--series-1); } .chart .over { fill: var(--text); font-weight: 600; }
+.l3, .l4 { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; } .l3 { stroke: var(--series-3); } .l4 { stroke: var(--series-4); } .d3 { fill: var(--series-3); } .d4 { fill: var(--series-4); } .d3, .d4 { stroke: var(--surface); stroke-width: 2; } .k3 { background: var(--series-3); } .k4 { background: var(--series-4); } .card .legend { gap: 2px 16px; font-size: .8125rem; } .card .legend b { color: var(--text); }
+
+/* changing one */
+.editbar { display: flex; flex-wrap: wrap; gap: 12px 24px; justify-content: space-between; align-items: end; position: sticky; top: var(--high, 60px); z-index: 4; background: var(--page); padding: 10px 0; border-bottom: 1px solid var(--line); } .editbar .field { min-width: 170px; } .editbar .field input { width: min(100%, 260px); }
+.editing .card { border-style: dashed; border-color: var(--edge); } .editing .card > header { flex-wrap: wrap; } .editing .cardbody { pointer-events: none; user-select: none; } .editing .cardtools { flex-wrap: wrap; justify-content: flex-end; } .editing .cardtools .square { width: 28px; }
+.grip { cursor: grab; touch-action: none; } .lifted { opacity: .75; box-shadow: var(--lift); outline: 3px solid var(--accent); } .lifted .grip { cursor: grabbing; }
+.corner { position: absolute; right: 0; bottom: 0; width: 24px; height: 24px; cursor: nwse-resize; touch-action: none; } .corner::after { content: ""; position: absolute; right: 5px; bottom: 5px; width: 9px; height: 9px; border-right: 2px solid var(--edge); border-bottom: 2px solid var(--edge); }
+.dialog { background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--lift); padding: 18px 22px; width: min(620px, calc(100vw - 24px)); max-height: min(86vh, 900px); overflow: auto; } .dialog.large { width: min(860px, calc(100vw - 24px)); } .dialog[open] { display: grid; gap: 16px; align-content: start; } .dialog::backdrop { background: rgb(8 14 26 / .55); }
+.kinds { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 0 24px; } .kinds li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); } .kinds .icon { color: var(--accent); } .kinds button { min-height: 36px; padding: 4px 14px; }
+.fullscreen #side, .fullscreen #top, .fullscreen .boardhead .row, .fullscreen .filterrow { display: none; } .fullscreen #shell { grid-template: "main" 1fr / minmax(0, 1fr); } .fullscreen #main { padding: 18px 22px; }
+
+@container (max-width: 1020px) { .board { grid-template-columns: repeat(6, minmax(0, 1fr)); } .card[data-w="4"] { grid-column: span 3; } .card[data-w="8"], .card[data-w="9"], .card[data-w="12"] { grid-column: span 6; } }
+@container (max-width: 620px) {
+  .board { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; } .card[data-w] { grid-column: auto; grid-row: auto; } .cardbody { overflow: visible; } .cardbody > .chart.fit { flex: none; height: 200px; }
+  .editing .cardtools { width: 100%; justify-content: space-between; margin: 0; } .editing .cardtools .square { width: 34px; min-height: 34px; } .corner { display: none; } .cardbody.more, .cardbody > .more { mask-image: none; } .boardhead .row { gap: 6px; } .boardhead .row > button, .boardhead .row > a { padding-inline: 10px; } .cardtools .square { width: 36px; min-height: 36px; }
+}
+@media (prefers-reduced-motion: no-preference) { .editing .card { transition: box-shadow .15s; } }
+@media (forced-colors: active) { .cardbody .track i, .column, .miniday, .statetiles li { forced-color-adjust: none; } }

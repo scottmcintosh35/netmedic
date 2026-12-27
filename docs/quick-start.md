@@ -5,9 +5,11 @@ changes a setting.
 
 ![The home page in Simple mode](simple.jpg)
 
+*All pictures show example data: made-up devices, names and addresses.*
+
 ## 1. Open it
 
-Open the address that your IT department gave you, for example `http://SERVER:8787`, and sign in.
+Open the address that your IT department gave you, for example `http://SERVER:8787`, and sign in. Your organization may have given NetMedic another name, logo and color.
 
 If there is a **Name** field and you got only a password, leave the name empty. If IT told you to use your Windows account, enter that name and password.
 If there is a button such as **Sign in with Microsoft**, that is all you need.
@@ -18,19 +20,24 @@ NetMedic may ask you to choose a password of your own, or to connect an authenti
 
 | Choose | When |
 |---|---|
-| My Internet Is Not Working | Nothing opens. |
-| My Internet Is Slow | Pages open, but take long. |
-| I Cannot Access a Website | One website fails, others work. |
-| I Cannot Connect to a Printer | Print jobs do not come out. |
-| I Cannot Access a Shared Folder | A network drive or shared folder does not open. |
-| My Connection Keeps Dropping | It works, stops, and works again. |
-| My Phone Calls Are Breaking Up | Calls or video meetings stutter. |
-| I Cannot Connect to My VPN | The VPN program cannot connect. |
-| I Cannot Access an Application | One company program fails. |
-| Run a Complete Health Check | You are not sure, or want to know whether all is well. |
-| Create a Report for IT | Somebody asked you for details. |
+| My internet is not working | Nothing opens. |
+| My internet is slow | Pages open, but take long. |
+| I cannot access a website | One website fails, others work. |
+| My email is not working | Messages do not arrive or cannot be sent. |
+| My printer is not working | Print jobs do not come out. |
+| I cannot access a shared folder | A network drive or shared folder does not open. |
+| My connection keeps dropping | It works, stops, and works again. |
+| My phone calls are breaking up | Calls or video meetings stutter. |
+| My VPN is not connecting | The VPN program cannot connect. |
+| I cannot access an application | One company program fails. |
+| Is there a known outage? | You want to know whether IT knows about it already. |
+| Run a complete health check | You are not sure, or want to know whether all is well. |
+| Contact IT support | You want to know how to reach your IT. |
+| Create a report for IT | Somebody asked you for details. |
 
 Some tests ask what to test. Choose it from the list, or enter its address.
+
+If IT or the monitoring knows about the problem already, NetMedic says so **before** the test: what does not work, since when, and when it should work again if IT has entered that. You do not have to do anything then.
 
 ## 3. Wait for the result
 
@@ -75,19 +82,34 @@ long enough to say. Choose a day to see what happened.
 **See what changed** compares the network with a time when everything worked, and says in plain words what is
 different now.
 
+**Service status** shows which services work, in plain words, and what IT has announced. It is in the menu if your administrator has opened it.
+
+![The status page: which services work](status.jpg)
+
 ## 7. The bell
 
 The bell at the top shows what has happened since you last looked. Open an entry to read more; it is then marked as read, only for you.
 If a warning says **estimate**, NetMedic calculated what may happen if things go on like this. It has not happened, and may not.
+**Put off** hides an entry for some hours or days, only for you.
 
-## 8. For technicians: devices, ports and tickets
+## 8. For technicians: search, devices, ports and tickets
 
-If your administrator has connected them, the page of a **device** shows more than whether it is there: its entry in the inventory, its problems in Zabbix, and its tickets. For a switch, **Ports and health** draws its ports.
+Choose **Technician** at the top of the page. The start page then shows open incidents, reported problems and tickets. Press **Ctrl+K** to find a device, an address, a serial number, an incident or a ticket.
+
+**[Dashboards](dashboards.md)** put together what you want to see at a glance. **[Network map](network-map.md)** shows how the devices are connected.
+
+If your administrator has connected them, the page of a **device** shows more than whether it is there: its entry in the inventory, its problems in Zabbix, and its tickets. For a switch, the tab **Interfaces** draws its ports.
 Green is connected, gray is free, amber is a warning, red is a fault, and a blue mark leads to the next switch. Press a port to see its traffic and what is connected.
 
 ![A switch: one square for each port](ports.jpg)
 
 **Create a ticket** writes down what NetMedic has found. Read it, change what you like, then send it. If there is a ticket already, you see that one.
+
+## On a phone
+
+Everything works on a phone as well. The menu opens with the button at the top left.
+
+![The home page on a phone](phone.jpg)
 
 ## Good to know
 

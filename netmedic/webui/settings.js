@@ -2,22 +2,23 @@
 import {api, button, can, confirmButton, errorLine, h, plural, say, state, table} from "/api.js";
 import {access} from "/access.js";
 import {accountPanels} from "/account.js";
-import {preferences} from "/app.js";
+import {brandingTab} from "/branding.js";
+import {MODES, preferences} from "/frame.js";
 import {connections} from "/connections.js";
 import {icon} from "/icons.js";
 import {backup, system} from "/system.js";
 import {alerts, monitoring} from "/watching.js";
 
-const TABS = [["", "You", null], ["server", "Server", "settings"], ["monitoring", "Monitoring", "monitoring"], ["alerts", "Alerts", "alerts"], ["services", "Saved services", "services"], ["connections", "Connections", "connections"], ["accounts", "Accounts and access", "accounts"], ["backup", "Backup", "backup"], ["system", "System health", "system"]];
+const TABS = [["", "You", null], ["server", "Server", "settings"], ["monitoring", "Monitoring", "monitoring"], ["alerts", "Alerts", "alerts"], ["services", "Saved services", "services"], ["branding", "Branding", "branding"], ["connections", "Connections", "connections"], ["accounts", "Accounts and access", "accounts"], ["backup", "Backup", "backup"], ["system", "System health", "system"]];
 export function settingsPage(main, tab, query) {
   const tabs = TABS.filter(([, , need]) => !need || can(need)), here = tabs.find(([id]) => id === (tab || "")) || tabs[0], box = h("div", {class: "stack"});
   main.append(h("div", {class: "pagehead"}, h("h1", null, "Settings")), tabs.length > 1 && h("nav", {class: "tabs", "aria-label": "Settings"}, tabs.map(([id, text]) => h("a", {href: "#/settings" + (id ? "/" + id : ""), "aria-current": id === here[0] ? "page" : null}, text))) || "", box);
-  ({"": personal, server, monitoring, alerts, services, connections, accounts: access, backup, system})[here[0]](box, query);
+  ({"": personal, server, monitoring, alerts, services, branding: brandingTab, connections, accounts: access, backup, system})[here[0]](box, query);
 }
 async function personal(box) {
   const pick = (legend, name, options, now, set) => h("fieldset", null, h("legend", null, legend), h("div", {class: "choices inline"}, options.map(([v, t, x]) => h("label", {class: "choice"}, h("input", {type: "radio", name, value: v, checked: v === now, onchange: () => { set(v); say(t); }}), h("span", null, h("b", null, t), x && h("span", {class: "dim"}, x))))));
-  box.append(h("section", {class: "panel"}, h("h2", null, "How NetMedic looks here"), h("p", {class: "dim"}, "Stored in this browser only."),
-    can("tools") ? pick("Interface", "mode", [["simple", "Simple", "Choose a problem, get a plain answer"], ["advanced", "Advanced", "All tools and technical details"]], state.mode, preferences.mode) : null,
+  box.append(h("section", {class: "panel"}, h("h2", null, "How NetMedic looks here"), h("p", {class: "dim"}, "Stored in this browser only. The interface changes what you see first, never what you may do."),
+    can("tools") ? pick("Interface", "mode", MODES, state.mode, preferences.mode) : null,
     pick("Theme", "theme", [["system", "Same as the device"], ["light", "Light"], ["dark", "Dark"]], preferences.theme(), preferences.setTheme)));
   await accountPanels(box);
 }

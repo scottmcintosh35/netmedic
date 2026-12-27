@@ -1,0 +1,26 @@
+/* The page of a wallboard, and the page that sets it up. */
+.wallpage, .wallpage body { height: 100%; overflow: hidden; background: var(--page); }
+.wallpage[data-theme="dark"] { --page: #070e1a; --surface: #121a28; --line: #273246; }
+#stage { transform-origin: 0 0; position: absolute; left: 0; top: 0; overflow: hidden; }
+#stage > main { height: 100%; display: flex; flex-direction: column; padding: 0 12px 12px; gap: 10px; }
+.wallhead { display: flex; align-items: center; gap: 22px; height: 50px; flex: none; padding-top: 8px; }
+.wallhead .who { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; } .wallhead .who > div { min-width: 0; } .wallhead img { height: 34px; max-width: 170px; object-fit: contain; }
+.wallhead h1 { font-size: 1.3125rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .wallhead .org { font-size: .8125rem; color: var(--dim); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dots { display: flex; gap: 6px; flex: none; white-space: nowrap; color: var(--dim); } .dots i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--dim); } .dots .now { background: var(--accent); border-color: var(--accent); width: 20px; border-radius: 5px; }
+.signal { display: flex; gap: 8px; align-items: center; font-size: .8125rem; line-height: 1.25; } .signal > span { display: grid; } .signal span span { color: var(--dim); } .signal.good .icon { color: var(--healthy); } .signal.bad .icon, .signal.bad b { color: var(--problem); } .signal.old .icon, .signal.old b { color: var(--attention); }
+.walltime { text-align: right; display: grid; line-height: 1.15; } .walltime b { font-size: 1.5rem; font-variant-numeric: tabular-nums; } .walltime span { font-size: .8125rem; color: var(--dim); }
+.alarm { display: flex; align-items: center; gap: 14px; background: #a11f1f; color: #fff; border-radius: 10px; padding: 9px 16px; flex: none; } .alarm > .icon { color: #fff; } .alarm > div { flex: 1; min-width: 0; } .alarm .big { font-size: 1.25rem; font-weight: 700; } .alarm button { background: #fff; color: #7d1414; border: 0; font-weight: 700; min-height: 38px; } .alarm button:focus-visible { outline-color: #fff; }
+.outofdate { display: flex; align-items: center; gap: 12px; background: var(--attention-soft); color: var(--text); border: 2px solid var(--attention); border-radius: 10px; padding: 8px 16px; flex: none; font-size: 1.0625rem; } .outofdate .icon { color: var(--attention); }
+.slides { flex: 1; min-height: 0; position: relative; } .slides.outdated .card { filter: grayscale(1); } .slides.outdated .board:not(.outdated) .card { opacity: .9; }
+.slides .board { height: 100%; grid-auto-rows: auto; gap: 12px; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.wallpage .card { box-shadow: none; } .wallpage .card h2 { font-size: 1rem; } .wallpage .cardbody { overflow: hidden; } .unseen { margin-right: 8px; font-size: .875rem; font-weight: 600; color: var(--dim); white-space: nowrap; } .wallpage .cardbody .scroll { overflow: hidden; }
+.wallsheet { margin: auto; display: grid; justify-items: center; gap: 14px; text-align: center; max-width: 620px; font-size: 1.125rem; } .wallsheet img { width: 56px; } .wallsheet .code { font: 700 3.5rem/1.2 var(--mono); letter-spacing: .08em; padding: 12px 28px; border: 2px solid var(--edge); border-radius: 14px; background: var(--surface); }
+#controls { position: fixed; right: 18px; bottom: 18px; display: flex; gap: 8px; padding: 8px; border-radius: 12px; background: var(--surface); border: 1px solid var(--edge); box-shadow: var(--lift); opacity: 0; pointer-events: none; }
+.wallpage:not(.moved) { cursor: none; } .moved #controls, .asks #controls, #controls:focus-within { opacity: 1; pointer-events: auto; }
+@media (prefers-reduced-motion: no-preference) { #controls { transition: opacity .2s; } }
+
+/* setting it up */
+.wallcard { display: grid; gap: 14px; } .wallcard .plainlist li { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; justify-content: space-between; }
+.wallorder { list-style: none; padding: 0; display: grid; gap: 8px; counter-reset: step; } .wallorder li { display: flex; gap: 8px; align-items: center; } .wallorder select { flex: 1; } .wallorder li::before { counter-increment: step; content: counter(step) "."; min-width: 1.6em; color: var(--dim); font-variant-numeric: tabular-nums; }
+.wallorder + .row, fieldset > .dim + .stack { margin-top: 10px; }
+.codefield { font: 600 1.25rem var(--mono); letter-spacing: .08em; text-transform: uppercase; max-width: 12em; }

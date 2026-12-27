@@ -1,5 +1,47 @@
 # Changelog
 
+## 1.8.0
+
+A new look, dashboards, wallboards, a network map, reports, a status page, and GLPI. What is new is optional; nothing is shared or public until somebody does it. Files and settings of 1.7.1 go on without a step in between, and you can go back, see
+[Upgrading](docs/administrator-guide.md#upgrading).
+
+### Added
+
+* **A new look** for every page: a menu at the side, a search at the top, clearer colors, light and dark, from a phone to a television. Everything can be done with the keyboard, and nothing is said by color alone.
+* **Technician mode**, between Simple and Advanced: open incidents, known outages, reported problems, tickets and devices on one page. A mode only changes what is shown, never what an account may do.
+* **Simple mode** starts with twelve common problems, and says before a test whether the problem is known already.
+* **[Dashboards](docs/dashboards.md)** from 51 widgets, with six templates. Drag them, change their size, filter by location, department, kind and period, share them, export and import them.
+* **[Wallboards](docs/wallboards.md)** for televisions: several dashboards in turn, a banner and a sound for incidents, night mode. A screen is connected with a code that is good for 10 minutes, can only read, and can be disconnected at any time. There is no password or key in its address.
+* **[Network map](docs/network-map.md)** from the neighbors that switches report, their address tables, NetBox, and what you enter. Each line says how it is known. It shows what lies behind a device, and can be saved as SVG and PNG.
+* **[Service status page](docs/status-page.md)** in plain words, with announcements and planned maintenance. Private until you open it, then for everybody who can sign in, or for everybody. Internal addresses are refused in it.
+* **Search** on every page with Ctrl+K: devices, incidents, tickets, problems in Zabbix, places, services, tools and help, limited to what the account may see.
+* **[Reports](docs/administrator-guide.md#reports)**: eleven kinds with summary, findings, recommended actions, and how complete the data is. For printing and PDF, as text, CSV and JSON, without private details if you want.
+* **[Branding](docs/branding.md)**: name, logos, color, how to reach IT, lines for reports. A color that would be hard to read is made darker or lighter.
+* **The page of a device** has twelve tabs, from performance to history, notes with name and time, and everything you can do with it at the top.
+* **Notifications**: what belongs together is one entry with its first cause. Entries can be put off, and everybody chooses what the bell counts.
+* **Permissions** for sharing dashboards, wallboards, the map, the status page and branding, for own roles.
+* **Backups** contain all of this, and warn before a status page would become public.
+* The list of devices takes up to 5,000 entries instead of 2,000. Numbers are in [How large it can get](docs/administrator-guide.md#how-large-it-can-get).
+* **GLPI** 9.5 and newer: NetMedic knows which device is which asset, who uses it, its model, serial number, operating system, memory and more. Optional, off until an administrator turns it on, and it only reads. See [GLPI](docs/connections.md#glpi).
+  * **Connect to GLPI** for GLPI 11: you sign in at GLPI, and NetMedic gets an access that it renews by itself (OAuth 2.0 with PKCE). NetMedic never sees a password of GLPI. The redirect URI that GLPI needs is in the settings, to be copied. Older versions work with an API token.
+  * NetMedic refuses a GLPI user who could change assets.
+  * **Reconcile with GLPI** on the page of devices and after a scan: confirmed and possible matches, missing information, conflicts, devices that GLPI does not know, assets that nobody has seen lately. Both sides next to each other, a preview before anything is changed, and a way back for each value.
+  * Devices are joined by themselves only if the hardware address, the serial number or the exact name belongs to one machine alone, never because of an IP address or a similar name.
+  * What somebody entered by hand always counts most. For all else you choose, field by field, whether GLPI, NetBox, Zabbix or the device itself counts more.
+  * The page of a device shows each value with its source and when it was read, and badges for GLPI, NetBox, Zabbix, SNMP and tickets.
+  * Who uses a device is shown only to people with the new permission for it, and can be left out altogether.
+* **NetBox**: kinds of devices, such as workstations, that are not reported as missing there.
+
+### Changed
+
+* Reports have a page of their own in the menu, and dashboards and the map too. Every address of 1.7.1 still works.
+* What is new is stored in a file of its own, `dash.db`.
+
+### Corrected
+
+* **Steps that were not tested** were missing in the technical result: "skipped, because names do not resolve" was in the page, but outside of what can be seen. This was so since 1.3.0.
+* A command that was stopped in its first moment could run on for 12 seconds, or show an error of Python.
+
 ## 1.7.1
 
 Corrections, and quicker pages with many devices and a long history. Nothing has to be converted: files, settings and backups keep the format of 1.7.0, and you can go back to it at any time.

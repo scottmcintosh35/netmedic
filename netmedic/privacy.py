@@ -88,14 +88,18 @@ class Redactor:
 
     def __init__(self, names=(), internal=False):
         """`names`: more host names to hide. `internal`: hide private addresses too."""
-        self.seen, self.names, self.internal = {}, [n for n in names if n and len(n) > 2 and n != "localhost"], internal
+        self.seen, self.count, self.internal = {}, {}, internal
+        host = socket.gethostname()
+        self.own = [re.compile(r"(?i)\b%s\b" % re.escape(n)) for n in sorted({host, host.split(".")[0]}, key=len, reverse=True) if len(n) > 2 and n != "localhost"]
+        self.names = [(re.compile(r"(?i)(?<![\w.-])%s(?![\w-])" % re.escape(n)), n.lower()) for n in names if n and len(n) > 2 and n != "localhost"]
 
     def _name(self, kind, value):
-        return self.seen.setdefault((kind, value), "%s-%d" % (kind, sum(k[0] == kind for k in self.seen) + 1))
+        if (kind, value) not in self.seen:
+            self.count[kind] = self.count.get(kind, 0) + 1
+            self.seen[(kind, value)] = "%s-%d" % (kind, self.count[kind])
+        return self.seen[(kind, value)]
 
     def __call__(self, text):
-        host = socket.gethostname()
-
         def ip(m):
             try:
                 a = ipaddress.ip_address(m.group())
@@ -111,11 +115,10 @@ class Redactor:
             "00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff") else self._name("MAC", m.group().lower().replace("-", ":")), text)
         text = re.sub(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w-]|\.\d)", ip, text)
         text = re.sub(r"(?i)(?<![\w:])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])", ip, text)
-        for name in sorted({host, host.split(".")[0]}, key=len, reverse=True):
-            if len(name) > 2 and name != "localhost":
-                text = re.sub(r"(?i)\b%s\b" % re.escape(name), "HOSTNAME", text)
-        for name in self.names:
-            text = re.sub(r"(?i)(?<![\w.-])%s(?![\w-])" % re.escape(name), lambda m: self._name("HOST", name.lower()), text)
+        for rule in self.own:
+            text = rule.sub("HOSTNAME", text)
+        for rule, name in self.names:
+            text = rule.sub(lambda m: self._name("HOST", name), text)
         return SECRETS.sub(r"\1[removed]", text)
 
     def tree(self, value):

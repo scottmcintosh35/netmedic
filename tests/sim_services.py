@@ -8,6 +8,7 @@ import json
 import re
 import socket
 import socketserver
+import ssl
 import struct
 import threading
 import time
@@ -17,7 +18,8 @@ from urllib.parse import parse_qs, urlsplit
 class Site:
     """A small web server. answer(method, path, query, headers, body) -> (status, JSON or bytes or None, headers)."""
 
-    def __init__(self, port=0):
+    def __init__(self, port=0, cert=None):
+        """cert: a file with a certificate and its key, for https."""
         self.asked, self.down, self.lock = [], None, threading.RLock()          # down: a status that every request gets, as in an outage
         self.spoil = None                                  # a way to answer wrongly: see spoiled()
         site = self
@@ -71,7 +73,11 @@ class Site:
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
         self.server.daemon_threads = True
         self.port = self.server.server_address[1]
-        self.url = "http://127.0.0.1:%d" % self.port
+        self.url = "http%s://127.0.0.1:%d" % ("s" if cert else "", self.port)
+        if cert:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(cert)
+            self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
 
     def close(self):
@@ -284,6 +290,11 @@ class NetBox(Site):
     def nic(self, device, name, vm=False, **more):
         return self.put("virtualization/interfaces" if vm else "dcim/interfaces", **dict({"virtual_machine" if vm else "device": {"id": device["id"], "name": device["name"]}, "name": name, "label": "", "description": "", "enabled": True, "type": {"value": "1000base-t", "label": "1000BASE-T (1GE)"}, "connected_endpoints": None, "link_peers": [], "untagged_vlan": None, "tagged_vlans": []}, **more))
 
+    def cable(self, a, b, label=""):
+        """Connect two interfaces, as NetBox shows it at both ends."""
+        for x, y in ((a, b), (b, a)):
+            x.update(connected_endpoints=[{"id": y["id"], "name": y["name"], "device": y["device"]}], cable={"id": 1, "label": label})
+
     def _end(self, kind, n):
         x = self.tables["virtualization/interfaces" if kind == "virtualization.vminterface" else "dcim/interfaces"].get(n)
         return x and {k: x[k] for k in ("id", "name", "device", "virtual_machine") if k in x}
@@ -342,6 +353,8 @@ class NetBox(Site):
             ids = {int(v) for v in want if v.isdigit()}
             if key in ("site_id", "tenant_id", "role_id", "device_id", "virtual_machine_id"):
                 rows = [x for x in rows if (x.get(key[:-3]) or {}).get("id") in ids]
+            elif key == "connected":
+                rows = [x for x in rows if bool(x.get("connected_endpoints")) == (want == ["true"])]
             elif key == "status":
                 rows = [x for x in rows if x["status"]["value"] in want]
             elif key == "tag":

@@ -9,6 +9,7 @@ the folder, and with the lines before it in the environment. A line in the file 
 import json
 import os
 import random
+import re
 import socket
 import sys
 import time
@@ -16,6 +17,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sim_devices as sim  # noqa: E402
+import sim_glpi  # noqa: E402
 import sim_services  # noqa: E402
 from netmedic import connections, desk, devices, monitoring, ports, unify  # noqa: E402
 
@@ -27,6 +29,12 @@ def snmp_devices(links, now):
     store, p, rnd = links.monitor.store, links.ports, random.Random(3)
     switch, ups, nas = sim.Switch(ports=24), sim.Ups(), sim.Storage()
     switch.rows[7]["in_errors"], switch.rows[9]["alias"], switch.rows[12]["admin"], switch.rows[12]["oper"], switch.rows[25]["rate_in"], switch.rows[25]["rate_out"] = 0, "Warehouse", 2, 2, 90 * 10 ** 6, 41 * 10 ** 6
+    macs = {d["name"]: (d["mac"] or "").replace(":", "") for d in store.all("SELECT name, mac FROM device")}
+    switch.neighbour(7, "Access point 1st floor", "eth0", b"\x10\x00", "Wi-Fi 6")
+    for port, names in ((3, ("Front office PC 1",)), (4, ("Reception phone",)), (6, ("Front office PC 2", "Label printer")), (7, ("Camera entrance",))):
+        for one in names:
+            if macs.get(one):
+                switch.learned(macs[one], port)
     access = p.save_profile(None, dict(sim.USERS["signed"], name="Switches and UPS", version="3"))
     p.save_profile(None, {"name": "Old printers", "version": "2c", "community": "test-community"})
     p.save({"on": True, "every": 30, "timeout": 1, "tries": 2})
@@ -108,6 +116,12 @@ def netbox(links, now):
     pc = n.device("Front office PC 2", "192.0.2.162/24", role="Workstation", model="PC-5", tenant="Sales")
     n.device("pc-visitors", "192.0.2.62/24", role="Workstation", model="PC-5", status="offline")
     sw = next(x for x in n.tables["dcim/devices"].values() if x["name"] == "sw-core-1")
+    by = {x["name"]: x for x in n.tables["dcim/devices"].values()}
+    n.cable(n.nic(sw, "GigabitEthernet1/0/2"), n.nic(by["srv-books-1"], "eth1"), "C-0101")
+    printer = n.device("Copier 2nd floor", "192.0.2.163/24", role="Printer", model="PRN-9", tenant="Sales")
+    n.cable(n.nic(sw, "GigabitEthernet1/0/9"), n.nic(by["Label printer"], "lan"), "C-0144")
+    n.cable(n.nic(sw, "GigabitEthernet1/0/11"), n.nic(pc, "nic1"))
+    n.cable(n.nic(by["ap-warehouse"], "eth1"), n.nic(printer, "lan"))
     for port, text, far, vlan in (("GigabitEthernet1/0/1", "File server", ("srv-files-1", "eth0"), (20, "Servers")), ("GigabitEthernet1/0/7", "Access point 1st floor", None, (30, "Wireless")), ("TenGigabitEthernet1/1/1", "Uplink", ("rt-main", "sfp1"), None)):
         n.nic(sw, port, description=text, connected_endpoints=[{"id": 1, "name": far[1], "device": {"id": 99, "name": far[0]}}] if far else None, untagged_vlan={"id": 1, "vid": vlan[0], "name": vlan[1]} if vlan else None)
     x = links.services["netbox"]
@@ -144,6 +158,34 @@ def zoho(links, now):
     return z
 
 
+class Anywhere:
+    """The redirect addresses of the OAuth client: NetMedic on this computer, whatever its port is."""
+    def __contains__(self, address):
+        return re.match(r"^http://(127\.0\.0\.1|localhost):\d+/api/connections/glpi/callback$", str(address)) is not None
+
+
+def glpi(links, now):
+    """The assets of the same company: most of them clearly belong to a device, some do not. Reading them needs a token; the OAuth client is ready for somebody who presses Connect to GLPI."""
+    g = sim_glpi.Glpi(version="11.0.2")
+    g.redirects = Anywhere()
+    dana, sam, kim = g.user("dreed", "Dana", "Reed"), g.user("sfox", "Sam", "Fox"), g.user("klane", "Kim", "Lane")
+    pc = dict(group="Sales", maker="Example Computers", os="Windows 11 Pro", version="23H2", cpus=["Example CPU i5-12500T"], memory=[8192, 8192], disks=[("C:", 487424)], entity="Example Company > North")
+    g.asset("Computer", "PC-FRONT-1 (Dana Reed)", user=dana, model="Micro 7010", type="Mini PC", serial="EXC7010A", tag="A-0110", location="Main office > Front office", nics=[("Ethernet", "00:00:5e:00:53:03", ["192.0.2.61"]), ("Wifi", "Wi-Fi", "00:00:5e:00:53:13", []), ("ExampleVPN Virtual Adapter", "00:00:5e:00:53:fe", ["198.51.100.7"])], contact="dreed", **pc)
+    g.asset("Computer", "PC-FRONT-2 (Sam Fox)", user=sam, model="Micro 7010", type="Mini PC", serial="EXC7010B", tag="A-0111", location="Main office > 1st floor", nics=[("Ethernet", "00:00:5e:00:53:04", ["192.0.2.62"])], **dict(pc, group="Marketing"))
+    g.asset("Computer", "NB-SALES-04 (Kim Lane)", user=kim, model="Latitude 5440", type="Laptop", serial="EXL5440C", tag="A-0204", location="Main office", nics=[("Wifi", "Wi-Fi", "00:00:5e:00:53:88", ["192.0.2.88"])], **pc)
+    g.asset("Computer", "NB-SALES-05", model="Latitude 5440", type="Laptop", serial="EXL5440D", tag="A-0205", location="Main office", nics=[("Wifi", "Wi-Fi", "00:00:5e:00:53:89", [])], seen="2026-09-03 07:40:00", **pc)
+    g.asset("Computer", "srv-files-1.example.com", group="IT", maker="Example Computers", model="PowerRack 750", type="Rack Mount Chassis", location="Main office > Server room", os="Windows Server 2022 Standard", cpus=["Example Xeon 4314"] * 2, memory=[32768] * 4, disks=[("C:", 204800), ("D:", 7864320)], nics=[("LAN 1", "00:00:5e:00:53:02", ["192.0.2.21"])])
+    g.asset("Printer", "PRN-WAREHOUSE", group="Shipping", maker="Example Print", model="LabelPro 400", serial="EXP400D", location="Warehouse", nics=[("Management", "", ["192.0.2.31"])])
+    g.asset("Phone", "TEL-101", user=kim, group="Administration", maker="Example Voice", model="V45", serial="EXV45F", location="Main office > Reception", nics=[("LAN", "00:00:5e:00:53:07", ["192.0.2.71"])])
+    g.asset("NetworkEquipment", "SW-WAREHOUSE", group="IT", maker="Example Networks", model="ES-8", serial="EXS8G", type="Switch", location="Warehouse")
+    x = links.services["glpi"]
+    x.save({"on": True, "url": "http://localhost:%d" % g.port, "user_token": sim_glpi.TOKEN})          # another name than that of NetMedic, so that for a browser it is another website
+    x.run()
+    if x.state()["error"]:
+        raise SystemExit("GLPI: " + x.state()["error"])
+    return g
+
+
 def main():
     now, end = time.time(), time.time() + float(sys.argv[2] if len(sys.argv) > 2 else 3600)
     os.environ["NETMEDIC_DATA"] = FOLDER
@@ -154,6 +196,7 @@ def main():
     z = zabbix(links, now)
     netbox(links, now)
     d = zoho(links, now)
+    g = glpi(links, now)
     links.stop()
     monitor.store.close()
     print("%s=%s\nready" % (desk.SERVER, d.url), flush=True)
@@ -174,6 +217,8 @@ def main():
                 ups.output, ups.charge, ups.minutes = (3, 64, 17) if words[0] == "battery" else (2, 100, 42)
             elif words[0] == "wait":                       # Zoho Desk asks to wait this long, or not any more
                 d.wait = int(words[1]) or None
+            elif words[0] == "glpi":                       # the access of an hour is over
+                g.expire()
             elif words[0] == "over":                       # every problem in Zabbix is over
                 for k in [k for k, e in z.events.items() if e.get("r_eventid") == "0"]:
                     z.recover(k)

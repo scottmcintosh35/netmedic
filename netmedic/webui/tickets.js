@@ -1,6 +1,7 @@
 // Tickets in Zoho Desk: a list, one ticket with its history and notes, the form in which a new one is read and changed before it is sent, and the box for other pages.
-import {ago, api, button, can, check, choose, confirmButton, copy, errorLine, h, input, linkButton, linked, monitorTabs, pager, plural, poll, queryText, redraw, say, state, statusIcon, table, when} from "/api.js";
+import {ago, api, button, can, check, choose, confirmButton, copy, errorLine, h, input, linkButton, linked, loading, monitorTabs, pager, plural, poll, queryText, redraw, say, state, statusIcon, table, when} from "/api.js";
 import {extend, stateLine} from "/connections.js";
+import {titled} from "/frame.js";
 import {icon} from "/icons.js";
 
 const outside = (href, text) => h("a", {class: "button", href, target: "_blank", rel: "noopener noreferrer"}, icon("arrow", 18), h("span", null, text));
@@ -59,7 +60,7 @@ function list(main, query) {
 }
 
 async function create(main, query) {
-  const kind = query.get("kind") || "", ref = query.get("ref") || "", error = errorLine(), box = h("div", {class: "stack"}, h("p", {class: "dim"}, "Loading…"));
+  const kind = query.get("kind") || "", ref = query.get("ref") || "", error = errorLine(), box = h("div", {class: "stack"}, loading());
   main.append(h("div", {class: "pagehead"}, h("h1", null, "New ticket"), h("p", {class: "lead"}, "Read it, change what you like, then send it.")), error, box);
   let d;
   try { d = await api("/api/tickets/draft" + queryText({kind, ref})); } catch (e) { box.replaceChildren(); return failure(error)(e); }
@@ -80,7 +81,7 @@ async function create(main, query) {
 }
 
 function one(main, id) {
-  const error = errorLine(), head = h("div", {class: "pagehead"}, h("h1", null, "Ticket")), box = h("section", {class: "panel verdictbox"}, h("p", {class: "dim"}, "Loading…")), about = h("section", {class: "panel"}), log = h("div"), text = h("textarea", {id: "t-note", rows: 3, maxLength: 10000, "aria-describedby": "t-note-help"}), send = h("button", {class: "primary"}, "Add the note"), failed = failure(error);
+  const error = errorLine(), head = h("div", {class: "pagehead"}, h("h1", null, "Ticket")), box = h("section", {class: "panel verdictbox"}, loading()), about = h("section", {class: "panel"}), log = h("div"), text = h("textarea", {id: "t-note", rows: 3, maxLength: 10000, "aria-describedby": "t-note-help"}), send = h("button", {class: "primary"}, "Add the note"), failed = failure(error);
   const form = h("form", {class: "stack tight", hidden: true}, h("div", {class: "field wide"}, h("label", {htmlFor: "t-note"}, "Private note"), text, h("small", {id: "t-note-help"}, "Zoho Desk shows it with your name to technicians, not to the contact.")), h("div", {class: "row"}, send)), notes = h("section", {class: "panel"}, h("h2", null, "History"), form, log);
   let known = "";
   main.append(h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/tickets"}, icon("back", 16), "All tickets")), head, error, box, about, notes);
@@ -89,7 +90,7 @@ function one(main, id) {
   function draw(d) {
     const t = d.ticket, now = JSON.stringify(t) + Math.floor(d.now / 60);
     if (now === known) return;
-    known = now; document.title = title(t) + " - NetMedic";
+    known = now; titled(title(t));
     redraw(head, h("h1", null, subject(t)), h("p", {class: "dim"}, t.number ? `Ticket #${t.number} in Zoho Desk` : "Not in Zoho Desk"));
     box.className = "panel verdictbox " + (t.closed ? "healthy" : t.state === "there" || ["untested", "running"].includes(t.status) ? "" : t.status);
     redraw(box, h("div", {class: "row"}, ticketBadge(t), t.auto && h("span", {class: "badge"}, "Created automatically")), t.error && h("p", {class: "error"}, t.error), t.state === "waiting" && h("p", null, "It is sent by itself as soon as Zoho Desk can be reached.", t.next > d.now && ` Next try: ${when(t.next)}.`), t.state === "unsure" && h("p", null, "The connection broke while it was sent. NetMedic looks in Zoho Desk whether it is there, before it sends anything again."),

@@ -1,6 +1,6 @@
 // The first steps after the installation: one question at a time, each of them can be skipped and changed later in the settings.
 import {api, button, check, choose, confirmButton, errorLine, h, input, linkButton, msText, say, state, statusIcon, when} from "/api.js";
-import {preferences} from "/app.js";
+import {preferences} from "/frame.js";
 import {icon} from "/icons.js";
 
 const STEPS = [["Name", name], ["Time zone", clock], ["Monitoring", watch], ["Services", services], ["Notifications", messages], ["Storage", storage], ["Baseline", baseline], ["Test", finish]];

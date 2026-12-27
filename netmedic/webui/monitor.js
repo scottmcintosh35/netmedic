@@ -1,5 +1,5 @@
 // Monitoring: how things are now, when something failed, how fast it was, and the weekly and monthly reports.
-import {advanced, api, button, can, duration, errorLine, h, linkButton, monitorTabs, percentText, shareText, plural, poll, say, state, statusIcon, statusText, table, upper, when} from "/api.js";
+import {advanced, api, button, can, duration, errorLine, h, linkButton, loading, monitorTabs, percentText, plural, poll, say, shareText, state, statusIcon, statusText, table, technicalLine, when} from "/api.js";
 import {historyCharts, timeAxis, timeline} from "/charts.js";
 import {explain} from "/help.js";
 import {icon} from "/icons.js";
@@ -11,7 +11,7 @@ const remember = {period: "24h", target: null, graphs: null};
 export function monitorPage(main, _, query) {
   if (query.get("period")) remember.period = query.get("period");
   if (query.get("target")) { remember.target = query.get("target"); remember.graphs = true; }
-  const error = errorLine(), now = h("section", {class: "panel summary", "aria-label": "Right now"}, h("p", {class: "dim"}, "Loading…")), periods = h("div", {class: "segments", role: "group", "aria-label": "Period"}), body = h("div", {class: "stack"});
+  const error = errorLine(), now = h("section", {class: "panel summary", "aria-label": "Right now"}, loading()), periods = h("div", {class: "segments", role: "group", "aria-label": "Period"}), body = h("div", {class: "stack"});
   const rows = h("div", {class: "watchlist"}), legend = h("ul", {class: "legend"}), events = h("div"), graphs = h("div"), values = h("div"), picker = h("select", {id: "watch-target"}), reports = h("div");
   const folded = h("details", {class: "panel", open: remember.graphs ?? advanced(), ontoggle: ev => { remember.graphs = ev.target.open; if (ev.target.open) drawGraphs(); }}, h("summary", null, "Graphs of speed and availability"),
     h("div", {class: "stack"}, h("div", {class: "row"}, h("label", {htmlFor: "watch-target"}, "Show"), picker), graphs, h("details", {ontoggle: ev => { if (ev.target.open) drawGraphs(); }}, h("summary", null, "Show as a table"), values)));
@@ -80,7 +80,7 @@ export function monitorPage(main, _, query) {
       const box = h("div", {class: "chart"}), st = t.watched_now ? t.status : "stopped";
       const numbers = t.uptime === null ? h("span", {class: "dim"}, t.planned.length ? "Only planned maintenance in this time" : t.watched.length ? "Watched since a moment ago" : "Nothing was recorded in this time") : [h("b", null, percentText(t.uptime)), " available", t.outages ? h("span", {class: "dim"}, ` · ${plural(t.outages, "interruption")}, ${duration(t.down_seconds)} in total`) : h("span", {class: "dim"}, t.down_seconds ? ` · down for ${duration(t.down_seconds)}` : " · no interruption"), shareText(t.share) && h("span", {class: "dim"}, " · " + shareText(t.share))];
       const row = h("article", {class: "watchrow"}, h("div", {class: "watchhead"}, icon(PIC[t.kind] || t.icon || "app", 22), h("div", null, h("div", {class: "row"}, h("h4", null, t.name), WORD[t.kind] && explain(WORD[t.kind]), h("span", {class: "badge " + (st === "stopped" ? "untested" : st)}, statusIcon(st, 16), st === "stopped" ? "No longer watched" : st === "healthy" ? "Working" : st === "problem" ? "Down" : st === "attention" ? "Unsteady" : "No result yet")),
-        h("p", null, numbers), t.detail && t.status !== "healthy" && advanced() ? h("p", {class: "dim small"}, upper(t.detail)) : null)), box);
+        h("p", null, numbers), t.status !== "healthy" ? technicalLine(t.detail) : null)), box);
       box.draw = () => timeline(box, t, d.period);
       return row;
     }), h("div", {class: "watchrow axis"}, h("span"), h("div", {class: "chart"})));
@@ -91,9 +91,9 @@ export function monitorPage(main, _, query) {
   }
 
   function drawEvents() {
-    const list = all ? d.incidents : d.incidents.slice(0, 8), tech = can("technical details") && advanced();
+    const list = all ? d.incidents : d.incidents.slice(0, 8), tech = can("technical details");
     if (!d.incidents.length) { events.replaceChildren(h("p", {class: "row nowrap start"}, d.targets.some(t => t.uptime !== null) ? [statusIcon("healthy", 20), h("span", null, "None in this time.")] : h("span", {class: "dim"}, "Nothing was recorded in this time."))); return; }
-    events.replaceChildren(table(["What", "Began", "Ended", "Lasted", "Note"], list.map(i => [h("span", {class: "row nowrap start"}, statusIcon(i.planned ? "stopped" : i.kind === "down" ? "problem" : "attention", 20), h("span", null, h("b", null, i.headline), !i.end && h("span", null, h("br"), i.meaning), tech && i.detail && h("span", {class: "dim small"}, h("br"), upper(i.detail)))),
+    events.replaceChildren(table(["What", "Began", "Ended", "Lasted", "Note"], list.map(i => [h("span", {class: "row nowrap start"}, statusIcon(i.planned ? "stopped" : i.kind === "down" ? "problem" : "attention", 20), h("span", null, h("b", null, i.headline), !i.end && h("span", null, h("br"), i.meaning), tech && technicalLine(i.detail))),
       when(i.start), i.end ? when(i.end) : h("b", null, "Still going on"), duration((i.end || d.now) - i.start), h("span", {class: "pre"}, [i.planned && "Planned maintenance", i.cause && "Because of: " + i.cause, i.cut && "Nobody watched when it ended", i.told && "A message was sent"].filter(Boolean).join("\n") || "–")]), {label: "Interruptions and slow periods"}),
       ...(d.incidents.length > 8 ? [h("div", {class: "row"}, button(all ? "Show fewer" : `Show all ${d.incidents.length}`, null, () => { all = !all; drawEvents(); }), d.more ? h("span", {class: "dim"}, `${d.more} older ones are not listed. Choose a shorter period.`) : null)] : []));
   }
@@ -112,7 +112,7 @@ export function monitorPage(main, _, query) {
     try {
       const list = await api("/api/monitor/reports"), day = t => when(t).split(/[ ,]/)[0];
       reports.replaceChildren(list.length ? h("ul", {class: "plainlist"}, list.slice(0, 12).map(r => h("li", null, h("a", {href: "#/health/" + r.id}, r.title), h("span", {class: "dim"}, r.running ? ` This ${r.kind} so far` : ` ${day(r.start)} to ${day(r.end - 1)}`)))) : h("p", {class: "dim"}, "The first report will be here when something has been recorded."),
-        h("p", {class: "dim small"}, "NetMedic makes a report by itself at the end of each week and month."));
+        h("p", {class: "dim small"}, "NetMedic makes a report by itself at the end of each week and month. ", h("a", {href: "#/reports"}, "Other reports")));
     } catch (e) { reports.replaceChildren(h("p", {class: "dim"}, e.message)); }
   }
 
@@ -124,8 +124,8 @@ export function monitorPage(main, _, query) {
 
 /** One weekly or monthly report. */
 export async function healthPage(main, id) {
-  const page = h("article", {class: "panel paper"}, h("p", {class: "dim"}, "Loading…")), path = (format, more = "") => `/api/monitor/reports/${encodeURIComponent(id)}?format=${format}${more}`, file = (text, format) => h("a", {class: "button", href: path(format, "&download=1")}, icon("download", 18), h("span", null, text));
-  main.append(h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/monitor"}, icon("back", 16), "Back to monitoring")), h("div", {class: "pagehead"}, h("h1", null, "Network health report")),
+  const page = h("article", {class: "panel paper reportpaper"}, loading()), path = (format, more = "") => `/api/monitor/reports/${encodeURIComponent(id)}?format=${format}${more}`, file = (text, format) => h("a", {class: "button", href: path(format, "&download=1")}, icon("download", 18), h("span", null, text));
+  main.append(h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/reports"}, icon("back", 16), "All reports")), h("div", {class: "pagehead"}, h("h1", null, "Network health report")),
     h("div", {class: "row"}, h("a", {class: "button", target: "_blank", rel: "noopener", href: path("html", "&print=1")}, icon("print", 18), h("span", null, "Print or save as PDF")), file("Web page", "html"), file("Text file", "text"), file("JSON", "json")), page);
   const r = await api(path("json"));
   page.replaceChildren(h("header", null, h("h2", null, r.title), h("p", {class: "dim mono"}, r.id)), ...r.sections.map(section), h("footer", {class: "dim"}, `Made by NetMedic ${r.version}. ${statusText(r.status)}.`));

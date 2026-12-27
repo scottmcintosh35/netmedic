@@ -8,7 +8,7 @@ import re
 import time
 from urllib.parse import unquote
 
-from . import backup, daybook, devices, early, incidents, journal, linkroutes, notices, permissions, settings, sites, system, totp, wizard
+from . import backup, bell, daybook, devices, early, incidents, inventory, journal, linkroutes, lookroutes, notices, permissions, profile, settings, sites, system, totp, wizard
 from .access import NUMBERS, SECOND
 from .core import UserError
 from .permissions import Names, allowed
@@ -79,20 +79,44 @@ def _incidents(c, rest):
 
 def _notices(c, rest):
     store, user, names, m = c.store(), c.who["name"], c.names, re.match(r"^/(\d{1,12})/ack$", rest)
+    new = lambda: bell.count(c.app, store, c.who, names, c.now)
     if c.method == "GET" and rest == "/count":
-        return notices.count(store, user, c.technical, names)
+        return new()
+    if c.method == "GET" and rest == "/matters":
+        f = {k: c.get(k) for k in ("kind", "severity", "place", "department")}
+        f.update({k: c.get(k) == "1" for k in ("unread", "open", "snoozed", "all")}, device=c.number("device"), start=c.number("from"), end=c.number("to"), page=c.number("page", 0, 0, 100000))
+        return dict(bell.search(c.app, store, c.who, names, f, c.now), now=c.now, held=bell.held(store, names, c.now), wishes=bell.wishes(c.app, user), choices=bell.choices(store, c.who, names), sites=[{"id": k, "name": v} for k, v in names.items()], **new())
+    if c.method == "POST" and rest in ("/snooze", "/wishes", "/ack"):
+        body = c.body()
+        if rest == "/ack":
+            c.need("incidents")
+            if not isinstance(body, dict) or set(body) != {"matter"}:
+                raise UserError("bad request")
+            bell.acknowledge(store, c.who, names, body["matter"], c.now)
+        elif not c.app.look.usable():
+            raise UserError(c.app.look.problem or "this cannot be saved at the moment")
+        elif rest == "/snooze":
+            bell.snooze(c.app, store, c.who, names, body, c.now)
+        else:
+            chosen = bell.wish(c.app, user, names, body)
+            return dict(new(), wishes=chosen)
+        return new()
     if c.method == "GET" and not rest:
         found = notices.search(store, user, c.technical, names, c.get("kind"), c.get("severity"), c.number("site"), c.number("device"), c.number("from"), c.number("to"), c.get("unread") == "1", c.number("page", 0, 0, 100000))
         about = store.all("SELECT id, name FROM device WHERE id IN (SELECT device FROM notice) ORDER BY name COLLATE NOCASE") if c.technical else []
-        return dict(found, now=c.now, sites=[{"id": k, "name": v} for k, v in names.items()], devices=about, **notices.count(store, user, c.technical, names))
+        return dict(found, now=c.now, sites=[{"id": k, "name": v} for k, v in names.items()], devices=about, **new())
     if c.method == "POST" and rest == "/read":
-        notices.mark(store, user, c.body(), names)
-        return notices.count(store, user, c.technical, names)
+        body = c.body()
+        if isinstance(body, dict) and "matters" in body:
+            bell.mark(store, c.who, names, body)
+        else:
+            notices.mark(store, user, body, names)
+        return new()
     if c.method == "POST" and m:
         c.need("incidents")
         c.body()
         notices.acknowledge(store, user, int(m.group(1)), c.now, names)
-        return notices.count(store, user, c.technical, names)
+        return new()
     return MISSING
 
 
@@ -113,10 +137,21 @@ def _warnings(c, rest):
 def _devices(c, rest):
     c.need("devices")
     store, s, may_scan, m = c.store(), settings.current(), allowed(c.who, "monitoring"), re.match(r"^/(\d{1,12})(?:/(log|state)(?:/(\d{1,12}))?)?$", rest)
+
+    def page(part=False):
+        people = allowed(c.who, "people")
+
+        def make():
+            out = devices.view(c.monitor, s, c.now, False)
+            inventory.decorate(c.app.links, out["devices"], people, c.now)
+            return out
+        out = c.app.look.shelf.get(("inventory", people), 3, make) if part else make()          # everybody who has the list open shares one
+        out = dict(out, now=c.now, watching=c.monitor.on, scan=devices.scan_state(c.monitor, s, may_scan))
+        return devices.narrow(out, c.get) if part else out
     if c.method == "GET" and rest == "/export":
         return c.handler.send_file("devices.csv", "text/csv; charset=utf-8", devices.export(store).encode())
     if c.method == "GET" and not rest:
-        return devices.view(c.monitor, s, c.now, may_scan)
+        return devices.brief(store) if c.get("brief") else page(bool(c.get("page")))
     if c.method == "POST" and rest == "/import":
         r = c.body(2 << 20)
         out = devices.import_csv(store, r.get("csv"), r.get("apply") is True, c.now)
@@ -130,7 +165,7 @@ def _devices(c, rest):
         if not c.monitor.on:
             raise UserError("Turn on the monitoring first.")
         c.monitor.devices.start("scan", s)
-        return devices.view(c.monitor, s, c.now, may_scan)
+        return page()
     if c.method == "POST" and not rest:
         key = devices.save(store, c.body(), now=c.now)
     elif not m:
@@ -141,6 +176,7 @@ def _devices(c, rest):
             devices.save(store, c.body(), key, now=c.now)
         elif c.method == "DELETE" and not what:
             devices.delete(store, key)
+            profile.forget(c.app, key)
             c.monitor.refresh()
             return {"ok": True}
         elif c.method == "POST" and what == "state" and not entry:
@@ -394,6 +430,7 @@ def _setup(c, rest):
 
 ROUTES = {"incidents": _incidents, "notices": _notices, "warnings": _warnings, "devices": _devices, "calendar": _calendar, "sites": _sites, "backup": _backup, "system": _system, "setup": _setup, "access": _access, "me": _me}
 ROUTES.update(linkroutes.ROUTES)
+ROUTES.update(lookroutes.ROUTES)
 
 
 def route(handler, app, who, path, query):

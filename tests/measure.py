@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""How fast is NetMedic with a large installation?   python3 tests/measure.py [--devices 500] [--watched 50] [--days 30] [--sites 5] [--plans] [--json FILE]
+"""How fast is NetMedic with a large installation?   python3 tests/measure.py [--devices 500] [--watched 50] [--days 30] [--sites 5] [--switches 18] [--plans] [--json FILE]
 
 It makes a data folder with made-up history in a temporary place, starts NetMedic with it, asks for every page several times and
 prints the milliseconds. Nothing is tested in the network: every address is from the ranges reserved for documentation, and the
@@ -66,6 +66,37 @@ def fill(folder, devices, watched, days, places, cases):
     return took
 
 
+def cables(folder, devices, switches, now):
+    """Switches that are read with SNMP, with 24 ports each: at each port one device, and a day of traffic. This is what the map and the port pages are made of."""
+    from netmedic import connections, monitoring, ports
+    m = monitoring.Monitor(folder)
+    links = connections.installed(m, folder)
+    links.ports.save({"on": True, "every": 300, "timeout": 1, "tries": 1})
+    born, others, nic = {r["id"]: r["created"] for r in m.store.all("SELECT id, created FROM device")}, [n for n in range(devices) if KINDS[n % len(KINDS)] != "switch"], 0
+    c = links.db.db
+    c.execute("PRAGMA synchronous = OFF")
+    c.execute("BEGIN")
+    last = int(now // ports.SLOT) * ports.SLOT
+    for s in range(switches):
+        key = s * len(KINDS) + 1
+        if key > devices:
+            break
+        c.execute("INSERT INTO agent (device, born, setup, tried, worked, kind, up, state) VALUES (?, ?, ?, ?, ?, 'switch', 8640000, ?)", (key, born[key], json.dumps({"on": True}), now, now, json.dumps({"hardware": {"maker": "Example Networks", "model": "EX-24", "serial": "SN-%05d" % key}, "sensors": []})))
+        for p in range(24):
+            nic, at = nic + 1, s * 24 + p
+            other = others[at] if at < len(others) else None
+            up = other is not None
+            state = {"port": True, "oper": 1 if up else 2, "admin": 1, "look": "connected" if up else "empty", "speed": 1e9, "words": [], "in": 4e6 * (p + 1), "out": 2e6 * (p + 1)}
+            if up:
+                state.update(macs=["02:00:%02x:%02x:%02x:%02x" % (other >> 24, other >> 16 & 255, other >> 8 & 255, other & 255)], behind=1)
+            c.execute("INSERT INTO nic (id, device, name, ifindex, state, seen) VALUES (?, ?, ?, ?, ?, ?)", (nic, key, "Gi1/0/%d" % (p + 1), p + 1, json.dumps(state), now))
+            if up:
+                c.executemany("INSERT INTO traffic_slot VALUES (?, ?, 900, ?, ?, ?, ?, 0, 0, 1e9, 0)", ((nic, last - b * ports.SLOT, 4.5e8 * (p + 1), 2.2e8 * (p + 1), 9e6 * (p + 1), 5e6 * (p + 1)) for b in range(1, 97)))
+    c.execute("COMMIT")
+    links.stop()
+    m.store.close()
+
+
 def address(n):
     return "198.%d.%d.%d" % (18 + n // 65000, n // 250 % 256, n % 250 + 1)          # the range for measurements, RFC 2544
 
@@ -109,6 +140,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     for name, value in (("devices", 500), ("watched", 50), ("days", 30), ("sites", 5), ("cases", 400), ("times", 5)):
         p.add_argument("--" + name, type=int, default=value)
+    p.add_argument("--switches", type=int, help="how many are read with SNMP; without this, enough for every device to have a port")
     p.add_argument("--plans", action="store_true")
     p.add_argument("--json")
     a = p.parse_args()
@@ -119,9 +151,12 @@ def main():
 def measure(a, folder):
     out, began = {}, time.perf_counter()
     out.update(fill(folder, a.devices, a.watched, a.days, a.sites, a.cases))
-    from netmedic import settings, web
+    switches = (a.devices * 7 // 8 + 23) // 24 if a.switches is None else a.switches
+    if switches:
+        cables(folder, a.devices, switches, time.time())
+    from netmedic import boardplans, reporting, settings, web, widgets
     size = os.path.getsize(os.path.join(folder, "monitor.db")) / float(1 << 20)
-    print("%d devices, %d of them watched, %d days, %d locations: %.0f MB, made in %.0f s" % (a.devices, a.watched, a.days, a.sites, size, time.perf_counter() - began), flush=True)
+    print("%d devices, %d of them watched, %d switches with %d ports, %d days, %d locations: %.0f MB, made in %.0f s" % (a.devices, a.watched, switches, switches * 24, a.days, a.sites, size, time.perf_counter() - began), flush=True)
     began = time.perf_counter()
     app = web.App(PASSWORD, folder)
     out["Start of the program"] = (time.perf_counter() - began) * 1000
@@ -159,11 +194,17 @@ def measure(a, folder):
     pages = [("Home: state", "/api/status"), ("Session", "/api/session"), ("Bell", "/api/notices/count"), ("Notifications", "/api/notices"), ("Monitoring, 24 hours", "/api/monitor?period=24h"), ("Monitoring, 30 days", "/api/monitor?period=30d"), ("Graph, 24 hours", "/api/monitor/series?target=gateway&period=24h"), ("Graph, 30 days", "/api/monitor/series?target=gateway&period=30d"),
              ("Incidents", "/api/incidents"), ("Calendar", "/api/calendar?month=" + month), ("Devices", "/api/devices"), ("One device", "/api/devices/1"), ("All about one device", "/api/about/1"), ("Locations", "/api/sites"), ("Early warnings", "/api/warnings"), ("System health", "/api/system"), ("Settings", "/api/settings")]
     print("%-34s %9s %9s %8s %8s %8s" % ("", "median ms", "worst ms", "queries", "SQL ms", "KB"))
+    pages += [("Devices, first page", "/api/devices?page=0"), ("Notification center", "/api/notices/matters"), ("Page of a device", "/api/device/1"), ("Performance of a device, 7 days", "/api/device/1/performance?period=7d"), ("Network map", "/api/map"), ("Search: a name", "/api/search?q=Device+000"),
+              ("Search: an address", "/api/search?q=198.18.1.7"), ("Dashboards, the list", "/api/boards"), ("Ports of a switch", "/api/ports/1"), ("Status page, public", "/api/public/status")]
+    pages += [("Report: " + k["label"], "/api/reports/%s" % k["id"]) for k in reporting.kinds().values() if k["id"] != "tickets"]
+    dashboards = {p["name"]: json.dumps({"widgets": boardplans.widgets_of(p, set(widgets.KINDS), widgets.clean_widget)}) for p in boardplans.PLANS}
+    pages += [("Dashboard: " + n, "/api/widgets") for n in dashboards]
     for name, path in pages:
-        times, sql, n = [], [], 0
+        times, sql, n, body = [], [], 0, dashboards.get(name[11:]) if path == "/api/widgets" else None
         for _ in range(a.times):
+            app.look.shelf.clear()                    # nothing is ready from the last time: what several people ask for within some seconds is made only once, and then takes less than this
             queries.count, queries.spent, began = 0, 0.0, time.perf_counter()
-            con.request("GET", path, headers={"Cookie": cookie})
+            con.request("POST" if body else "GET", path, body, {"Cookie": cookie, "X-Netmedic": "1", "Content-Type": "application/json"})
             r = con.getresponse()
             data = r.read()
             times.append((time.perf_counter() - began) * 1000)

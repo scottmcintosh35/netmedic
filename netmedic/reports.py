@@ -1,11 +1,12 @@
-"""Reports about one run: for users in plain English, for technicians with everything; as text, JSON or a printable page."""
+"""Reports: about one run in plain English or with everything, and how every report is written as text, table or printable page."""
 import base64
+import csv
 import hashlib
 import html
-import json
+import io
 import time
 
-from . import results, settings
+from . import reportdraw, results, settings
 from .core import VERSION, human_time
 from .privacy import Redactor
 
@@ -19,14 +20,32 @@ h1{font-size:22px;margin:0}h2{font-size:16px;margin:24px 0 8px}header p{margin:2
 .healthy{border-color:#1a7f43}.attention{border-color:#b26a00}.problem{border-color:#c22f2f}
 table{border-collapse:collapse;width:100%;font-size:13.5px}th,td{text-align:left;padding:6px 10px 6px 0;border-bottom:1px solid #e3e7ec;vertical-align:top;overflow-wrap:anywhere}
 td{min-width:88px}td:first-child{min-width:150px}th{color:#566274;font-weight:600}.pairs th{width:200px}ul,ol{margin:0;padding-left:22px}li{margin:4px 0}
-svg{max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.45 ui-monospace,Consolas,monospace;background:#f4f6f9;padding:12px;border-radius:8px}
+svg{max-width:100%;height:auto}td{font-variant-numeric:tabular-nums}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.45 ui-monospace,Consolas,monospace;background:#f4f6f9;padding:12px;border-radius:8px}
+.brand{display:flex;gap:16px;align-items:center}.brand img{max-width:180px;max-height:64px}.over{font-size:13px;letter-spacing:.02em}
+.figures{display:flex;flex-wrap:wrap;gap:10px;margin:0}.figures div{flex:1 1 130px;border:1px solid #d5dbe3;border-radius:8px;padding:10px 12px}.figures dt{color:#566274;font-size:12.5px}.figures dd{margin:2px 0 0;font-size:20px;font-weight:650}.figures small{display:block;font-size:12px;font-weight:400;color:#566274}
+figure{margin:0}figcaption,.note{color:#566274;font-size:12.5px;margin:4px 0 0}.key{list-style:none;display:flex;flex-wrap:wrap;gap:4px 20px;padding:0;margin:4px 0 0;font-size:13px}.key svg{margin-right:7px;vertical-align:middle}
+.bars th{width:210px;color:#1b2430}.bars .bar{width:300px;vertical-align:middle}.bars .number{white-space:nowrap;font-weight:600}
+.found{list-style:none;padding:0}.found li{border-left:4px solid #7a8696;padding:4px 0 4px 12px;margin:8px 0}.found li.healthy{border-color:#1a7f43}.found li.attention{border-color:#b26a00}.found li.problem{border-color:#c22f2f}
+.part{border-top:2px solid #d5dbe3;padding-top:18px;font-size:19px;margin-top:36px}.wide{max-width:1180px}.wide td,.wide td:first-child{min-width:0}.wide table{font-size:12.5px}
 footer{margin-top:28px;color:#566274;font-size:13px}button{font:inherit;padding:8px 16px;border:0;border-radius:8px;background:#1f5fbf;color:#fff;cursor:pointer}
 button:focus-visible{outline:3px solid #9cc0ff;outline-offset:2px}
-@media print{body{background:#fff}main{margin:0;border:0;padding:0;max-width:none}button{display:none}pre,table{page-break-inside:auto}tr,li{page-break-inside:avoid}}
+@page wide{size:landscape}
+@media print{body{background:#fff;font-size:12.5px;line-height:1.45}h2{margin:16px 0 6px;font-size:14.5px}h1{font-size:20px}td,th{padding:4px 8px 4px 0;font-size:12px}figure>svg{width:auto;height:150px}.wide{page:wide}.part{break-before:page;border:0}section>h2{break-after:avoid}figure,.figures,.status{break-inside:avoid}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}main{margin:0;border:0;padding:0;max-width:none}button{display:none}pre,table{page-break-inside:auto}tr,li{page-break-inside:avoid}}
 @media(max-width:600px){main{margin:0;border:0;border-radius:0;padding:18px}header{flex-direction:column}}
 """
-STYLE_HASH = "sha256-" + base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
-CSP = "default-src 'none'; style-src '%s'; script-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" % STYLE_HASH
+
+
+def _own_style(brand):
+    return "header{border-color:%s}button{background:%s;color:%s}" % (brand["accent"], brand["accent"], brand["accent_text"]) if brand and brand.get("accent") else ""
+
+
+def policy(brand=None):
+    """What a report may load: nothing but its own styles, the picture inside of it, and the script behind its print button."""
+    styles = " ".join("'sha256-%s'" % base64.b64encode(hashlib.sha256(x.encode()).digest()).decode() for x in (STYLE, _own_style(brand)) if x)
+    return "default-src 'none'; style-src %s; script-src 'self'; %sbase-uri 'none'; form-action 'none'; frame-ancestors 'none'" % (styles, "img-src data:; " if brand and brand.get("logo") else "")
+
+
+CSP = policy()
 MEASURED = [("link_mbit", "Speed of the network cable", "%d Mbit/s"), ("link_errors", "Errors on the network cable since the start", "%d"), ("gateway_ms", "Delay to the router", "%.1f ms"), ("gateway_loss", "Lost on the way to the router", "%.1f%%"),
             ("gateway_jitter_ms", "Jitter to the router", "%.1f ms"), ("internet_ms", "Delay to the internet", "%.0f ms"), ("internet_loss", "Lost on the way to the internet", "%.1f%%"), ("internet_jitter_ms", "Jitter to the internet", "%.1f ms"),
             ("dns_ms", "Name lookup", "%.0f ms"), ("web_ms", "Test website", "%.0f ms"), ("target_ms", "Delay to the destination", "%.1f ms"), ("target_loss", "Lost on the way to the destination", "%.1f%%"),
@@ -179,6 +198,12 @@ def as_text(report):
             out += ["%d. %s" % (n, x) for n, x in enumerate(s["rows"], 1)]
         elif s["type"] in ("text", "pre"):
             out.append(s["text"])
+        elif s["type"] == "figures":
+            out += ["- %s: %s" % (f["label"], f["text"]) + (" (%s)" % f["note"] if f.get("note") else "") for f in s["rows"]]
+        elif s["type"] == "found":
+            out += ["- %s: %s" % (f["label"], f["text"]) for f in s["rows"]]
+        elif s["type"] == "chart":
+            out += ["- " + x for x in reportdraw.said(s["data"])] + ([s["data"]["note"]] if s["data"].get("note") else [])
         elif s["type"] == "days":
             for r in s["rows"]:
                 bad = ["%s (%s)" % (d, c["text"]) for d, c in zip(s["days"], r["cells"]) if c["status"] not in ("healthy", "untested")]
@@ -186,7 +211,18 @@ def as_text(report):
         elif s["type"] == "table":
             for r in s["rows"]:
                 out.append("- " + "; ".join("%s: %s" % (h, str(c).replace("\n", " / ")) for h, c in zip(s["headers"], r) if c not in ("-", "", None)))
+            out += [s["empty"]] if not s["rows"] and s.get("empty") else []
+        out += [s["note"]] if s.get("note") else []
     return "\n".join(out) + "\n"
+
+
+def as_csv(report):
+    """The main table of a report for a spreadsheet. A text that a spreadsheet would take for a formula gets an apostrophe in front."""
+    out = io.StringIO()
+    w = csv.writer(out, lineterminator="\r\n")
+    for row in [report["values"]["headers"]] + report["values"]["rows"]:
+        w.writerow(["" if c is None else "'" + c if isinstance(c, str) and c[:1] in ("=", "+", "-", "@", "\t", "\r") else c for c in row])
+    return "\ufeff" + out.getvalue()
 
 
 def for_it(run, result, report):
@@ -216,8 +252,8 @@ def _days(s, e):
     return '<table class="pairs">%s</table><p>From %s to %s, one box for each day. Full green: no interruption. Shorter, orange: under 1%% of the day down. Short, red: more than that. Gray line: not watched.</p>' % ("".join(rows), e(s["days"][0]), e(s["days"][-1]))
 
 
-def as_html(report):
-    """One self-contained page. It loads nothing but, when it is opened from the server, the small script behind its print button."""
+def as_html(report, brand=None):
+    """One self-contained page. It loads nothing but, when it is opened from the server, the small script behind its print button. brand: from branding.letterhead()."""
     e = lambda x: html.escape(str("-" if x is None else x)).replace("\n", "<br>")
     out = []
     for s in report["sections"]:
@@ -235,9 +271,23 @@ def as_html(report):
             out.append("<pre>%s</pre>" % html.escape(s["text"]))
         elif s["type"] == "days":
             out.append(_days(s, e))
+        elif s["type"] == "part":
+            out[-1] = '<section><h2 class="part">%s</h2>' % e(s["title"])
+        elif s["type"] == "figures":
+            out.append('<dl class="figures">%s</dl>' % "".join("<div><dt>%s</dt><dd>%s%s</dd></div>" % (e(f["label"]), e(f["text"]), "<small>%s</small>" % e(f["note"]) if f.get("note") else "") for f in s["rows"]))
+        elif s["type"] == "found":
+            out.append('<ul class="found">%s</ul>' % "".join('<li class="%s"><b>%s:</b> %s</li>' % (f["status"], e(f["label"]), e(f["text"])) for f in s["rows"]))
+        elif s["type"] == "chart":
+            out.append(reportdraw.draw(s["data"], e))
+        elif s["type"] == "table" and not s["rows"]:
+            out.append("<p>%s</p>" % e(s.get("empty") or "Nothing."))
         elif s["type"] == "table":
             out.append("<table><thead><tr>%s</tr></thead><tbody>%s</tbody></table>" % ("".join('<th scope="col">%s</th>' % e(h) for h in s["headers"]), "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % e(c) for c in r) for r in s["rows"])))
-        out.append("</section>")
-    return ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>%s %s</title><style>%s</style></head><body><main>'
-            '<header><div><h1>%s</h1><p>%s</p></div><div id="print"></div></header>%s<footer>Made by NetMedic %s.%s</footer></main><script src="/print.js"></script></body></html>\n') % (
-        e(report["title"]), e(report["id"]), STYLE, e(report["title"]), e(report["id"]), "".join(out), e(report["version"]), " Private details are replaced by placeholders." if report["hidden"] else "")
+        out.append(('<p class="note">%s</p>' % e(s["note"]) if s.get("note") else "") + "</section>")
+    b = brand or {}
+    logo = '<img src="data:%s;base64,%s" alt="%s">' % (b["logo"][0], base64.b64encode(b["logo"][1]).decode(), e(b.get("organization") or "Logo")) if b.get("logo") else ""
+    over = " · ".join(x for x in (b.get("organization"), b.get("header")) if x)
+    return ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>%s %s</title><style>%s</style>%s</head><body><main%s>'
+            '<header><div class="brand">%s<div>%s<h1>%s</h1><p>%s</p></div></div><div id="print"></div></header>%s<footer>%sMade by NetMedic %s%s.%s</footer></main><script src="/print.js"></script></body></html>\n') % (
+        e(report["title"]), e(report["id"]), STYLE, "<style>%s</style>" % _own_style(b) if _own_style(b) else "", ' class="wide"' if report.get("wide") else "", logo, '<p class="over">%s</p>' % e(over) if over else "", e(report["title"]), e(report["id"]), "".join(out),
+        e(b["footer"]) + "<br>" if b.get("footer") else "", e(report["version"]), " on " + e(when(report["created"])) if report.get("created") else "", " Private details are replaced by placeholders." if report["hidden"] else "")

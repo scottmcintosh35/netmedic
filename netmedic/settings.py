@@ -26,7 +26,7 @@ SCHEMA = [
     ("general", "site_name", "line", "", "Name of this installation", "For example Main office. It is shown on the pages and in messages.", None),
     ("general", "site_text", "line", "", "Description", "For example the address of the building. It is shown on the page Locations.", None),
     ("general", "site_department", "line", "", "Department", "", None),
-    ("general", "mode", "choice", "simple", "Interface for new visitors", "Everybody can switch; the browser remembers it.", [("simple", "Simple"), ("advanced", "Advanced")]),
+    ("general", "mode", "choice", "simple", "Interface for new visitors", "Everybody can switch; the browser remembers it.", [("simple", "Simple"), ("technician", "Technician"), ("advanced", "Advanced")]),
     ("general", "theme", "choice", "system", "Theme for new visitors", "", [("system", "Same as the device"), ("light", "Light"), ("dark", "Dark")]),
     ("general", "timezone", "zone", "", "Time zone", "For example America/Chicago. Empty: each visitor's own time zone; in reports, the server's.", None),
     ("general", "time_format", "choice", "local", "Date and time format", "", [("local", "Same as the device"), ("24", "2026-12-31 18:30:00"), ("12", "12/31/2026 6:30:00 PM")]),

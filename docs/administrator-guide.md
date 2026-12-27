@@ -1,9 +1,12 @@
 # Administrator guide
 
 For whoever installs NetMedic and looks after it. Installation itself is in the [README](../README.md); what users see is in the
-[quick start](quick-start.md).
+[quick start](quick-start.md). These have guides of their own: [dashboards](dashboards.md), [wallboards](wallboards.md), [network map](network-map.md), [branding](branding.md), [service status page](status-page.md),
+and [connections](connections.md) to Zabbix, NetBox, GLPI, Zoho Desk and SNMP.
 
 * [First steps](#first-steps)
+* [The three modes](#the-three-modes)
+* [Search](#search)
 * [Accounts and permissions](#accounts-and-permissions)
 * [Active Directory and LDAP](#active-directory-and-ldap)
 * [Single sign-on](#single-sign-on)
@@ -18,6 +21,7 @@ For whoever installs NetMedic and looks after it. Installation itself is in the 
 * [Connections](#connections)
 * [Several locations](#several-locations)
 * [Notifications](#notifications)
+* [Reports](#reports)
 * [Alerts](#alerts)
 * [Settings](#settings)
 * [DNS policy](#dns-policy)
@@ -49,6 +53,36 @@ Without the assistant:
 3. **Settings → Accounts and access**: add an account for everybody else, usually as **Standard user**, or connect your [directory](#active-directory-and-ldap).
 4. **Settings → Server**: on a network without internet access, see [Isolated networks](#isolated-networks).
 5. Optional: turn on [monitoring](#monitoring), save a [baseline](#baselines-and-what-changed) while everything works, and set up [alerts](#alerts).
+6. Optional: enter how to reach IT, your logo and your color under **Settings → [Branding](branding.md)**, and open a [status page](status-page.md) for everybody.
+
+## The three modes
+
+Everybody chooses at the top of the page how much to see, and the browser remembers it. **A mode is not a permission**: it only changes what is shown. What an account may do is decided on the server, see below.
+
+| Mode | For | Shows |
+|---|---|---|
+| Simple | Everybody | "How can we help you today?" with twelve common problems. Before a test starts, NetMedic says whether the problem is known already: from the monitoring, and from your [announcements](status-page.md#announcements). |
+| Technician | The help desk | Open incidents, known outages, reported problems, tickets, device search, and the guided tests with technical details one click away |
+| Advanced | Network engineers | Everything: also the 34 tools, live traffic, files and snapshots |
+
+![Advanced mode, dark: the state of the network, problems, tickets, and every tool in the menu](advanced.jpg)
+
+*All pictures show example data: made-up devices, names and addresses.*
+
+A new visitor starts in Simple mode, unless you choose another one under **Settings → Server → Interface for new visitors**.
+
+The menu at the side can be folded up. On a phone it opens with the button at the top left.
+
+## Search
+
+**Ctrl+K**, or **/**, or the field at the top opens the search from every page. It finds:
+
+* devices, by name, IP address, hardware address, serial number, asset tag, manufacturer, model, location, department, and the text of their entries in NetBox, GLPI and Zabbix;
+* incidents by name or number, tickets by subject or number, problems in Zabbix;
+* locations, departments, saved services, diagnostic tools, and the articles of the help.
+
+Several words have to fit all. Each hit says why it was found. **Only what the own account may see is searched**; the user of a device, for example, is found only by people with the permission for it.
+What somebody has searched for is kept in that browser only, not on the server.
 
 ## Accounts and permissions
 
@@ -62,15 +96,19 @@ Without the assistant:
 | Reports | standard, private details always hidden | both kinds | both kinds |
 | Monitoring, incidents, calendar, early warnings, locations, notifications | yes, without addresses and notes | yes | yes |
 | Health reports, What Changed? | yes, without addresses | yes | yes |
+| Dashboards of their own, shared dashboards | yes, with what the account shows | yes | yes |
+| Reports about the network | yes, without addresses | yes | yes |
 | Acknowledging incidents, notes, solutions | no | yes | yes |
+| Network map, the page of a device with notes | no | yes | yes |
 | Devices, System Health | no | yes | yes |
-| Problems of Zabbix, inventory of NetBox, ports, traps, tickets | no | yes | yes |
+| Problems of Zabbix, inventory of NetBox, assets of GLPI and who uses them, ports, traps, tickets | no | yes | yes |
 | Acknowledging in Zabbix, creating tickets and notes in Zoho Desk, if allowed in the settings | no | yes | yes |
 | Saving and deleting baselines | no | yes | yes |
 | All tools, captures, files, snapshots, favorites | no | yes | yes |
-| Settings, monitoring, alerts, saved services, accounts, locations, backups, deleting the history, connections, corrections in NetBox | no | no | yes |
+| Settings, monitoring, alerts, saved services, accounts, locations, backups, deleting the history, connections, corrections in NetBox, taking over from GLPI | no | no | yes |
+| Sharing dashboards, wallboards, entering connections on the map, the status page and announcements, branding | no | no | yes |
 
-The server checks this for every request. Simple and Advanced mode only change what is shown; they are not a permission.
+The server checks this for every request. Each line of the last row is a permission of its own, so that an [own role](#own-roles) can have, for example, only announcements.
 
 * The main password (`NETMEDIC_PASSWORD`) always works and is the administrator. Leave the name empty, or enter `administrator`.
 * As long as there are no accounts, signing in works as in earlier versions.
@@ -241,9 +279,8 @@ A day gets a color in the [calendar](#calendar) when at least half of it was wat
 
 ### Health reports
 
-The week (from Monday) and the month are summarized as soon as they are over, and stay even when the detailed history is deleted. The report of the
-running week and month can be opened at any time on the Monitoring page: as a page, as text, as JSON, or printed. They can be sent by email, see
-[Alerts](#alerts).
+The week (from Monday) and the month are summarized as soon as they are over, and stay even when the detailed history is deleted. They are under
+**Reports → Finished weeks and months**, and can be sent by email, see [Alerts](#alerts). All other reports are made when you ask for them, see [Reports](#reports).
 
 ### Settings of the monitoring
 
@@ -274,7 +311,7 @@ same part fails again within ten minutes, the incident goes on.
 * **Acknowledge** tells the others that somebody takes care of it. **Notes** are kept with name and time. The **solution** closes it.
 * **Recurring** marks a part with three or more incidents in 30 days.
 * The search looks in names, and for technicians also in notes, solutions and technical reasons. It can be limited by state, location, part and time.
-* **Report** opens a page for printing, and saves it as a web page, text or JSON. Notes are only in it for technicians.
+* **Report** opens the [report](#reports) about this incident. Notes are only in it for technicians.
 
 Incidents are kept as long as the monthly reports (`report_months`), also when the detailed history has been deleted. Interruptions that were recorded
 before the update to 1.5.0 appear as incidents too.
@@ -355,10 +392,13 @@ Technicians keep it.
 * **Scan.** An administrator enters the networks that may be scanned, and starts a scan or lets it run at intervals. Without that, nothing is ever scanned.
   Devices that a scan finds are "new" until somebody names or ignores them; if nobody does, they are forgotten 30 days after they were last there. After the first scan, a new device is a notification.
 
+**The page of a device** brings together what is known about it, in tabs: overview, performance, interfaces, connections, incidents, diagnostics, monitoring, tickets, inventory, maintenance, notes and history. From there you run a test, create a ticket, write a note,
+plan maintenance or make a report. Details are in [One page for each device](connections.md#one-page-for-each-device).
+
 A device that does not answer ping but is in the same network counts as there if it answers for its hardware address. A device behind a router that does not
 answer ping is "unknown", because silence proves nothing.
 
-Devices can also come from Zabbix and NetBox, and a switch can show its ports: see [Connections](#connections).
+Devices can also come from Zabbix and NetBox, GLPI can fill in who uses them and what they are, and a switch can show its ports: see [Connections](#connections).
 
 | Setting | Key | Default | |
 |---|---|---|---|
@@ -369,7 +409,7 @@ Devices can also come from Zabbix and NetBox, and a switch can show its ports: s
 
 ## Connections
 
-NetMedic can work together with **Zabbix** (problems, hosts, measurements), **NetBox** (inventory), **Zoho Desk** (tickets), and with switches, UPSs and servers over **SNMP** (ports, health, traps). All of it is optional and off, and each reads only until
+NetMedic can work together with **Zabbix** (problems, hosts, measurements), **NetBox** (inventory), **GLPI** (assets), **Zoho Desk** (tickets), and with switches, UPSs and servers over **SNMP** (ports, health, traps). All of it is optional and off, and each reads only until
 you allow more. How to set it up, what it needs in the other system, and what it can and cannot do is in a guide of its own: **[Connections](connections.md)**.
 
 ## Several locations
@@ -423,9 +463,13 @@ calendar in its own history; notes and solutions that you write there stay there
 ## Notifications
 
 The bell at the top opens the list of everything that happened: outages, recoveries, early warnings, unknown devices, backups, summaries. It works without
-email or webhook, and holds nothing back. It can be filtered by kind, severity, location, device and date.
+email or webhook, and holds nothing back. It can be filtered by kind, severity, location, department, device and date, by what is new, and by what still goes on.
 
+* **What belongs together is one entry**: an outage, everything that failed because of it, and its end. The entry says what was the first cause, and leads to the incident, the device and the ticket.
 * **Read** is personal. **Acknowledge** counts for everybody, and also acknowledges the incident that belongs to it.
+* **Put off** hides an entry for an hour up to a week, only for you. After that it is new again. The list **Put off** shows what waits, and brings it back sooner.
+* **What I follow** chooses which kinds, which severity and which locations the bell counts, only for you. Everything stays in the history, and **Also what I do not follow** shows it.
+* During planned maintenance nothing is reported about what it covers.
 * The same thing again within an hour is counted in the first entry instead of making another one.
 * Notifications are deleted together with the detailed history.
 
@@ -444,6 +488,32 @@ in the meantime makes no message. You can let outages through.
 | Daily summary | `digest_daily` | off | In the notification center, and as a message if email or a webhook is turned on. |
 | Weekly summary, on Mondays | `digest_weekly` | off |  |
 | Time of the summaries | `digest_time` | `08:00` |  |
+
+## Reports
+
+**Reports** makes them from what was recorded; it starts no test. Choose one, then the period and what it is about.
+
+![A report with letterhead, findings and recommended actions](report.jpg)
+
+| Report | Answers | Who |
+|---|---|---|
+| Executive network summary | How well did it work, what went wrong, what should be done? | everybody |
+| Daily health report | How was this one day? | everybody |
+| Weekly performance report | How fast was it, at which hours was it slow, and compared with the week before? | everybody |
+| Monthly availability report | How much of the time did everything work, day by day? | everybody |
+| Incident report | What happened in one incident, or in all of a period? | everybody |
+| Location health report | How is one location? | everybody |
+| Device health report | How is one device, or all important ones? | technicians |
+| Network inventory report | What do we have, where, and what is missing in the list? | technicians |
+| Certificate expiration report | Which certificates have to be renewed, and when? | everybody |
+| SNMP interface report | Which ports are busy, faulty or unstable? | technicians, with SNMP |
+| Support ticket summary | How many tickets, how urgent, what is open? | technicians, with Zoho Desk |
+
+* Each begins with a summary in plain English, the important findings, and what to do about them. Actions are only recommended for what was really found.
+* Each says **how complete it is**: what share of the time was watched. If too little is known, it says so instead of giving a verdict.
+* **Print or save as PDF** opens a page made for paper; the browser saves it as PDF. There are also a web page, text, a spreadsheet (CSV) if there is a table, and JSON.
+* **Add the technical part** adds reasons and addresses. **Hide private details** replaces addresses, serial numbers and names of persons. Standard users always get the version without them.
+* Logo, color and lines at the top and bottom come from [Branding](branding.md).
 
 ## Alerts
 
@@ -510,7 +580,7 @@ The server checks each value; a damaged one falls back to its default.
 
 | Setting | Key | Default | |
 |---|---|---|---|
-| Interface for new visitors | `mode` | Simple | Everybody can switch; the browser remembers it. Choices: `simple`, `advanced`. |
+| Interface for new visitors | `mode` | Simple | Everybody can switch; the browser remembers it. Choices: `simple`, `technician`, `advanced`. |
 | Theme for new visitors | `theme` | Same as the device | Choices: `system`, `light`, `dark`. |
 | Time zone | `timezone` | empty | For example America/Chicago. Empty: each visitor's own time zone; in reports, the server's. |
 | Date and time format | `time_format` | Same as the device | Choices: `local`, `24`, `12`. |
@@ -620,16 +690,17 @@ Without the privilege `NET_RAW`, ping works only where the system lets everybody
 
 | Test | In a terminal | What it does |
 |---|---|---|
-| My Internet Is Not Working | `netmedic solve internet` | Cable, address, router, internet, name lookup and websites, in that order. |
-| My Internet Is Slow | `netmedic solve slow` | Delay, jitter and loss to the router and the internet, packet size, name lookup, and a website. |
-| I Cannot Access a Website | `netmedic solve website URL` | The name, all of its addresses, the port, the certificate and the page. |
-| I Cannot Connect to a Printer | `netmedic solve printer HOST` | The printer and its printing ports. |
-| I Cannot Access a Shared Folder | `netmedic solve share HOST` | The file server and port 445. |
-| My Connection Keeps Dropping | `netmedic solve drops --minutes 5` | Watches the router, the internet and name lookup, and records interruptions. |
-| My Phone Calls Are Breaking Up | `netmedic solve calls` | Delay, jitter and loss with small packets, and an estimate of the call quality. |
-| I Cannot Connect to My VPN | `netmedic solve vpn HOST` | The VPN server, and the systems behind it if you saved them. |
-| I Cannot Access an Application | `netmedic solve app HOST:PORT` | The program, or a saved service with `--service "NAME"`. |
-| Run a Complete Health Check | `netmedic solve health` | Everything, with the health score. |
+| My internet is not working | `netmedic solve internet` | Cable, address, router, internet, name lookup and websites, in that order. |
+| My internet is slow | `netmedic solve slow` | Delay, jitter and loss to the router and the internet, packet size, name lookup, and a website. |
+| I cannot access a website | `netmedic solve website URL` | The name, all of its addresses, the port, the certificate and the page. |
+| My email is not working | `netmedic solve email HOST` | The mail server on its usual ports, or the webmail page. |
+| My printer is not working | `netmedic solve printer HOST` | The printer and its printing ports. |
+| I cannot access a shared folder | `netmedic solve share HOST` | The file server and port 445. |
+| My connection keeps dropping | `netmedic solve drops --minutes 5` | Watches the router, the internet and name lookup, and records interruptions. |
+| My phone calls are breaking up | `netmedic solve calls` | Delay, jitter and loss with small packets, and an estimate of the call quality. |
+| My VPN is not connecting | `netmedic solve vpn HOST` | The VPN server, and the systems behind it if you saved them. |
+| I cannot access an application | `netmedic solve app HOST:PORT` | The program, or a saved service with `--service "NAME"`. |
+| Run a complete health check | `netmedic solve health` | Everything, with the health score. |
 
 Reports for IT are made from a finished run. No test signs in anywhere, changes anything, or scans a network.
 
@@ -705,9 +776,9 @@ somebody typed.
 ## Backup and restore
 
 **Settings → Backup.** A backup is one file with everything that people entered: settings, saved services, devices with their maintenance history, locations, maintenance windows,
-baselines, accounts, own roles with the ways to sign in, connections, and favorites. The monitoring history with incidents, notifications and stored runs can be added; tickets, the traffic of ports, traps and the list of changes in other systems belong to it. Captures, the access log and the main password are never in it.
+baselines, accounts, own roles with the ways to sign in, connections, favorites, branding with its pictures, dashboards and wallboards, what was entered and arranged on the network map, the status page with its announcements, and notes about devices. The monitoring history with incidents, notifications and stored runs can be added; tickets, the traffic of ports, traps and the list of changes in other systems belong to it. Captures, the access log and the main password are never in it.
 
-**Passwords are left out** unless you ask for them: those of accounts and their second step, the account for the directory, the secret of single sign-on, the mailbox and the webhook, the keys of locations, and the tokens and passwords of connections. A backup with them must be encrypted.
+**Passwords are left out** unless you ask for them: those of accounts and their second step, the account for the directory, the secret of single sign-on, the mailbox and the webhook, the keys of locations, the tokens and passwords of connections, and the screens of wallboards, which then have to be connected again. Who uses a device, as GLPI says, is left out as well. A backup with them must be encrypted.
 
 **Encryption** is done by the Python package [cryptography](https://cryptography.io) (scrypt and Fernet), with a password of at least 12 characters. The Docker image contains it. The
 single file needs it on the server, for example `apt install python3-cryptography`; without it everything else works, and encrypted backups say what is missing. An encrypted
@@ -727,7 +798,7 @@ Backups are kept in the folder `backups` in the data folder. If that disk fails,
 ```
 
 **To restore**, choose a backup or upload one. NetMedic checks every file in it, refuses a damaged one or one from a newer version, and shows **what would change** before anything happens. Choose the
-parts that you want. The present state is saved as a **safety backup** first; if the restore fails half way, that is put back by itself. The last five safety backups stay on the server and cannot be
+parts that you want. If the status page would become public with it, the preview warns you. The present state is saved as a **safety backup** first; if the restore fails half way, that is put back by itself. The last five safety backups stay on the server and cannot be
 downloaded, because they contain the passwords. After restoring a backup without passwords, the ones that are in use now are kept where they still fit; the page names what has to be entered again.
 
 | Setting | Key | Default | |
@@ -746,6 +817,27 @@ space, the last backup, the locations, and its own errors and warnings of the la
 
 ## How large it can get
 
+Measured for 1.8.0 with made-up devices and a history of 30 days on one ordinary computer. The time is that of the server for the first person who asks, in milliseconds; what somebody else has just asked for is quicker.
+
+| | 100 devices | 500 | 1,000 | 5,000 |
+|---|---|---|---|---|
+| Home | 2 | 2 | 2 | 2 |
+| List of devices, one page | 2 | 5 | 10 | 44 |
+| Page of a device | 3 | 10 | 21 | 94 |
+| Search | 7 | 11 | 15 | 31 |
+| Network map | 31 | 54 | 83 | 322 |
+| Dashboard for network administrators | 39 | 65 | 80 | 253 |
+| Dashboard for the management | 96 | 91 | 87 | 119 |
+| Executive network summary | 48 | 53 | 59 | 104 |
+| Network inventory report | 15 | 73 | 145 | 534 |
+| Memory of the program | 55 MB | 58 MB | 60 MB | 85 MB |
+
+In the browser, the map of 5,000 devices opened in 0.3 seconds; saving all of it as one picture took 2.6 seconds. A wallboard that ran for five hours on an accelerated clock needed 1.5 instead of 1.3 MB of memory at the end, with the same number of timers.
+
+The list takes up to 5,000 devices. On a small server everything takes longer; a test from the network itself, such as looking which devices are there, depends on how many answer.
+
+### From 1.7.0 to 1.7.1
+
 Measured with 1,000 devices, 200 of them watched, 10 locations and a history of 60 days (70 MB) on one ordinary computer, both versions with the same data and one after the other. The time is that until the whole answer has arrived, on the server itself:
 
 | | 1.7.0 | 1.7.1 |
@@ -760,7 +852,7 @@ Measured with 1,000 devices, 200 of them watched, 10 locations and a history of 
 | Early warnings, in the background | 139 ms | 116 ms |
 | Tidying up, once an hour | 54 ms | 7 ms |
 
-Memory stayed at about 50 MB, also over 40,000 results in a row. The list of devices takes up to 2,000 entries. `python3 tests/measure.py --devices 1000 --watched 200` measures it on your own computer, with made-up data in a folder of its own.
+Memory stayed at about 50 MB, also over 40,000 results in a row. `python3 tests/measure.py --devices 1000 --watched 200` measures it on your own computer, with made-up data in a folder of its own.
 
 ## Data
 
@@ -781,8 +873,9 @@ Everything is in the data folder: `/data` in the container (the `data` volume), 
 | `baselines/` | known good baselines |
 | `alerts.json` | mail server, webhook and maintenance windows, **with their password and secret** |
 | `reporting.json` | the main NetMedic that this one reports to, **with the key** |
-| `zabbix.json`, `netbox.json`, `desk.json`, `snmp.json`, `traps.json` | the connections, **with their tokens and passwords**; each only when it is used |
-| `connect.db` | what was read from other systems, tickets, ports with their traffic, traps, and the list of changes (SQLite); only when a connection is used |
+| `zabbix.json`, `netbox.json`, `glpi.json`, `desk.json`, `snmp.json`, `traps.json` | the connections, **with their tokens and passwords**; each only when it is used |
+| `connect.db` | what was read from other systems, **with the names of users from GLPI**, what was taken over from GLPI, tickets, ports with their traffic, traps, and the list of changes (SQLite); only when a connection is used |
+| `dash.db` | branding with its pictures, dashboards, wallboards with a hash of each screen, the network map, the status page, notes about devices, what each person follows and has put off, and values of processor, memory and temperature for 31 days (SQLite) |
 | `setup.json` | whether the setup assistant is done |
 | `backups/` | backups |
 | `files/` | captures, logs and report files |
@@ -793,13 +886,21 @@ deletes it. If `monitor.db` is ever damaged, NetMedic keeps it under another nam
 
 ## Upgrading
 
-From 1.7.0 or any earlier version, nothing has to be converted by hand. Everything that is stored stays where it is.
+From 1.7.1 or any earlier version, nothing has to be converted by hand. Everything that is stored stays where it is.
 
 1. **Portainer**: open the stack, **Pull and redeploy**, turn on **Re-pull image and redeploy**, then **Update**.
    **Compose**: `docker compose pull && docker compose up -d`.
    **Single file**: replace the file, or run `sudo sh install.sh` from the new version, and restart `netmedic web`.
 2. Reload the page in the browser and sign in with the same password as before.
 3. What you turned on before stays on, and everything new that contacts somebody or sends something is off: speed test, scans, scheduled backups, summaries, quiet hours, other locations, connections.
+
+**Coming from 1.7.1**: nothing has to be done. What you will notice:
+
+* The pages look different: a menu at the side, a search at the top, new colors. Every address that you had saved still works.
+* There is a third mode, **Technician**. Whoever used Simple or Advanced stays there.
+* Reports have a page of their own in the menu. Those of finished weeks and months are still there, with the same numbers.
+* There is a new file, `dash.db`. `monitor.db` keeps its format, and `connect.db` gets three new tables, which 1.7.1 ignores.
+* The status page is private, no screen is connected and nothing is shared until somebody does it. GLPI is off.
 
 **Coming from 1.7.0**: nothing has to be done, and all files keep their format. Availability of the last days can differ a little from before, because it is [counted more exactly](#how-availability-is-counted); days older than the detailed history keep their old numbers.
 
@@ -815,6 +916,10 @@ What you may notice, coming from 1.2.0 or earlier:
 * The home page starts in Simple mode. Press **Advanced** at the top, or change the start for everybody in the settings.
 * `netmedic check URL` now tests exactly that page. It ends with exit code 1 when the page is missing or the server reports an error.
 * Runs that an older version showed are not taken over, because it kept them only in memory.
+
+**To go back to 1.7.1**, set `NETMEDIC_VERSION` to `1.7.1`. Everything goes on. Dashboards, wallboards, branding, map, status page and notes about devices are not shown there, and GLPI is not used; values that were taken over into name, kind, location, department and description stay. All of it is back when you return.
+Own roles go on without the permissions that 1.7.1 does not know; if you change something under **Accounts and access** there, give them again later. Whoever had chosen Technician mode sees Simple mode there.
+1.7.1 cannot restore a backup made by 1.8.0 that contains something of GLPI, branding, dashboards, wallboards, the map, the status page or notes about devices, or kinds of devices that are not reported as missing in NetBox.
 
 **To go back to 1.7.0**, set `NETMEDIC_VERSION` to `1.7.0`. Everything goes on, with the mistakes named in the [changelog](../CHANGELOG.md).
 
@@ -862,7 +967,20 @@ If you save settings in 1.4.0, those that only later versions know are lost. In 
 | Healthy here, but a user has a problem | NetMedic tests from its server. Check the Wi-Fi, cable, VPN program and browser of that user. |
 | Everything on Docker Desktop looks odd | There NetMedic sees Docker's virtual machine. Use a Linux server. |
 | The page looks broken after an upgrade | Reload it without the cache (Ctrl+Shift+R). |
-| Something about Zabbix, NetBox, Zoho Desk, SNMP or traps | See [When something does not work](connections.md#when-something-does-not-work) in the guide for connections. |
+| A widget says "Nothing is watched yet" | Monitoring is off, or nothing that is watched fits its filters. Turn it on under **Monitoring**, or mark a device as important. |
+| A dashboard leaves out widgets | The account does not show what is in them. The page says how many. |
+| "This dashboard was changed somewhere else in the meantime" | Two people or two tabs changed it. Load it again, then make your change once more. |
+| A wallboard says "Not up to date" | NetMedic answers, but its values are old. The yellow line says why, usually because monitoring is off. |
+| A wallboard says "No connection" | The screen does not reach NetMedic. It goes on by itself as soon as it does. |
+| A wallboard makes no sound | Browsers want one click at the screen first: **Allow the sound**. |
+| The screen of a wallboard turns itself off | Browsers prevent that only over `https://`. Turn off the screen saver of that computer. |
+| The code of a screen does not work | It is good for 10 minutes and once. The screen shows the next one. |
+| The network map has hardly any lines | Nothing says how the devices are connected. See [Where the lines come from](network-map.md#where-the-lines-come-from). |
+| The status page shows "Unknown" | Nothing is watched for that service, or monitoring is off or has just begun. |
+| "... is an address of the internal network" when posting an announcement | Everybody reads that page, so NetMedic refuses internal addresses in it. |
+| The chosen color looks different | It would have been hard to read, so it was made darker or lighter. See [Branding](branding.md). |
+| A logo is refused | Only PNG, JPEG and GIF up to 512 KB. Export an SVG as PNG. |
+| Something about Zabbix, NetBox, GLPI, Zoho Desk, SNMP or traps | See [When something does not work](connections.md#when-something-does-not-work) in the guide for connections. |
 | No live progress behind a proxy | The proxy must not buffer. NetMedic asks for that with `X-Accel-Buffering: no`; also allow long responses. |
 
 ## For developers
@@ -891,11 +1009,20 @@ Python 3.8 or later and the standard library, nothing else; `cryptography` is op
 | `connections.py`, `linkroutes.py` | what all connections share: settings, secrets, requests, waiting, the list of changes, `connect.db`; their addresses in the web interface |
 | `zabbix.py`, `zabbix_words.py`, `zabbix_template.yaml` | Zabbix, explanations of its problems, the template |
 | `netbox.py`, `desk.py`, `tickettext.py` | NetBox; Zoho Desk, and the words of a ticket |
+| `glpi.py`, `glpi_api.py`, `glpi_oauth.py` | GLPI: settings and rounds, both of its APIs, Connect to GLPI |
+| `matching.py`, `inventory.py` | which asset is which device; comparing, taking over, undoing |
 | `snmp.py`, `mibs.py`, `ports.py`, `traps.py` | the protocol, what devices report and the profiles of manufacturers, ports with their history, the receiver |
-| `unify.py`, `about.py` | which entries belong to which device, and the page that shows them together |
+| `unify.py`, `about.py`, `profile.py` | which entries belong to which device, and the page that shows them together, with its history and notes |
+| `dashstore.py`, `lookroutes.py`, `lookbackup.py` | `dash.db`; the addresses of dashboards, wallboards, map, branding and status page; their part of a backup |
+| `boards.py`, `boardplans.py` | dashboards with sharing, export and import; the templates |
+| `widgets.py`, `widgetsnet.py`, `widgetslink.py`, `widgetsown.py` | what a widget is, and all of them: network, connections, the rest |
+| `wallboards.py`, `branding.py`, `statuspage.py`, `known.py` | screens and what they may see; name, logo and readable colors; the page for everybody; what is known before a test |
+| `topology.py`, `finder.py`, `bell.py` | the network map, the search, notifications as one entry for one matter |
+| `reporting.py`, `reportnet.py`, `reportdev.py`, `reportdraw.py` | what all reports share, the eleven kinds, their charts |
 | `summaries.py`, `baselines.py`, `localtime.py` | health reports, What Changed?, time zones |
 | `privacy.py`, `reports.py`, `history.py` | removing secrets, reports, stored runs |
 | `web.py`, `endpoints.py` | the server, which runs every test as a separate process; the addresses of the newer pages |
-| `webui/` | the page: `dashboard.js`, `simple.js`, `advanced.js`, `results.js`, `reports.js`, `settings.js`, `monitor.js`, `changes.js`, `watching.js`, `incidents.js`, `calendar.js`, `warnings.js`, `notices.js`, `devices.js`, `sites.js`, `system.js`, `setup.js`, `help.js`, `access.js`, `account.js`, `qr.js`, `connections.js`, `zabbix.js`, `netbox.js`, `tickets.js`, `ports.js`, `traps.js`, `about.js`, `importer.js` and shared parts |
+| `webui/` | the page: `dashboard.js`, `simple.js`, `advanced.js`, `results.js`, `reports.js`, `settings.js`, `monitor.js`, `changes.js`, `watching.js`, `incidents.js`, `calendar.js`, `warnings.js`, `notices.js`, `devices.js`, `sites.js`, `system.js`, `setup.js`, `help.js`, `access.js`, `account.js`, `qr.js`, `connections.js`, `zabbix.js`, `netbox.js`, `glpi.js`, `tickets.js`, `ports.js`, `traps.js`, `about.js`, `importer.js`; the frame with menu and search `frame.js`, `search.js`, `icons.js`; `boards.js`, `boardgrid.js`, `boardedit.js`, `widgets.js`; `walls.js` and the page of a screen `wall.html`, `wall.js`; `map.js`, `mapdraw.js`, `mapmany.js`, `mapside.js`, `maplayout.js`;
+`device.js`, `branding.js`, `reporting.js`, `known.js`, `techhome.js`, `statusview.js`, `statuspage.js` and the page for everybody `status.html`, `status.js`; and shared parts |
 
 To add an explanation, add its code to `explanations.py`; a test fails for a code without one.

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """What keeps NetMedic quick with many devices and a long history. The times themselves are measured with tests/measure.py."""
+import gzip
 import http.client
 import json
 import os
@@ -14,7 +15,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import measure  # noqa: E402
-from netmedic import devices, journal, settings, web, workers  # noqa: E402
+from netmedic import devices, journal, privacy, settings, web, workers  # noqa: E402
 
 
 class Pages(unittest.TestCase):
@@ -41,12 +42,70 @@ class Pages(unittest.TestCase):
         r.read()
         cls.cookie = r.getheader("Set-Cookie").split(";")[0]
 
-    def get(self, path):
+    def get(self, path, status=200):
         self.con.request("GET", path, headers={"Cookie": self.cookie})
         r = self.con.getresponse()
         data = r.read()
-        self.assertEqual(r.status, 200, (path, data[:200]))
+        self.assertEqual(r.status, status, (path, data[:200]))
         return json.loads(data)
+
+    def test_the_list_of_devices_comes_in_pages(self):
+        every = self.get("/api/devices")["devices"]
+        known = [d["name"] for d in every if d["state"] == "known"]
+        self.assertGreater(len(known), 200)
+        first = self.get("/api/devices?page=0")
+        self.assertEqual((len(first["devices"]), first["page"], first["pages"], first["fit"], first["pool"], first["counts"]["known"]), (100, 0, (len(known) + 99) // 100, len(known), len(known), len(known)))
+        got = [d["name"] for n in range(first["pages"]) for d in self.get("/api/devices?page=%d" % n)["devices"]]
+        self.assertEqual(got, known, "every device once, in the same order")
+        self.assertEqual(self.get("/api/devices?page=9999")["page"], first["pages"] - 1, "after the last page comes the last page")
+        one = every[7]
+        for query in ("q=" + one["address"], "q=%s+%s" % (one["address"], one["name"].split()[-1])):
+            self.assertIn(one["name"], [d["name"] for d in self.get("/api/devices?page=0&" + query)["devices"]])
+        x = self.get("/api/devices?page=0&category=%s&location=%s" % (one["category"], one["location"].replace(" ", "+")))
+        self.assertEqual([d["name"] for d in x["devices"]], [d["name"] for d in every if d["state"] == "known" and d["category"] == one["category"] and d["location"] == one["location"]][:100])
+        self.assertEqual(x["counts"], first["counts"], "the numbers above the list are about all devices")
+        self.assertEqual(self.get("/api/devices?page=0&q=no+such+thing")["devices"], [])
+        for bad in ("status=odd", "show=odd", "category=odd"):
+            self.get("/api/devices?page=0&" + bad, 400)
+
+    def test_a_change_is_in_the_list_at_once(self):
+        self.get("/api/devices?page=0")
+        self.con.request("POST", "/api/devices", json.dumps({"name": "Aardvark", "category": "other"}), {"Cookie": self.cookie, "X-Netmedic": "1"})
+        r = self.con.getresponse()
+        key = json.loads(r.read())["id"]
+        self.assertEqual(self.get("/api/devices?page=0")["devices"][0]["name"], "Aardvark")
+        self.assertIn("Aardvark", [d["name"] for d in self.get("/api/devices?brief=1")["devices"]])
+        self.con.request("DELETE", "/api/devices/%d" % key, headers={"Cookie": self.cookie, "X-Netmedic": "1"})
+        self.con.getresponse().read()
+        self.assertNotEqual(self.get("/api/devices?page=0")["devices"][0]["name"], "Aardvark")
+
+    def test_the_number_of_queries_does_not_grow_with_the_rows(self):
+        q = measure.Queries(self.app.monitor.store)
+        self.addCleanup(lambda: self.app.monitor.store.__dict__.pop("all", None))
+        for path, rows, most in (("/api/incidents", "incidents", 12), ("/api/about/1", "runs", 25), ("/api/devices", "devices", 6)):
+            q.count = 0
+            found = self.get(path)
+            self.assertLessEqual(q.count, most, path)
+            if rows != "runs":
+                self.assertGreater(len(found[rows]), 40)
+
+    def test_large_answers_are_sent_compressed(self):
+        for path, small in (("/api/devices", False), ("/api/notices/count", True)):
+            for wish in ("gzip, deflate", ""):
+                self.con.request("GET", path, headers=dict({"Cookie": self.cookie}, **({"Accept-Encoding": wish} if wish else {})))
+                r = self.con.getresponse()
+                data = r.read()
+                self.assertEqual(r.getheader("Content-Encoding"), "gzip" if wish and not small else None, (path, wish))
+                self.assertEqual(int(r.getheader("Content-Length")), len(data))
+                self.assertIn("devices" if not small else "unread", json.loads(gzip.decompress(data) if r.getheader("Content-Encoding") else data))
+
+    def test_private_details_of_thousands_of_devices(self):
+        """Until 1.7.1 each new address was compared with all before it: 6 seconds for 5,000 devices."""
+        r, began = privacy.Redactor(internal=True), time.perf_counter()
+        out = r.tree([["10.%d.%d.%d" % (n >> 14, n >> 7 & 127, n & 127 | 1), "02:00:00:00:%02x:%02x" % (n >> 8, n & 255)] for n in range(0, 10000, 2)])
+        self.assertLess(time.perf_counter() - began, 3)
+        self.assertEqual((out[0], out[4999]), (["PRIVATE-IP-1", "MAC-1"], ["PRIVATE-IP-5000", "MAC-5000"]))
+        self.assertEqual(r("from 10.0.0.1 to 10.0.0.3"), "from PRIVATE-IP-1 to PRIVATE-IP-2")
 
     def test_an_answer_is_not_held_back(self):
         """Head and body are two writes. In 1.7.0 the second one waited 40 ms for the receipt of the first, with every single request."""

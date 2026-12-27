@@ -29,6 +29,7 @@ class Everything(Installation):
         self.monitor.stop() if hasattr(self.monitor, "stop") else None
         self.app = web.App("a long password", self.folder.name)
         self.addCleanup(self.app.links.stop)
+        self.addCleanup(self.app.look.close)
         self.monitor, self.links = self.app.monitor, self.app.links
         self.links.hurry = lambda x: None
         self.box, self.zab, self.zoho = sim.NetBox(), sim.Zabbix(), sim.Desk()
@@ -58,8 +59,9 @@ class Everything(Installation):
         s["netbox"].save({"on": True, "url": self.box.url, "token": sim.NetBox.READER, "write": True, "write_token": sim.NetBox.WRITER})
         s["desk"].save({"on": True, "client_id": sim.Desk.CLIENT, "client_secret": sim.Desk.SECRET, "code": sim.Desk.CODE, "email": "network@example.com"})
         for x in s.values():
-            x.run()
-            self.assertIsNone(x.state()["error"])
+            if x.on:                                       # GLPI has tests of its own, see test_glpi.py
+                x.run()
+                self.assertIsNone(x.state()["error"])
 
     def case(self, root, ago=600, lasted=None, name="Core switch"):
         store, start = self.monitor.store, self.now - ago
@@ -105,13 +107,13 @@ class Device(Everything):
         d = self.page(self.till)
         self.assertEqual((d["inventory"]["joined"], [c[1] for c in d["inventory"]["choices"]]), (None, ["spare-1 (192.0.2.99)"]))
         ref = d["inventory"]["choices"][0][0]
-        about.choose(self.app, self.till, {"service": "netbox", "ref": ref}, self.now)
+        about.choose(self.app, ADA, self.till, {"service": "netbox", "ref": ref}, self.now)
         self.assertEqual(self.page(self.till)["inventory"]["joined"]["how"], "chosen by hand")
-        about.choose(self.app, self.core, {"service": "netbox", "ref": None}, self.now)
+        about.choose(self.app, ADA, self.core, {"service": "netbox", "ref": None}, self.now)
         self.links.services["netbox"].run()
         self.assertEqual((self.page()["inventory"]["joined"], len(self.page()["inventory"]["choices"])), (None, 1), "it is not joined again by itself")
         for bad in ({}, {"service": "desk", "ref": None}, {"service": "netbox", "ref": 5}, {"service": "netbox", "ref": "device:999"}, {"service": "netbox", "ref": ref, "x": 1}):
-            self.assertRaises(UserError, about.choose, self.app, self.core, bad, self.now)
+            self.assertRaises(UserError, about.choose, self.app, ADA, self.core, bad, self.now)
 
     def test_an_incident(self):
         self.fill()
@@ -214,7 +216,7 @@ class Backups(Everything):
         self.assertEqual(len(p["warnings"]), 4, p)
         self.assertEqual([c for c in p["changes"] if c.startswith(("Zabbix", "NetBox", "Zoho"))], ["Zabbix: changed", "NetBox: changed", "Zoho Desk: changed"])
         b.restore(plain, ["connections"], None, "Ada")
-        self.assertEqual({k: x.on for k, x in self.links.services.items()}, {"zabbix": False, "netbox": False, "desk": False}, "nothing is on without its token")
+        self.assertEqual({k: x.on for k, x in self.links.services.items()}, {"zabbix": False, "netbox": False, "glpi": False, "desk": False}, "nothing is on without its token")
         self.assertEqual((self.links.services["zabbix"].set["url"], self.links.services["netbox"].set["write"]), (self.zab.url, False))
         b.restore(sealed, ["connections"], self.PASSWORD, "Ada")
         self.assertEqual(self.now_(), before)

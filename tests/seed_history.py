@@ -117,7 +117,7 @@ def people_and_places(rnd, now):
     for c in db.all("SELECT * FROM cases WHERE site = 0 AND start > ? ORDER BY start", now - 10 * D):
         title, text = plain("down", c["part"], c["name"])
         for t, kind, severity, words in ((c["start"] + 150, "outage", "problem", title), (c["end"] + 90, "recovered", "healthy", "%s: works again" % c["name"])):
-            notices.add(db, t, kind, severity, words, text if kind == "outage" else "It lasted %s." % localtime.lasting(c["end"] - c["start"]), link="#/incidents/%d" % c["id"], tag="%s:%d" % (kind, c["id"]))
+            notices.add(db, t, kind, severity, words, text if kind == "outage" else "It lasted %s." % localtime.lasting(c["end"] - c["start"]), link="#/incidents/%d" % c["id"], tag="%s:%s" % ("down" if kind == "outage" else "end:down", c["root"]))
     first = db.one("SELECT id FROM cases WHERE site = 0 AND part = 'service' AND end < ? ORDER BY start DESC LIMIT 1", now - 48 * H)["id"]
     incidents.change(db, first, "Toni", {"acknowledge": True}, now - 74 * H)
     incidents.change(db, first, "Toni", {"note": "The program had stopped on the server. The log says that the disk was full."}, now - 73.5 * H)

@@ -1,29 +1,32 @@
 // The home page. It shows what recent tests have found; what was not tested lately says so.
-import {advanced, ago, api, badge, can, errorLine, h, linkButton, plural, poll, redraw, size, solve, state, statusIcon, statusText, table, when} from "/api.js";
+import {advanced, ago, api, badge, can, errorLine, h, linkButton, loading, plural, poll, redraw, size, solve, state, statusIcon, statusText, table, technician, when} from "/api.js";
 import {favoritesTable, launch, quickCheck} from "/advanced.js";
 import {ring, trafficChart} from "/charts.js";
 import {explain} from "/help.js";
 import {icon} from "/icons.js";
 import {watchLine} from "/monitor.js";
 import {runsTable, scoreDetails} from "/results.js";
-import {problemCards} from "/simple.js";
+import {knownNow} from "/known.js";
+import {banner, problemCards} from "/simple.js";
+import {technicianHome} from "/techhome.js";
 import {ticketsWidget} from "/tickets.js";
 import {zabbixWidget} from "/zabbix.js";
 
 const CARD = {network: ["local"], internet: ["internet"], dns: ["dns", "DNS"], gateway: ["gateway", "Gateway"], latency: ["gauge", "Latency"], loss: ["chart", "Packet Loss"], stability: ["pulse"], website: ["browser"]};
-export const banner = host => h("aside", {class: "where"}, icon("server", 20), h("p", null, h("b", null, "Testing from: "), h("span", {class: "mono"}, host), h("br"), "These tests measure the server's network connection. Your computer may have a different connection."));
-
 export function homePage(main) {
-  const error = errorLine(), go = (p, b) => { b.disabled = true; solve(p).catch(e => { error.textContent = e.message; b.disabled = false; }); }, tech = advanced();
-  const summary = h("section", {class: "panel summary", "aria-label": "Network health"}, h("p", {class: "dim"}, "Loading…")), cards = h("div", {class: "tiles"}), extra = h("div", {class: "stack"});
+  const error = errorLine(), go = (p, b) => { b.disabled = true; solve(p).catch(e => { error.textContent = e.message; b.disabled = false; }); }, tech = advanced(), simple = !tech && !technician(), stops = [];
+  const summary = h("section", {class: "panel summary", "aria-label": "Network health"}, loading()), cards = h("div", {class: "tiles"}), extra = h("div", {class: "stack"});
   const parts = h("section", null, h("div", {class: "sectionhead"}, h("h2", null, "Status of each part"), h("p", {class: "dim"}, "From the latest tests on this server.")), cards);
+  // Simple mode asks first. What is known already stands above the choices, and they wait for it a moment, so that nothing moves under a finger.
+  const news = h("div"), cards12 = simple && problemCards(), ask = simple && h("section", {class: "askfirst", "aria-label": "Help"}, h("div", {class: "sectionhead"}, h("h2", {class: "big"}, "How can we help you today?"), h("p", {class: "dim"}, "Choose the one that fits best.")), news, cards12);
+  if (simple) { cards12.hidden = true; const open = () => { cards12.hidden = false; }; setTimeout(open, 1200); stops.push(knownNow(news, open)); }
   // The rest appears together with the status, so that nothing moves under a finger; with a slow connection it does not wait.
   const rest = h("div", {class: "stack", hidden: true}), show = () => { rest.hidden = false; };
   setTimeout(show, 1500);
   const unfinished = ["open", "later"].includes(state.me.setup) && h("p", {class: "hint row spread"}, h("span", null, "NetMedic is not completely set up yet."), h("span", {class: "row"}, h("a", {href: "#/setup"}, "Continue the setup"), h("button", {type: "button", class: "quiet", onclick: async ev => { const p = ev.currentTarget.closest("p"); try { await api("/api/setup", {body: {state: "done"}}); state.me.setup = "done"; p.remove(); } catch (e) { error.textContent = e.message; } }}, "Do not remind me")));
-  main.append(...[h("h1", {class: "offscreen"}, "Home"), banner(state.me.host), unfinished, error, summary, rest].filter(Boolean));
+  main.append(...[h("h1", {class: "offscreen"}, "Home"), banner(), unfinished, error, ...(simple ? [ask, summary, rest] : [summary, rest])].filter(Boolean));
   if (tech) rest.append(parts, extra);
-  else rest.append(h("section", null, h("div", {class: "sectionhead"}, h("h2", {class: "big"}, "What problem are you experiencing?"), h("p", {class: "dim"}, "Choose the one that fits best.")), problemCards()), parts);
+  else if (simple) rest.append(parts);
   let detailsOpen = false;
   function draw(d) {
     const last = d.last, run = h("button", {type: "button", class: "primary big", onclick: ev => go({problem: "health"}, ev.currentTarget)}, icon("play", 18), h("span", null, "Run Complete Health Check"));
@@ -48,18 +51,19 @@ export function homePage(main) {
     if (at) { const a = cards.querySelector(`[data-key="${at}"]`); if (a) a.focus(); }
   }
   const failed = e => { show(); if (e.status !== 401) { error.textContent = e.message; error.dataset.poll = "1"; } };
-  const stops = [poll(async alive => {
+  stops.push(poll(async alive => {
     if (document.querySelector(".popover")) return;
     const d = await api("/api/status");
     if (!alive()) return;
     draw(d); show();
     if (error.dataset.poll) { error.textContent = ""; delete error.dataset.poll; }
-  }, 5000, failed)];
+  }, 5000, failed));
   // Of other systems, if an administrator wants them here.
   const widgets = h("div", {class: "widgets"}), shown = {zabbix: ["technical details", zabbixWidget], desk: ["technical details", ticketsWidget]};
-  for (const name of state.me.widgets || []) if (shown[name] && can(shown[name][0])) { const box = h("div"); widgets.append(box); stops.push(poll(async () => { await shown[name][1](box); }, 30000, e => { if (e.status !== 401) redraw(box, h("section", {class: "panel"}, h("p", {class: "error"}, e.message))); })); }
+  for (const name of technician() ? [] : state.me.widgets || []) if (shown[name] && can(shown[name][0])) { const box = h("div"); widgets.append(box); stops.push(poll(async () => { await shown[name][1](box); }, 30000, e => { if (e.status !== 401) redraw(box, h("section", {class: "panel"}, h("p", {class: "error"}, e.message))); })); }
   if (widgets.children.length) summary.after(widgets);
   if (tech) stops.push(liveNetwork(extra, error, failed));
+  if (technician()) stops.push(technicianHome(rest));
   state.leave = () => stops.forEach(stop => stop());
 }
 

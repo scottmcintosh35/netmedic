@@ -1,13 +1,13 @@
 // System Health: is NetMedic itself well? And backups: making, checking and restoring them.
-import {$, ago, api, button, can, check, choose, confirmButton, duration, errorLine, h, poll, redraw, say, size, state, statusIcon, statusText, table, when} from "/api.js";
-import {preferences} from "/app.js";
+import {$, ago, api, button, can, check, choose, confirmButton, duration, errorLine, h, loading, poll, redraw, say, size, state, statusIcon, statusText, table, when} from "/api.js";
+import {applyBrand, preferences} from "/frame.js";
 import {icon} from "/icons.js";
 import {settingsForm} from "/settings.js";
 
 const bytes = n => size(n).replace("iB", "B");             // as in the settings and in the rows from the server
 
 export async function system(box) {
-  const error = errorLine(), body = h("div", {class: "stack"}, h("p", {class: "dim"}, "Loading…"));
+  const error = errorLine(), body = h("div", {class: "stack"}, loading());
   box.append(error, body);
   let known = "";
   function draw(d) {
@@ -49,7 +49,7 @@ export async function backup(box) {
     try { d = await api("/api/backup/upload", {file}); draw(); open(d.files.find(f => f.name === d.made)); } catch (e) { error.textContent = e.message; }
     busy.textContent = "";
   });
-  top.append(h("h2", null, "Backups"), h("p", null, "A backup holds everything that people entered: settings, saved services, devices, locations, accounts and connections without their passwords, maintenance windows and baselines."), maker);
+  top.append(h("h2", null, "Backups"), h("p", null, "A backup holds everything that people entered: settings, saved services, devices, locations, accounts and connections without their passwords, maintenance windows, baselines, branding, dashboards, wallboards, the network map and the status page."), maker);
   function draw() {
     redraw(list, h("h2", null, "Stored on this server"), h("p", {class: "dim"}, d.every ? d.error ? `The last scheduled backup failed: ${d.error}. NetMedic tries again within an hour.` : `The next scheduled backup is due ${when(d.next)}.` : "Backups by schedule are turned off. Turn them on below."),
       d.files.length ? table(["Backup", "Made", {text: "Size", num: true}, "Actions"], d.files.map(f => [h("span", null, h("b", null, f.kind_text), f.encrypted && h("span", {class: "badge running inline"}, "Encrypted"), !f.readable && h("span", {class: "badge problem inline"}, "Damaged"), h("span", {class: "dim small"}, h("br"), f.encrypted ? "What it contains is shown after its password was entered" : f.readable ? `${f.history ? "With history" : "Without history"}, NetMedic ${f.version}` : "It cannot be read")), h("span", {title: f.name}, when(f.time), h("span", {class: "dim small"}, h("br"), ago(f.time, d.now))), bytes(f.size),
@@ -71,7 +71,7 @@ export async function backup(box) {
       const parts = boxes.filter(b => b[1].checked).map(b => b[0].part); bad.textContent = "";
       if (!parts.length) { bad.textContent = "Choose at least one part."; return; }
       go.disabled = true; go.textContent = "Restoring…";
-      try { d = await api("/api/backup/restore", {body: {name: f.name, parts, ...(key ? {password: key} : {})}}); state.me = await api("/api/session"); preferences.apply(); draw(); say("Restored");
+      try { d = await api("/api/backup/restore", {body: {name: f.name, parts, ...(key ? {password: key} : {})}}); state.me = await api("/api/session"); applyBrand(state.me.brand); preferences.apply(); draw(); say("Restored");
         show(h("section", {class: "panel verdictbox healthy"}, h("h2", null, "The backup was restored"), h("p", null, `Restored: ${x.parts.filter(p => parts.includes(p.part)).map(p => p.label).join(", ")}.`), h("p", {class: "dim"}, "The state from before is in the list below, as \"Made before a restore\". Restore that one to undo this."), h("div", {class: "row"}, button("Close", null, () => work.replaceChildren())))); } catch (e) { bad.textContent = e.message; go.disabled = false; go.textContent = "Restore the chosen parts"; }
     }, {class: "primary danger-solid"});
     show(h("section", {class: "panel"}, h("h2", {tabIndex: -1}, "What restoring would change"), h("p", null, statusIcon("healthy", 18), ` The backup is complete and undamaged. It was made on ${when(x.created)} by NetMedic ${x.version}${x.site_name ? " of " + x.site_name : ""} on the server ${x.host}.`, x.version !== x.this_version && ` This is NetMedic ${x.this_version}; it can read it.`), x.notes.map(n => h("p", {class: "row nowrap start"}, statusIcon("attention", 18), h("span", null, n))),

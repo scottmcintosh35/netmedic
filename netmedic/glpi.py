@@ -1,0 +1,282 @@
+"""The connection to GLPI: which assets a company has, who uses them, and what is known about them.
+
+NetMedic only reads GLPI; there is no code that could change anything there. What was read is compared with the list of devices
+(matching.py), and fills in what is missing here (inventory.py). GLPI 11 is entered with "Connect to GLPI" (glpi_oauth.py),
+older ones with the API token of a user. A password of GLPI is never asked for.
+"""
+import json
+import re
+from urllib.parse import urlsplit
+
+from . import glpi_api, glpi_oauth, inventory, matching, settings, unify
+from .connections import MISSING, Service, host_of, without
+from .core import UserError
+
+EVERY = [(0, "Only by hand"), (60, "Hour"), (360, "6 hours"), (720, "12 hours"), (1440, "Day")]
+AUTO = [("missing", "Fill in what is missing"), ("all", "Also replace what comes from a source that counts less"), ("off", "Change nothing by itself")]
+FIRST = [("kind", "By kind: NetBox for switches, routers, access points and UPSs, GLPI for all others"), ("glpi", "GLPI"), ("netbox", "NetBox"), ("netmedic", "NetMedic: what the device itself reports with SNMP"), ("zabbix", "Zabbix")]
+FIELDS = [
+    ("read", "on", "flag", False, "Use GLPI", "NetMedic reads your assets. It cannot change anything there.", None),
+    ("read", "url", "address", "", "Address of GLPI", "As in the browser, for example https://glpi.example.com.", None),
+    ("read", "api", "choice", "auto", "Which API", "GLPI 11 has both. Only the older one tells the IP addresses of an asset; NetMedic finds most devices without them.", [("auto", "Choose by itself"), ("v2", "The new one, with Connect to GLPI (GLPI 11 and newer)"), ("v1", "The older one, with an API token (GLPI 9.5 and newer)")]),
+    ("read", "strict", "flag", True, "Accept only a GLPI user who cannot change assets", "NetMedic looks at the profile of this user, and refuses it if it has more than the right to read.", None),
+    ("read", "ca", "pem", "", "Certificate of your own certificate authority", "Only if the certificate of GLPI was issued inside your company. Paste it as text (PEM).", None),
+    ("read", "plain", "flag", False, "Allow an address without encryption (http://)", "The access can then be read on the way. Use it only in a protected network.", None),
+    ("oauth", "address", "address", "", "Address of NetMedic", "The one under which you open this page.", None),
+    ("oauth", "client_id", "pick", "", "Client ID", "GLPI shows it after you have saved the OAuth client.", "free"),
+    ("oauth", "client_secret", "secret", "", "Client secret", "GLPI shows it only once.", None),
+    ("oauth", "refresh", "kept", "", "Access to GLPI", "", None),
+    ("token", "user_token", "secret", "", "API token of the user", "In GLPI in the settings of that user, at Remote access keys > API token.", None),
+    ("token", "app_token", "secret", "", "Application token", "Only if GLPI wants one: Setup > General > API, in the entry of the API client.", None),
+    ("sync", "every", "choice", 360, "Synchronize every", "", EVERY),
+    ("sync", "after_scan", "flag", True, "Also after each scan of the network", "So that a device that was just found gets its details at once.", None),
+    ("what", "kinds", "many", [k for k, _ in glpi_api.KINDS if k != "Monitor"], "Kinds of assets", "", glpi_api.KINDS),
+    ("what", "entities", "text", "", "Only these entities", "One in each line, by name, with everything below it. Empty: all that the user may see.", None),
+    ("what", "locations", "text", "", "Only these locations", "One in each line, by name, with everything below it. Empty: all.", None),
+    ("use", "auto", "choice", "missing", "After each synchronization", "Only for devices that clearly belong to an asset. What somebody has entered by hand is never replaced.", AUTO),
+    ("use", "fields", "many", [k for k, _ in inventory.LABELS if k != "text"], "What is taken over", "Without Assigned user, NetMedic keeps no names of users from GLPI. The description of an asset may contain anything, also about persons; everybody who sees the devices can read it here.", inventory.LABELS),
+    ("use", "adopt", "flag", False, "Put found devices into the list of devices", "If a scan has found them, and they clearly belong to an asset. Otherwise they wait under New until somebody names them.", None),
+    ("use", "department", "choice", "group", "Department", "", [("group", "The group of the asset"), ("entity", "The entity of the asset")]),
+    ("use", "silent", "choice", 30, "An asset was not seen lately after", "", [(7, "7 days"), (14, "14 days"), (30, "30 days"), (60, "60 days"), (90, "90 days"), (180, "180 days")]),
+] + [("first", "first_" + k, "choice", "kind", dict(inventory.LABELS)[k], "", FIRST) for k in inventory.SHARED]
+GROUPS = [("read", "Reading", "Works with GLPI 9.5 and newer. Make a user of its own for NetMedic in GLPI. Its profile needs the right to read computers, network equipment, printers, phones and devices, and nothing else."),
+          ("oauth", "Connect to GLPI (GLPI 11 and newer)", "Make an OAuth client in GLPI at Setup > OAuth Clients, with the grant \"Authorization Code\" and the scope \"api\", and enter the redirect address below there. Then press Connect to GLPI, and sign in there as the user made for NetMedic. NetMedic never sees a password."),
+          ("token", "API token (GLPI 9.5 and newer)", "The other way in, for a GLPI without OAuth. Turn the older API on in GLPI at Setup > General > API. Leave this empty if you use Connect to GLPI."),
+          ("sync", "When", ""), ("what", "What is read", ""), ("use", "What NetMedic does with it", "Every change is noted at Devices > GLPI, and can be undone there."),
+          ("first", "Which source counts more", "When several systems know something about the same device. What was entered in NetMedic by hand always counts most. Who uses a device, its processor, memory, storage and entity come only from GLPI.")]
+RIGHT = {"computer": "computers", "networking": "network equipment", "printer": "printers", "phone": "phones", "peripheral": "devices", "monitor": "monitors"}
+FOREVER = 10 * 365 * 86400
+
+
+def lines(text):
+    return list(dict.fromkeys(" ".join(x.split()).casefold() for x in text.split("\n") if x.strip()))
+
+
+def below(path, wanted):
+    """Is "Main office > Floor 2" this place, or a part of it? wanted: of lines(); a name alone fits at every level."""
+    parts = [" ".join(p.split()).casefold() for p in path.split(">")]
+    ways = {" > ".join(parts[:n]) for n in range(1, len(parts) + 1)} | set(parts)
+    return any(re.sub(r"\s*>\s*", " > ", w) in ways for w in wanted)
+
+
+class Glpi(Service):
+    name, title, fields, groups, where = "glpi", "GLPI", FIELDS, GROUPS, ("url",)
+
+    def __init__(self, links):
+        self.scanned = None                                # the scan of the network after which GLPI was read
+        super().__init__(links)
+        self.access = glpi_oauth.Access(self)
+
+    # --- settings
+
+    def check(self, s):
+        s["url"] = re.sub(r"/(?:apirest\.php|api\.php(?:/v[\d.]+)?)$", "", s["url"])
+        if s["address"] and urlsplit(s["address"]).path not in ("", "/"):
+            raise UserError("the address of NetMedic is only the beginning, such as https://netmedic.example.com")
+        if s["on"] and not s["url"]:
+            raise UserError("GLPI needs its address")
+        if s["on"] and not s["kinds"]:
+            raise UserError("choose at least one kind of asset")
+        return s
+
+    def cleaned(self, data):
+        out, old = super().cleaned(data), self.set
+        if out["client_id"] != old["client_id"]:           # another client: its secret and its access are other ones too
+            out["refresh"] = ""
+            if not (isinstance(data.get("client_secret"), str) and data["client_secret"].strip()):
+                out["client_secret"] = ""
+        if out["on"] and not glpi_api.ways(out) and not (old["on"] and (out["url"], out["client_id"], out["api"]) == (old["url"], old["client_id"], old["api"])):
+            raise UserError("NetMedic has no access to GLPI yet; press \"Connect to GLPI\", or enter the API token of a user" if out["api"] != "v1" else "enter the API token of a user")
+        return out
+
+    def fitting(self, stored):
+        out, missing = super().fitting(stored)
+        if self.set["refresh"] and (out["url"], out["client_id"]) == (self.set["url"], self.set["client_id"]):
+            out["refresh"] = self.set["refresh"]           # GLPI replaces it each time, so the one in a backup is worth nothing any more
+        if not glpi_api.ways(out):
+            out["on"] = False
+        return out, missing
+
+    def begin(self, data, session, who):
+        """An administrator has pressed "Connect to GLPI". data: the settings on the page, which are stored first. Returns what Access.begin() does."""
+        with self.lock:
+            s = self.cleaned(dict(data, on=False))
+            self.keep(dict(s, on=self.on and bool(glpi_api.ways(s))))          # it is turned on when the access is there
+            s = self.set
+        if s["api"] == "v1":
+            raise UserError("the settings say that NetMedic uses the older API; choose another one")
+        return self.access.begin(s, session, who)
+
+    def look_at(self, token):
+        """Who is this in GLPI, and may this user do no more than read?"""
+        c = glpi_api.Modern(dict(self.set), lambda fresh: token if not fresh else self._refused())
+        c.open()
+        self.guard(c, self.set)
+
+    @staticmethod
+    def _refused():
+        raise UserError("GLPI does not accept the access that it has just given")
+
+    def connected(self, refresh, who):
+        with self.lock:
+            self.keep(self.check(dict(self.set, refresh=refresh, on=True)))
+        self.links.audit("settings", "Connected to GLPI", who, host_of(self.set["url"]))
+        self.links.hurry(self)
+
+    def renew(self, new, old):
+        """GLPI has replaced the refresh token, or no longer accepts it (new is "")."""
+        with self.lock:
+            if self.set["refresh"] == old:                 # not with keep(): that would ask for the next round at once
+                out, first = dict(self.set, refresh=new), {f[1]: f[3] for f in self.fields}
+                settings.write_json(self.path, {k: v for k, v in out.items() if v != first[k]})
+                self.set = out
+
+    def disconnect(self, who):
+        """Forget the access. GLPI keeps its side until the client is deleted there or the access runs out."""
+        with self.lock:
+            out = dict(self.set, refresh="")
+            self.keep(dict(out, on=out["on"] and bool(glpi_api.ways(out))))
+        self.links.audit("settings", "Access to GLPI deleted", who, host_of(self.set["url"]))
+
+    @staticmethod
+    def guard(c, s):
+        """Read-only is enforced on both sides: NetMedic sends nothing but questions, and it refuses a user who could do more."""
+        if s["strict"] and c.may_change:
+            raise UserError("the GLPI user%s could change %s, because of the profile%s. Use a user whose profile may only read. If you are still signed in to GLPI as somebody else, sign out there first" % (
+                " " + c.user if c.user else "", " and ".join([", ".join(RIGHT[k] for k in c.may_change[:-1])] * (len(c.may_change) > 1) + [RIGHT[c.may_change[-1]]]), " " + c.profile if c.profile else ""))
+
+    def view(self):
+        s = self.set
+        return dict(super().view(), callback=glpi_oauth.CALLBACK, redirect=glpi_oauth.redirect(s), connected=bool(s["refresh"]), protected=not s["address"] or glpi_oauth.protected(s))
+
+    def try_settings(self, data):
+        """Test Connection: what works, step by step."""
+        s, steps, step = self.cleaned(dict(data, on=False)), [], lambda ok, text: steps.append({"ok": ok, "text": text})
+        if not s["url"]:
+            raise UserError("enter the address of GLPI")
+        same = (s["url"], s["client_id"], s["refresh"]) == (self.set["url"], self.set["client_id"], self.set["refresh"])
+        if not same:
+            s["refresh"] = ""
+        c = None
+        try:
+            if not glpi_api.ways(s):
+                step(True, "GLPI answers, with the new API in version %s" % glpi_api.Modern(s).hello())
+                step(False, "NetMedic has no access yet: %s" % ("enter the API token of a user" if s["api"] == "v1" else "press \"Connect to GLPI\", or enter the API token of a user"))
+                return steps
+            c = glpi_api.connect(s, self.access.token)
+            step(True, "Signed in to GLPI%s%s, with the %s API%s" % (" " + c.version if c.version else "", " as " + c.user if c.user else "", "older" if c.word == "v1" else "new", " in version " + c.api if c.word == "v2" else ""))
+            if c.may_change is None:
+                step(None, "GLPI does not say what the profile of this user may do. Check that it has only the right to read")
+            elif c.may_change:
+                step(False if s["strict"] else None, "The profile %s may also change %s in GLPI. NetMedic never does, but a user who can only read is safer" % (c.profile, ", ".join(RIGHT[k] for k in c.may_change)))
+            else:
+                step(True, "The profile %s can only read assets" % c.profile)
+            for kind in s["kinds"]:
+                n, words = c.count(kind), dict(glpi_api.KINDS)[kind]
+                step(n is not None, "%s: %s" % (words, "%d" % n if n is not None else "this user may not read them"))
+            if c.word == "v2":
+                step(None, "The new API does not tell the IP addresses of an asset. Devices are found by hardware address, serial number and host name")
+        except UserError as e:
+            step(False, without(e, *self.access.hidden(s)))
+        finally:
+            if c:
+                c.close()
+        return steps
+
+    # --- in the background
+
+    def every(self):
+        return self.set["every"] * 60 or FOREVER
+
+    def due(self, now):
+        if self.set["every"]:
+            return super().due(now)
+        if not self.on or self.busy:
+            return False
+        r = self.links.db.one("SELECT next FROM service WHERE name = ?", self.name)          # by hand: only when somebody asks, and once at the beginning
+        return not r or not r["next"]
+
+    def also(self, now):
+        last = getattr(self.links.monitor.devices, "last_scan", None)
+        if last and last != self.scanned:
+            self.scanned = last
+            if self.set["after_scan"]:
+                self.links.db.write(("UPDATE service SET next = NULL WHERE name = ?", (self.name,)))
+
+    def round(self, now):
+        s, db = self.set, self.links.db
+        c = glpi_api.connect(s, self.access.token)
+        try:
+            self.guard(c, s)
+            assets = c.read(s["kinds"], self.assets() if c.word == "v2" else None)
+        finally:
+            c.close()
+        entities, places = lines(s["entities"]), lines(s["locations"])
+        mine = [a for a in assets if (not entities or below(a["entity"], entities)) and (not places or below(a["location"], places))]
+        if assets and not mine:
+            raise UserError("none of the %d assets belongs to the chosen entities and locations; are their names right?" % len(assets))
+        self.unwanted(mine, s["fields"], now)
+        chosen = {a["ref"] for a in mine}
+        keep = [("record", a["ref"], a["name"], a) for a in mine] + [("other", a["ref"], a["host"], {}) for a in assets if a["ref"] not in chosen]
+        db.write(("DELETE FROM remote WHERE service = 'glpi'", ()), *[("INSERT OR REPLACE INTO remote VALUES ('glpi', ?, ?, ?, ?, ?)", (kind, ref, name[:300], json.dumps(data), now)) for kind, ref, name, data in keep])
+        if not c.cut:                                      # an asset that GLPI no longer has. The device keeps what it got from it
+            seen = tuple(k + ":" for k in s["kinds"] if k not in c.denied)
+            there = {a["ref"] for a in assets}
+            gone = [r["ref"] for r in db.all("SELECT ref FROM link WHERE service = 'glpi'") if r["ref"].startswith(seen) and r["ref"] not in there]
+            db.write(*[("DELETE FROM link WHERE service = 'glpi' AND ref = ?", (ref,)) for ref in gone])
+        self.again = self.again or bool(c.left)            # the new API is asked for each asset; what did not fit into this round comes next
+        matching.join(self.links, now)
+        filled = inventory.automatic(self.links, now)
+        found = inventory.Book(self.links, now).counts()
+        return {"version": c.version, "api": c.api, "way": c.word, "user": c.user, "profile": c.profile, "reads_only": None if c.may_change is None else not c.may_change, "assets": len(mine), "left_out": len(assets) - len(mine), "linked": found["confirmed"], "possible": found["possible"], "conflicts": found["conflict"],
+                "filled": filled, "hidden": c.hidden, "waiting": c.left, "cut": c.cut}
+
+    def unwanted(self, assets, fields, now):
+        """What the settings do not want of persons is not kept either, also not from earlier times. The list of changes still says that there was something."""
+        if "text" not in fields:
+            for a in assets:
+                a["comment"] = ""
+        if "user" not in fields:
+            for a in assets:
+                a.update(name=a["host"], label="", user="", login="")
+            self.links.db.write(("DELETE FROM fact WHERE field = 'user' AND source = 'glpi'", ()), ("DELETE FROM ignored WHERE field = 'user'", ()),
+                                ("UPDATE enrich SET before = '', after = '', fact = NULL, undone_by = CASE WHEN undone IS NULL THEN 'NetMedic' ELSE undone_by END, undone = coalesce(undone, ?) WHERE field = 'user'", (now,)))
+
+    # --- what was read
+
+    def assets(self):
+        """{ref: asset} as the last synchronization read them."""
+        return {r["ref"]: unify.stored_json(r["data"]) for r in self.links.db.all("SELECT ref, data FROM remote WHERE service = 'glpi' AND kind = 'record'")} if self.links.used() else {}
+
+    def link(self, ref):
+        """The page of an asset in GLPI."""
+        kind, _, n = ref.partition(":")
+        return "%s/front/%s.form.php?id=%s" % (self.set["url"], kind.lower(), n) if kind in glpi_api.ONE and n.isdigit() and self.set["url"] else ""
+
+    def things(self):
+        """For choosing an asset. The name of a person is not in there."""
+        return [{"ref": a["ref"], "name": a["host"], "address": next((ip for n in a["nics"] for ip in n["ips"]), "")} for a in self.assets().values()]
+
+    def route(self, c, what, key):
+        if c.method == "POST" and what == "connect" and not key:
+            body = c.body(200000)
+            if not isinstance(body, dict) or set(body) != {"settings", "origin"} or not isinstance(body["origin"], str):
+                raise UserError("bad request")
+            where = str((body["settings"] if isinstance(body["settings"], dict) else {}).get("address") or "").strip().rstrip("/")
+            if where and body["origin"].lower() != where.lower():
+                raise UserError("open NetMedic at %s and press Connect to GLPI there; GLPI sends your browser back to that address" % where[:200])
+            go, cookie = self.begin(body["settings"], c.handler.session_token(), c.who["name"])
+            c.handler.send_json({"go": go}, (("Set-Cookie", c.handler.short_cookie(glpi_oauth.COOKIE, cookie, glpi_oauth.CALLBACK, glpi_oauth.MINUTES * 60)),))
+            return None
+        if c.method == "POST" and what == "disconnect" and not key:
+            c.body()
+            self.disconnect(c.who["name"])
+            return dict(self.view(), now=c.now)
+        return MISSING
+
+    def clean_up(self, db, s, now, born):
+        old = min(now - s["monitor_days"] * 86400, now - 730 * 86400)
+        db.write(("DELETE FROM enrich WHERE time < ?", (old,)))
+        if born:
+            for table in ("fact", "ignored"):
+                db.write(*[("DELETE FROM %s WHERE device = ? AND born = ?" % table, (r["device"], r["born"])) for r in db.all("SELECT DISTINCT device, born FROM " + table) if born.get(r["device"]) != r["born"]])

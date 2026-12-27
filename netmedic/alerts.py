@@ -298,6 +298,7 @@ class Alerts:
     def __init__(self, data):
         self.path, self.lock, self.wake, self.store, self.stopping = os.path.join(data, "alerts.json"), threading.RLock(), threading.Event(), None, False
         self.email, self.webhook, self.windows, self.link, self.details = dict(EMAIL), dict(WEBHOOK), [], "", False
+        self.letterhead = lambda: None                     # what reports carry of the organization; set by the program around it
         self.waiting, self.damaged = {}, False             # waiting: {(incident, event): since when it could be sent}
         try:
             with open(self.path, encoding="utf-8") as f:

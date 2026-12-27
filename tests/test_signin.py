@@ -63,6 +63,21 @@ class People(Helpers):
         self.ok("DELETE", "/api/access/roles/" + d["id"])
         self.refused("POST", "/api/accounts", {"name": "Hanna", "role": d["id"], "password": "a long secret"})
 
+    def test_the_version_before_can_still_read_an_own_role_with_newer_permissions(self):
+        d = self.ok("POST", "/api/access/roles", {"name": "Displays", "can": ["incidents", "wallboards", "status page"]})
+        self.addCleanup(self.call, "DELETE", "/api/access/roles/" + d["id"], None, self.cookie)
+        with open(os.path.join(self.dir, "access.json"), encoding="utf-8") as f:
+            stored = json.load(f)
+        self.assertEqual([r["can"] for r in stored["roles"] if r["id"] == d["id"]], [["incidents"]], "1.7.1 refuses the whole file if it finds a permission that it does not know")
+        self.assertEqual(stored["more"], {d["id"]: ["wallboards", "status page"]})
+        again = access.Access.parse(stored)["roles"][d["id"]]["can"]
+        self.assertEqual(sorted(again), ["incidents", "status page", "wallboards"])
+        del stored["more"]                                 # 1.7.1 has saved something meanwhile: the role has less, never more
+        self.assertEqual(access.Access.parse(stored)["roles"][d["id"]]["can"], ["incidents"])
+        for wrong in ({d["id"]: "wallboards"}, {d["id"]: ["accounts"]}, {d["id"]: ["fly"]}):
+            with self.assertRaises((ValueError, UserError)):
+                access.Access.parse(dict(stored, more=wrong))
+
     def test_a_blocked_or_ended_account_is_out_at_once(self):
         self.add("Bela")
         bela = self.enter("Bela")
@@ -496,10 +511,10 @@ class SingleSignOn(unittest.TestCase):
 
     def test_off_until_it_is_turned_on(self):
         self.assertEqual([self.get(p)[0].status for p in ("/sso/start", "/sso/answer?code=x&state=y")], [404, 403])
-        self.assertEqual(json.loads(self.get("/api/session")[1]), {"accounts": False, "sso": ""})
+        self.assertEqual({k: v for k, v in json.loads(self.get("/api/session")[1]).items() if k != "brand"}, {"accounts": False, "sso": ""})
         self.assertEqual(self.asked, [])
         self.app.access.save_sso(self.config)
-        self.assertEqual(json.loads(self.get("/api/session")[1]), {"accounts": False, "sso": "your company account"})
+        self.assertEqual({k: v for k, v in json.loads(self.get("/api/session")[1]).items() if k != "brand"}, {"accounts": False, "sso": "your company account"})
 
     def test_in_and_out(self):
         self.app.access.save_sso(self.config)

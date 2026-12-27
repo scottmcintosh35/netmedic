@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Every page in a real browser: what people click on, five screen widths in both modes, and nothing loaded from outside.
-//   node tests/browser.mjs [--links] [WORD in the test name, or !WORD that is not in it]
+// Every page in a real browser: what people click on, six screen widths in all three modes, both themes, and nothing loaded from outside.
+//   node tests/browser.mjs [--links | --look] [WORD in the test name, or !WORD that is not in it]
 // --links: the pages of Zabbix, NetBox, Zoho Desk, SNMP and traps instead, against simulated ones (browser_links.mjs).
+// --look: dashboards, wallboards, the network map, the page of a device and the status page (browser_look.mjs), with the same simulated systems.
 // Needs Node 22 and Chrome, Chromium or Edge; no packages. It starts a NetMedic of its own with made-up history on this
 // computer. NETMEDIC_URL uses a running one instead (password in NETMEDIC_PASSWORD), CHROME another browser, and
 // SCREENSHOTS a folder for pictures of the pages, and PART=2/3 runs only the second third of the tests. NETMEDIC_SIM is the folder of the data of a running one with --links.
@@ -13,15 +14,16 @@ import {createServer} from "node:http";
 import {tmpdir} from "node:os";
 import {dirname, join} from "node:path";
 import {fileURLToPath} from "node:url";
+import {SEE} from "./browser_see.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url))), PASSWORD = process.env.NETMEDIC_PASSWORD || "local-test-only", SAM = "local-test-sam-1", sleep = ms => new Promise(r => setTimeout(r, ms));
-const WIDTHS = [375, 768, 1024, 1366, 1920], own = !process.env.NETMEDIC_URL, port = 8700 + process.pid % 90, URL_ = process.env.NETMEDIC_URL || `http://127.0.0.1:${port}`, work = mkdtempSync(join(tmpdir(), "netmedic-browser-"));
+const WIDTHS = [375, 768, 1024, 1366, 1920, 2560], own = !process.env.NETMEDIC_URL, port = 8700 + process.pid % 90, URL_ = process.env.NETMEDIC_URL || `http://127.0.0.1:${port}`, work = mkdtempSync(join(tmpdir(), "netmedic-browser-"));
 const found = [process.env.CHROME, "google-chrome", "chromium", "chromium-browser", "/usr/bin/google-chrome", "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
   .filter(Boolean).find(p => /[\\/]/.test(p) ? existsSync(p) : spawnSync("sh", ["-c", "command -v " + p]).status === 0);
 if (!found) { console.error("no Chrome, Chromium or Edge was found; set CHROME to its path"); process.exit(2); }
 
 // --- the server and the browser -----------------------------------------------------------------------------
-const linked = process.argv[2] === "--links", data = process.env.NETMEDIC_SIM || join(work, "data");
+const linked = ["--links", "--look"].includes(process.argv[2]), data = process.env.NETMEDIC_SIM || join(work, "data");
 let server, others, received = [];
 const hook = createServer((q, r) => { let b = ""; q.on("data", x => { b += x; }); q.on("end", () => { received.push(b); r.end(); }); });
 if (own) {
@@ -39,7 +41,7 @@ const debug = await new Promise((resolve, reject) => { let text = ""; browser.st
 const finish = async code => { for (const x of [server, others]) if (x) x.kill(); browser.kill(); hook.close(); await sleep(400); try { rmSync(work, {recursive: true, force: true, maxRetries: 5}); } catch { /* the browser still holds a file */ } process.exit(code); };
 
 /** A window of its own, with its own cookies. */
-async function open({width = 1366, height = 900, dark = false, session = true} = {}) {
+async function open({width = 1366, height = 900, dark = false, session = true, script = ""} = {}) {
   const made = await (await fetch(debug + "/json/version")).json(), root = new WebSocket(made.webSocketDebuggerUrl);
   await new Promise(r => { root.onopen = r; });
   let n = 0;
@@ -66,7 +68,7 @@ async function open({width = 1366, height = 900, dark = false, session = true} =
     async until(expression, what = expression, seconds = 15) {
       let last = "";
       for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(80)) try { if (await page.js(`return !!(${expression})`)) return; last = ""; } catch (e) { last = ` Last error: ${e.message}`; }
-      throw new Error(`waited ${seconds} s for ${what}.${last} The page says: ${(await page.js('return document.body.innerText')).slice(0, 500)}`);
+      throw new Error(`waited ${seconds} s for ${what}.${last} ${errors.length ? " Script errors: " + errors.slice(0, 2).join(" | ") : ""} The page ${await page.js('const m = $("#main"); return location.hash + " says: " + (m && m.innerText.trim() || document.body.innerText).slice(0, 700)')}`);
     },
     go: async hash => { await page.js(`location.hash = ${JSON.stringify("#/" + hash)}; await wait(60)`); },
     /** Click like a person: with the mouse, in the middle of the element. */
@@ -82,6 +84,7 @@ async function open({width = 1366, height = 900, dark = false, session = true} =
     async signIn(name, password) { if (name) await page.fill("#name", name); await page.fill("#password", password); await page.click("#login button"); await page.until('!$("#shell").hidden', "the page after signing in"); },
     async shot(name) { if (!process.env.SCREENSHOTS) return; mkdirSync(process.env.SCREENSHOTS, {recursive: true}); const {data} = await cmd("Page.captureScreenshot", {format: "png", captureBeyondViewport: true}); writeFileSync(join(process.env.SCREENSHOTS, name + ".png"), Buffer.from(data, "base64")); },
     close: () => { root.close(); }};
+  if (script) await cmd("Page.addScriptToEvaluateOnNewDocument", {source: script});
   if (process.env.SLOW) await cmd("Network.emulateNetworkConditions", {offline: false, latency: Number(process.env.SLOW), downloadThroughput: -1, uploadThroughput: -1});          // every answer takes this many milliseconds longer: finds tests that only pass on a fast computer
   await cmd("Page.navigate", {url: URL_ + "/"});
   await page.until('$("#login") && (!$("#login").hidden || !$("#shell").hidden)', "the sign-in page");
@@ -100,12 +103,12 @@ for (const e of $$("#main .error")) if (e.textContent) bad.push("error: " + e.te
 for (const e of $$("#top *, #main *")) {
   if (!e.getClientRects().length || e.closest(".scroll, .offscreen, svg") || e.id === "skip") continue;
   const r = e.getBoundingClientRect(), name = e.tagName + "." + (e.className.baseVal ?? e.className) + " " + (e.textContent || "").trim().slice(0, 40), css = getComputedStyle(e);
-  if (r.width && (r.right > W + 1 || r.left < -1)) bad.push("outside the window: " + name);
-  if (e.scrollWidth > e.clientWidth + 1 && css.overflowX !== "visible" && e.clientWidth && !["INPUT", "SELECT", "TEXTAREA"].includes(e.tagName) && e.id !== "host") bad.push("cut off: " + name);
+  if (r.width && (r.right > W + 1 || r.left < -1)) bad.push("outside the window: " + name + " (" + Math.round(r.left) + " to " + Math.round(r.right) + ", in " + (e.parentElement.className || e.parentElement.tagName) + ")");
+  if (e.scrollWidth > e.clientWidth + 1 && css.overflowX !== "visible" && e.clientWidth && !["INPUT", "SELECT", "TEXTAREA"].includes(e.tagName) && e.id !== "host" && !(css.textOverflow === "ellipsis" && e.title === e.textContent)) bad.push("cut off: " + name);
   if (e.matches("button, a.button, input:not([type=radio]):not([type=checkbox]), select") && (r.height < 24 || r.width < 24)) bad.push("too small to touch: " + name);
   if (e.matches("button, a, input, select, textarea") && !e.closest("label") && !(e.getAttribute("aria-label") || e.textContent.trim() || (e.labels && e.labels.length) || e.title) && e.type !== "file") bad.push("no name for screen readers: " + name);
 }
-for (const e of $$("#main svg text")) { const r = e.getBoundingClientRect(); if (r.width && (r.right > W + 1 || r.left < -1)) bad.push("label outside the window: " + e.textContent); }
+for (const e of $$("#main svg:not(.mapsvg) text")) { const r = e.getBoundingClientRect(); if (r.width && (r.right > W + 1 || r.left < -1)) bad.push("label outside the window: " + e.textContent); }
 const k = $$("#top > *").filter(e => e.getClientRects().length).map(e => e.getBoundingClientRect());
 for (let i = 1; i < k.length; i++) if (k[i].left < k[i - 1].right - 1 && k[i].top < k[i - 1].bottom - 1) bad.push("the header overlaps");
 const ids = $$("[id]").map(e => e.id), twice = ids.filter((x, i) => ids.indexOf(x) !== i); if (twice.length) bad.push("the same id twice: " + twice.slice(0, 3)); return bad.slice(0, 6);`;
@@ -113,15 +116,15 @@ const ids = $$("[id]").map(e => e.id), twice = ids.filter((x, i) => ids.indexOf(
 /** Let something happen in the simulated systems. */
 const sim = async (...lines) => { const file = join(data, "sim-commands"); writeFileSync(file + ".new", lines.join("\n")); renameSync(file + ".new", file); for (let i = 0; existsSync(file); i++) { if (i > 80) throw new Error("the simulated systems do not answer"); await sleep(100); } };
 let jobs = [], worst = "";
-const links = linked && await import("./browser_links.mjs"), TESTS = {
+const links = linked && await import(process.argv[2] === "--look" ? "./browser_look.mjs" : "./browser_links.mjs"), TESTS = {
   async "a wrong password is refused, the right one opens Home"() {
     const p = await open({session: false});
     await p.fill("#password", "not the password"); await p.click("#login button");
     await p.until('$("#login-error").textContent.length > 5', "an error");
     must(await p.js('return $("#shell").hidden'), "the page opened with a wrong password");
     await p.signIn(null, PASSWORD); await p.until('$(".problemcard") && $(".problemcard").getClientRects().length', "the problem cards");
-    has(await p.text(), "What problem are you experiencing?", "Status of each part");
-    await p.click("#logout"); await p.until('!$("#login").hidden', "the sign-in page again");
+    has(await p.text(), "How can we help you today?", "Status of each part");
+    await p.click("#account-button"); await p.click("#logout"); await p.until('!$("#login").hidden', "the sign-in page again");
     return p;
   },
   async "a guided test from the first click to the report"() {
@@ -135,6 +138,14 @@ const links = linked && await import("./browser_links.mjs"), TESTS = {
     await p.click("a, button", "Report"); await p.until('$(".paper h2")', "the report"); has(await p.text(".paper"), "Overall result");
     return p;
   },
+  async "a step that was not tested says so"() {
+    const p = await open(); await p.js('localStorage.setItem("mode", "advanced")'); await p.cmd("Page.reload"); await sleep(800); await p.go("run/doctor"); await p.until('$("#f-name")', "the form");
+    await p.js('const e = $("#f-name"); e.value = "name-that-does-not-exist.example"; e.dispatchEvent(new Event("input", {bubbles: true})); $$("#main form button").find(b => b.textContent.trim() === "Run").click()');
+    await p.until('location.hash.startsWith("#/job/") && / took /.test($("#main .pagehead").innerText)', "the end of the run", 90); await p.until('$(".item.skip")', "a step that was left out");          // the page of the tool has an example with such a step as well
+    const [text, place, before] = await p.js('const e = $(".item.skip"), r = e.getBoundingClientRect(), b = e.previousElementSibling.getBoundingClientRect(); return [e.innerText, [r.left, r.top + scrollY, r.width], [b.left, b.bottom + scrollY]]');
+    has(text, "skipped, because"); must(place[2] > 100 && place[0] >= before[0] - 1 && place[1] >= before[1] - 1, "the line is not below the one before it: " + JSON.stringify([place, before]));
+    return p;
+  },
   async "monitoring: from turning it on to a graph"() {
     const p = await open(), values = (await post(p, "/api/settings", {monitor: false})).data;
     must(values.values, "the settings could not be changed");
@@ -142,7 +153,7 @@ const links = linked && await import("./browser_links.mjs"), TESTS = {
     await p.click("button", "Turn on monitoring"); await p.until('$(".summary .dim") && $(".summary").innerText.includes("Tested every")', "monitoring");
     has(await p.text(), "When it worked, and when it did not", "Company Email", "Interruptions and slow periods");
     for (const [label, key] of [["1 hour", "1h"], ["7 days", "7d"], ["30 days", "30d"], ["90 days", "90d"], ["24 hours", "24h"]]) {
-      await p.click(".segments button", label); await p.until(`$('.segments [aria-pressed="true"]').textContent === "${label}" && location.hash.includes("${key}")`, label);
+      await p.click("#main .segments button", label); await p.until(`$('#main .segments [aria-pressed="true"]').textContent === "${label}" && location.hash.includes("${key}")`, label);
     }
     must(await p.js('return $$(".watchrow:not(.axis) svg").length') >= 6, "a timeline is missing");
     const at = await p.js('const e = $(".t-down"); e.scrollIntoView({block: "center"}); await wait(50); const r = e.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}');
@@ -226,7 +237,7 @@ const links = linked && await import("./browser_links.mjs"), TESTS = {
     await p.js('const t = new DataTransfer(), e = $("#d-file"); t.items.add(new File(["name;category;address;location\\nTest scanner;printer;192.0.2.200;Archive\\nTest kiosk;workstation;127.0.0.1;Entrance\\n"], "list.csv", {type: "text/csv"})); e.files = t.files; e.dispatchEvent(new Event("change", {bubbles: true}))');
     await p.until('$$("#main button").some(b => b.textContent.includes("Import now"))', "what the import would do"); await p.shot("devices-import"); await p.click("button", "Import now"); await p.until('$$("#main tbody a").some(a => a.textContent === "Test scanner")', "the imported device");
     const csv = await p.js('return await (await fetch("/api/devices/export")).text()'); has(csv, "Test scanner", "Entrance");
-    for (const name of ["Test scanner", "Test kiosk"]) { await p.go("devices"); await p.click("#main tbody a", name); await p.until(`$("#main h1").textContent === "${name}"`, name); await p.click("#main button", "Delete"); await p.click("#main button.danger", ""); await p.until('$$("#main tbody tr").length > 5', "the list again"); }
+    for (const name of ["Test scanner", "Test kiosk"]) { await p.go("devices"); await p.click("#main tbody a", name); await p.until(`$("#main h1").textContent === "${name}"`, name); await p.click(`[aria-label="More about ${name}"]`); await p.click("#main button", "Delete this device"); await p.click("#main button.danger", "Delete it with its history?"); await p.until('$$("#main tbody tr").length > 5', "the list again"); }
     must(!(await p.text()).includes("Test scanner"), "the device is still there"); return p;
   },
   async "locations: added, compared, and removed"() {
@@ -267,7 +278,7 @@ const links = linked && await import("./browser_links.mjs"), TESTS = {
     const p = await open(); await p.go("settings/backup"); await p.until('$("#b-password")', "the page"); await p.click("button", "Make a backup now"); await p.until('$$("#main tbody tr").length === 1', "the backup");
     const link = await p.js('const r = await fetch($("#main tbody a").getAttribute("href")); return [r.status, r.headers.get("Content-Type"), (await r.arrayBuffer()).byteLength]'); must(link[0] === 200 && link[2] > 1000, "the download: " + link);
     await post(p, "/api/settings", {site_name: "Changed name"}); await p.click("#main tbody button", "Check and restore"); await p.until('$(".restorelist")', "what would change"); has(await p.text(".restorelist"), "Name of this installation", "Main office"); await p.shot("restore");
-    await p.js('$$(".restorelist > li").forEach(l => { const e = l.querySelector("input"); if (e.checked && !l.innerText.startsWith("Settings")) e.click(); })'); await p.click("button", "Restore the chosen parts"); await p.click("button", "Restore now?"); await p.until('$("#main").innerText.includes("The backup was restored")', "the end of it", 30);
+    has(await p.text("#main"), "network map and the status page"); await p.js('$$(".restorelist > li").forEach(l => { const e = l.querySelector("input"); if (e.checked && !l.innerText.startsWith("Settings")) e.click(); })'); await p.click("button", "Restore the chosen parts"); await p.click("button", "Restore now?"); await p.until('$("#main").innerText.includes("The backup was restored")', "the end of it", 30);
     must((await p.js('return (await (await fetch("/api/settings")).json()).values.site_name')) === "Main office", "the name was not restored"); await p.until('$$("#main tbody tr").length === 2', "the safety backup"); has(await p.text(), "Made before a restore");
     const names = await p.js('return (await (await fetch("/api/backup")).json()).files.map(f => f.name)'); for (const n of names) await post(p, "/api/backup/files/" + n, null, "DELETE"); return p;
   },
@@ -302,7 +313,7 @@ const links = linked && await import("./browser_links.mjs"), TESTS = {
     await p.js('document.activeElement.blur(); $("#skip").focus()'); await key("Enter", 13, "\r"); must(await p.js('return document.activeElement.id === "main"'), "the link to the content does not work");
     await p.js('$("#menu").focus()'); await key("Enter", 13, "\r"); must(await p.js('return $("#side").classList.contains("open") && $("#side").contains(document.activeElement)'), "the menu does not open with the keyboard");
     await key("Escape", 27); must(await p.js('return !$("#side").classList.contains("open") && document.activeElement.id === "menu"'), "Escape does not close the menu");
-    await p.go("monitor"); await p.until('$(".segments button")', "the periods"); await p.js('$$(".segments button")[2].focus()'); await key("Enter", 13, "\r"); await p.until('$(".segments [aria-pressed=true]").textContent === "7 days"', "7 days"); await sleep(300);
+    await p.go("monitor"); await p.until('$("#main .segments button")', "the periods"); await p.js('$$("#main .segments button")[2].focus()'); await key("Enter", 13, "\r"); await p.until('$("#main .segments [aria-pressed=true]").textContent === "7 days"', "7 days"); await sleep(300);
     must(await p.js('return document.activeElement.textContent === "7 days"'), "the focus was lost when the period changed");
     return p;
   },
@@ -326,10 +337,10 @@ Object.assign(TESTS, {
     const secret = await p.js('return $("#main .key").textContent.replace(/ /g, "")');
     await p.fill("#s-code", await code(secret)); await p.click("#main button", "Turn it on"); await p.until('$$("#main .codes li").length === 10', "ten recovery codes"); const codes = await p.js('return $$("#main .codes li").map(e => e.textContent)'); await p.shot("access-codes");
     await p.click("#main button", "I have kept them"); await p.until('$("#main").innerText.includes("10 recovery codes left")', "the second step is on");
-    await p.js('$("#side-logout").click()'); await p.until('!$("#login").hidden', "the sign-in page"); await p.fill("#name", name); await p.fill("#password", "four words in a row"); await p.click("#login button.primary");
+    await p.click("#account-button"); await p.click("#logout"); await p.until('!$("#login").hidden', "the sign-in page"); await p.fill("#name", name); await p.fill("#password", "four words in a row"); await p.click("#login button.primary");
     await p.until('!$("#second").hidden', "the second step"); await p.shot("access-login-second"); await p.fill("#code", "000000"); await p.click("#second button.primary"); await p.until('$("#second-error").textContent', "a wrong number is refused");
     await p.fill("#code", await code(secret, 1)); await p.click("#second button.primary"); await p.until('!$("#shell").hidden', "signed in with the app");
-    await p.js('$("#side-logout").click()'); await p.until('!$("#login").hidden', "the sign-in page"); await p.fill("#name", name); await p.fill("#password", "four words in a row"); await p.click("#login button.primary"); await p.until('!$("#second").hidden', "the second step");
+    await p.click("#account-button"); await p.click("#logout"); await p.until('!$("#login").hidden', "the sign-in page"); await p.fill("#name", name); await p.fill("#password", "four words in a row"); await p.click("#login button.primary"); await p.until('!$("#second").hidden', "the second step");
     await p.click("#recovery"); await p.fill("#code", codes[0]); await p.click("#second button.primary"); await p.until('!$("#shell").hidden', "signed in with a recovery code");
     await admin.go("settings/accounts?show=sessions"); await admin.until(`$("#main table") && $("#main table").innerText.includes(${JSON.stringify(name)})`, "the session"); await admin.shot("access-sessions");
     await admin.go("settings/accounts"); const row = `$$("#main tbody tr").find(r => r.innerText.includes(${JSON.stringify(name)}))`; await admin.until(row, "the account"); await admin.js(`const b = [...${row}.querySelectorAll("button")].find(b => b.textContent === "Remove second step"); b.click(); await wait(100); b.click()`);
@@ -357,22 +368,22 @@ Object.assign(TESTS, {
     const p = await open(), site = await p.js('const r = await fetch("/api/sites", {method: "POST", headers: {"X-Netmedic": "1"}, body: JSON.stringify({name: "Far away", address: "http://127.0.0.1:1/"})}); const d = await r.json(); return d.id || JSON.stringify(d).slice(0, 300)'); must(Number(site) > 0, "the location was not made: " + site);
     await post(p, "/api/accounts", {name: "Bert", role: "technician", password: "local-test-bert-1", sites: [site]});
     const b = await open({session: false}); await b.until('!$("#name-field").hidden', "the field for the name"); await b.signIn("Bert", "local-test-bert-1"); await b.until('location.hash === "#/sites" && $("#main .sitecard")', "the locations"); has(await b.text(), "Far away");
-    must(!/Main office|Berlin|Lisbon|Vienna/.test(await b.text("body")), "the location that this account may not see is shown"); must((await b.text("#nav")).trim().split(/\s*\n\s*/).join() === "Locations,Incidents,Calendar,Help", "the menu shows more: " + await b.text("#nav"));
+    must(!/Main office|Berlin|Lisbon|Vienna/.test(await b.text("body")), "the location that this account may not see is shown"); must((await b.js('return $$("#nav a").map(a => a.textContent).join()')) === "Locations,Incidents,Calendar,Reports,Dashboards,Help,Settings", "the menu shows more: " + await b.text("#nav"));
     for (const x of ["monitor", "solve", "runs", "devices", ""]) { await b.go(x || "tools"); await b.until('location.hash === "#/sites"', "back to the locations from " + x); }
-    for (const x of ["incidents", "calendar", "notices", "settings", "help"]) { await b.go(x); await sleep(500); const bad = await b.js(LAYOUT); must(!bad.length, x + ": " + bad.join(" | ")); await b.shot("access-elsewhere-" + x); }
+    for (const x of ["incidents", "calendar", "notices", "reports", "reports/monthly", "reports/daily", "reports/location", "settings", "help"]) { await b.go(x); await sleep(500); must(!/Main office|Berlin|Lisbon|Vienna/.test(await b.text("#main")), x + " shows a location that this account may not see"); const bad = await b.js(LAYOUT); must(!bad.length, x + ": " + bad.join(" | ")); await b.shot("access-elsewhere-" + x.replace("/", "-")); }
     must(!b.errors.length, "script errors: " + b.errors.slice(0, 3).join(" | ")); b.close();
     await p.js('for (const x of ["accounts/Bert", "sites/" + ' + site + ']) await fetch("/api/" + x, {method: "DELETE", headers: {"X-Netmedic": "1"}})'); return p;
   },
 });
 const PAGES = ["", "solve", "solve/website", "solve/printer", "solve/drops", "solve/report", "monitor?period=24h", "monitor?period=90d", "health/month-now", "changes", "runs", "help", "help?q=dns", "settings", "settings/server", "settings/monitoring", "settings/alerts", "settings/services", "settings/accounts", "settings/accounts?show=roles", "settings/accounts?show=directory", "settings/accounts?show=sso", "settings/accounts?show=rules", "settings/accounts?show=sessions", "settings/accounts?show=log", "settings/backup", "settings/system", "incidents", "incidents/3", "notices", "warnings", "calendar", "calendar?day=worst", "devices", "devices/2", "sites", ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => "setup/" + n), "tools", "run/ping", "run/mtu", "files"];
-if (linked) { for (const x of Object.keys(TESTS)) delete TESTS[x]; Object.assign(TESTS, links.default({open, post, must, has, sleep, sim})); }
-for (const [n, width] of WIDTHS.entries()) for (const mode of ["simple", "advanced"]) TESTS[`every page at ${width} pixels, ${mode}${n % 2 ? ", dark" : ""}`] = async () => {
+if (linked) { for (const x of Object.keys(TESTS)) delete TESTS[x]; Object.assign(TESTS, links.default({open, post, must, has, sleep, sim})); if (process.argv[2] === "--look") Object.assign(TESTS, (await import("./browser_boards.mjs")).default({open, post, must, has, sleep, sim})); }
+for (const [n, width] of WIDTHS.entries()) for (const mode of ["simple", "technician", "advanced"]) TESTS[`every page at ${width} pixels, ${mode}${n % 2 ? ", dark" : ""}`] = async () => {
   const p = await open({width, dark: n % 2 === 1}), bad = [];
   await p.js(`localStorage.setItem("mode", "${mode}")`); await p.cmd("Page.reload"); await p.until('$("#shell") && !$("#shell").hidden', "the page");
   for (const page of linked ? await links.pages(p) : [...PAGES, ...jobs.flatMap(j => ["job/" + j]), "report/" + jobs[0]]) {
     if (mode === "simple" && /^(tools|run|files)/.test(page)) continue;
-    await p.go(page.replace("worst", worst)); await p.until('!$("#main").innerText.includes("Loading…") && !$("#main .i-running") && $("#main").innerText.length > 40', page, 25); await sleep(150);
-    for (const x of await p.js(LAYOUT)) bad.push(`${page || "home"}: ${x}`);
+    await p.go(page.replace("worst", worst)); await p.until('!$("#main").innerText.includes("Loading…") && !$$("#main .i-running").some(e => !e.closest("details:not([open])")) && $("#main").innerText.length > 40', page, 25); await sleep(150);
+    for (const x of [...await p.js(LAYOUT), ...await p.js(SEE)]) bad.push(`${page || "home"}: ${x}`);
     if ([375, 1366].includes(width)) await p.shot(`${width}-${mode}-${page.replace(/\W+/g, "-") || "home"}`);
   }
   must(!bad.length, bad.join("\n    "));
@@ -399,7 +410,7 @@ try {
   }
   const wide = names.filter(n => n.startsWith("every page")), flows = names.filter(n => !n.startsWith("every page"));
   for (const n of flows) await run(n);                        // one after the other: they change the settings
-  for (let i = 0; i < wide.length; i += 5) await Promise.all(wide.slice(i, i + 5).map(run));
+  for (let i = 0; i < wide.length; i += 6) await Promise.all(wide.slice(i, i + 6).map(run));
 } catch (e) { failed.push("starting"); console.log("FAIL  " + e.message); }
 console.log(`\n${passed.length} passed, ${failed.length} failed, ${names.length - passed.length - failed.filter(n => names.includes(n)).length} not run in ${((Date.now() - start) / 1000).toFixed(0)} s`);
 await finish(failed.length ? 1 : 0);

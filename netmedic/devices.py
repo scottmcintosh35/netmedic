@@ -20,7 +20,7 @@ from .settings import host_name
 CATEGORIES = [("server", "Server"), ("workstation", "Workstation"), ("laptop", "Laptop"), ("printer", "Printer"), ("switch", "Switch"), ("router", "Router or firewall"), ("access_point", "Access point"), ("phone", "Phone"),
               ("ups", "UPS"), ("storage", "Storage"), ("camera", "Camera"), ("other", "Other")]
 FIELDS = ("name", "text", "category", "address", "mac", "location", "department", "notes", "important", "tell", "schedule")
-MAX_DEVICES, MAX_SCAN, FORGET = 2000, 4096, 30 * 86400     # devices found by a scan that nobody named are forgotten after 30 days
+MAX_DEVICES, MAX_SCAN, FORGET = 5000, 4096, 30 * 86400     # devices found by a scan that nobody named are forgotten after 30 days
 COLUMNS = ["name", "description", "category", "address", "mac", "location", "department", "important", "messages", "expected days", "expected from", "expected to", "notes"]
 # Other programs call the columns differently. The first word is ours.
 SYNONYMS = {"description": "text", "comments": "notes", "role": "category", "type": "category", "device role": "category", "ip address": "address", "ip": "address", "primary ip": "address", "host": "address", "hostname": "address", "mac address": "mac",
@@ -353,11 +353,40 @@ def show(d, monitor, s, now):
     return dict({k: d[k] for k in ("id", "name", "text", "category", "address", "mac", "ip", "location", "department", "notes", "state", "source", "created", "first", "last")}, important=bool(d["important"]), tell=bool(d["tell"]), schedule=schedule_of(d), status=st, status_text=words, vendor=kernel.vendor(d["mac"]))
 
 
+def scan_state(monitor, s, may_scan):
+    job = monitor.devices
+    return {"networks": s["device_networks"], "every": s["device_scan"], "running": "scan" in job.busy, "last": job.last_scan, "error": job.error, "allowed": may_scan}
+
+
 def view(monitor, s, now, may_scan):
-    store, job = monitor.store, monitor.devices
+    store = monitor.store
     rows = [show(d, monitor, s, now) for d in store.all("SELECT * FROM device ORDER BY name COLLATE NOCASE, id")]
-    return {"now": now, "watching": monitor.on, "devices": rows, "categories": CATEGORIES, "columns": COLUMNS,
-            "scan": {"networks": s["device_networks"], "every": s["device_scan"], "running": "scan" in job.busy, "last": job.last_scan, "error": job.error, "allowed": may_scan}}
+    return {"now": now, "watching": monitor.on, "devices": rows, "categories": CATEGORIES, "columns": COLUMNS, "scan": scan_state(monitor, s, may_scan)}
+
+
+def narrow(out, get, most=100):
+    """One page of the list, narrowed by what somebody looks for. The numbers above it are about all devices. get: gives the values of the address."""
+    rows, kinds, show_ = out["devices"], dict(CATEGORIES), get("show")
+    if show_ not in ("", "new", "ignored") or get("status") not in ("", "important", "online", "offline", "resting", "unknown") or get("category") not in [""] + list(kinds):
+        raise UserError("bad request")
+    by = {k: [d for d in rows if d["state"] == k] for k in ("known", "new", "ignored")}
+    pool, words = by[show_ or "known"], get("q").lower().split()[:10]
+    text = lambda d: " ".join(str(x) for x in [d[k] or "" for k in ("name", "text", "address", "ip", "mac", "vendor", "location", "department", "notes")] + [kinds.get(d["category"], "")] + list((d.get("facts") or {}).values())).lower()          # noqa: E731
+    fit = [d for d in pool if (not get("category") or d["category"] == get("category")) and (not get("status") or (d["important"] if get("status") == "important" else d["status"] == get("status"))) and
+           (not get("location") or d["location"] == get("location")) and (not get("department") or d["department"] == get("department"))]
+    fit = [d for d in fit for t in [text(d)] if all(w in t for w in words)] if words else fit
+    pages = max(1, (len(fit) + most - 1) // most)
+    page = min(pages - 1, max(0, int(get("page")) if get("page").isdigit() and len(get("page")) < 7 else 0))
+    named = lambda f: sorted({d[f] for d in by["known"] if d[f]}, key=str.lower)          # noqa: E731
+    return dict(out, devices=fit[page * most:(page + 1) * most], fit=len(fit), pool=len(pool), page=page, pages=pages, locations=named("location"), departments=named("department"),
+                counts={"known": len(by["known"]), "new": len(by["new"]), "ignored": len(by["ignored"]), "online": sum(d["status"] == "online" for d in by["known"]), "offline": sum(d["status"] == "offline" for d in by["known"])})
+
+
+def brief(store):
+    """The names of all devices, for choosing one, and the places that were entered."""
+    rows = store.all("SELECT id, name, address, ip, state, location, department FROM device ORDER BY name COLLATE NOCASE, id")
+    named = lambda f: sorted({d[f] for d in rows if d[f]}, key=str.lower)          # noqa: E731
+    return {"devices": [{k: d[k] for k in ("id", "name", "address", "ip", "state")} for d in rows], "locations": named("location"), "departments": named("department")}
 
 
 def load(monitor, key, s, now):

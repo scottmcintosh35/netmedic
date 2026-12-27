@@ -32,6 +32,10 @@ def _line(data, key, limit, what, empty=True):
     return v.strip()
 
 
+# Permissions that 1.7.1 does not know. It would call the whole file damaged, so they are stored next to the roles, where it does not look.
+NEWER = {"people", "glpi", "share dashboards", "wallboards", "map", "status page", "branding"}
+
+
 def clean_role(data):
     if not isinstance(data, dict) or set(data) - {"id", "name", "text", "can"}:
         raise UserError("bad request")
@@ -105,7 +109,10 @@ class Access:
         for r in d.get("roles", []):
             if not permissions._OWN.match(r["id"]):
                 raise ValueError
-            roles[r["id"]] = clean_role({k: v for k, v in r.items() if k != "id"})
+            more = d.get("more", {}).get(r["id"], [])
+            if not isinstance(more, list) or not isinstance(r.get("can"), list):
+                raise ValueError
+            roles[r["id"]] = clean_role(dict({k: v for k, v in r.items() if k != "id"}, can=r["can"] + more))
         rules = clean_rules(d.get("rules", {}), RULES)
         blocked = d.get("blocked", [])
         if not isinstance(blocked, list) or any(not isinstance(b, str) for b in blocked):
@@ -115,7 +122,7 @@ class Access:
         return {"roles": roles, "rules": rules, "blocked": blocked[:MAX_BLOCKED], "directory": people, "sso": single}
 
     def dump(self):
-        out = {"roles": [dict(r, id=i) for i, r in self.roles.items()], "rules": {k: v for k, v in self.rules.items() if v != RULES[k]}, "blocked": self.blocked,
+        out = {"roles": [dict(r, id=i, can=[c for c in r["can"] if c not in NEWER]) for i, r in self.roles.items()], "more": {i: [c for c in r["can"] if c in NEWER] for i, r in self.roles.items() if NEWER & set(r["can"])}, "rules": {k: v for k, v in self.rules.items() if v != RULES[k]}, "blocked": self.blocked,
                "directory": {k: v for k, v in self.directory.items() if v != directory.EMPTY[k]}, "sso": {k: v for k, v in self.sso.items() if v != sso.EMPTY[k]}}
         return {k: v for k, v in out.items() if v}
 

@@ -13,7 +13,7 @@ from . import devices, profiles, workflows
 from .core import UserError
 from .settings import host_name
 
-HOW = {"mac": "same hardware address", "address": "same address", "name": "same name", "import": "imported", "manual": "chosen by hand"}
+HOW = {"mac": "same hardware address", "address": "same address", "name": "same name", "serial": "same serial number", "import": "imported", "manual": "chosen by hand"}
 EARLY = 900                                            # seconds by which one program may notice a problem before the other
 # What a role, a group or a template is called, and the category that it means here. The first that fits counts.
 KINDS = [("ups", r"\bups\b|uninterruptible|\bpdu\b"), ("printer", r"print|\bprn"), ("access_point", r"access.?point|\bwap\b|\baps?\b|wireless|wi-?fi|wlan"), ("switch", r"switch|\bsw\b"), ("router", r"router|firewall|gateway|\bfw\b|\bvpn\b|edge|\bwan\b"),
@@ -258,7 +258,9 @@ def cases_near(links, start, end):
     if not store:
         return []
     near = store.all("SELECT * FROM cases WHERE site = 0 AND start < ? AND ifnull(end, 9e15) > ? ORDER BY start DESC LIMIT 300", end + EARLY, start - EARLY)
-    keys = {c["id"]: keys_of(store, c) for c in near}
+    keys = {c["id"]: {c["root"]} for c in near}
+    for r in store.all("SELECT DISTINCT i.cid, t.key FROM incident i JOIN target t ON t.id = i.target WHERE i.cid IN (%s)" % ",".join(map(str, keys))) if near else ():
+        keys[r["cid"]].add(r["key"])
     whose = devices_of(links, set().union(*keys.values() or [set()]))
     return [(c, set().union(*[whose[k] for k in keys[c["id"]]])) for c in near]
 

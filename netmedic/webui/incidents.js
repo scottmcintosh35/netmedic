@@ -1,6 +1,7 @@
 // Incidents: an outage and everything that failed with it, what was done about it, and the history of all of them.
-import {$, advanced, api, button, can, confirmButton, duration, errorLine, h, monitorTabs, pager, plural, poll, queryText, redraw, say, state, statusIcon, table, upper, when} from "/api.js";
+import {$, advanced, api, button, can, confirmButton, duration, errorLine, h, linkButton, loading, monitorTabs, pager, plural, poll, queryText, redraw, say, state, statusIcon, table, upper, when} from "/api.js";
 import {aboutCase} from "/about.js";
+import {titled} from "/frame.js";
 import {icon} from "/icons.js";
 import {ticketBox} from "/tickets.js";
 
@@ -41,7 +42,7 @@ async function list(main, query) {
 }
 
 async function one(main, id) {
-  const error = errorLine(), head = h("div", {class: "pagehead"}, h("h1", null, "Incident " + id)), summary = h("section", {class: "panel verdictbox"}, h("p", {class: "dim"}, "Loading…")), affected = h("section", {class: "panel"}), notes = h("section", {class: "panel"}), earlier = h("section", {class: "panel"}), staff = can("incidents");
+  const error = errorLine(), head = h("div", {class: "pagehead"}, h("h1", null, "Incident " + id)), summary = h("section", {class: "panel verdictbox"}, loading()), affected = h("section", {class: "panel"}), notes = h("section", {class: "panel"}), earlier = h("section", {class: "panel"}), staff = can("incidents");
   const path = (format, more = "") => `/api/incidents/${encodeURIComponent(id)}?format=${format}${more}`, file = (text, format) => h("a", {class: "button", href: path(format, "&download=1")}, icon("download", 18), h("span", null, text)), print = h("div", {class: "row"}, h("a", {class: "button", target: "_blank", rel: "noopener", href: path("html", "&print=1")}, icon("print", 18), h("span", null, "Print or save as PDF")), file("Web page", "html"), file("Text file", "text"), file("JSON", "json"));
   main.append(h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/incidents"}, icon("back", 16), "All incidents")), head, error, summary);
   const send = async (body, method = "POST", more = "") => { error.textContent = ""; try { show(await api(`/api/incidents/${encodeURIComponent(id)}${more}`, method === "POST" ? {body} : {method})); return true; } catch (e) { error.textContent = e.message; return false; } };
@@ -52,12 +53,12 @@ async function one(main, id) {
   function show(d) {
     const now = JSON.stringify([d, 0]).replace(/"now":[\d.]+/, "") + Math.floor(d.now / 60);
     if (now === known) return;
-    known = now; document.title = d.title + " - NetMedic";
+    known = now; titled(d.title);
     redraw(head, h("h1", null, d.title), h("p", {class: "dim"}, `Incident ${d.id}`, d.site_name && ` · ${d.site_name}`));
     summary.className = "panel verdictbox " + (d.planned ? "" : d.state === "open" ? "problem" : "healthy");
     redraw(summary, h("div", {class: "row"}, stateBadge(d), d.repeat > 1 && !d.planned && h("a", {class: "badge attention", href: "#/incidents" + queryText({days: "30", q: d.name})}, statusIcon("attention", 16), `${d.repeat} times in 30 days`)), !d.end && h("p", null, d.meaning),
       h("dl", {class: "kv"}, [["Began", when(d.start)], ["Works again since", d.end ? when(d.end) + (d.cut ? " (nobody watched when it ended)" : "") : "Not yet"], [d.end ? "Lasted" : d.asof ? "Lasted at least" : "Lasts for", d.asof ? h("span", null, duration(Math.max(0, d.asof - d.start)), h("span", {class: "dim"}, ` (the location does not report; its last report is from ${when(d.asof)})`)) : duration((d.end || d.now) - d.start)], ["Location", d.site_name], ["Acknowledged", d.planned ? null : d.acked ? when(d.acked) + (d.acked_by ? " by " + d.acked_by : "") : "Nobody has yet"]].filter(r => r[1]).map(([k, v]) => [h("dt", null, k), h("dd", null, v)])),
-      h("div", {class: "row"}, staff && !d.acked && !d.planned && button("Acknowledge", "user", ev => { ev.currentTarget.disabled = true; send({acknowledge: true}); }, {class: "primary", title: "Tell the others that somebody takes care of it"}), !d.site && h("a", {class: "button", href: "#/monitor?period=" + (d.now - d.start < 86400 ? "24h" : d.now - d.start < 6 * 86400 ? "7d" : "30d")}, icon("pulse", 18), h("span", null, "See it on the time line")), !d.site && d.state === "open" && h("a", {class: "button", href: "#/changes"}, icon("compare", 18), h("span", null, "What changed?"))));
+      h("div", {class: "row"}, staff && !d.acked && !d.planned && button("Acknowledge", "user", ev => { ev.currentTarget.disabled = true; send({acknowledge: true}); }, {class: "primary", title: "Tell the others that somebody takes care of it"}), !d.site && h("a", {class: "button", href: "#/monitor?period=" + (d.now - d.start < 86400 ? "24h" : d.now - d.start < 6 * 86400 ? "7d" : "30d")}, icon("pulse", 18), h("span", null, "See it on the time line")), !d.site && d.state === "open" && h("a", {class: "button", href: "#/changes"}, icon("compare", 18), h("span", null, "What changed?")), d.state === "open" && !d.planned && can("status page") && linkButton("Post an announcement", "info", "#/status/edit?incident=" + d.id)));
     redraw(affected, h("h2", null, d.affected.length > 1 ? "What failed" : "The part that failed"), table(["Part", "Began", "Ended", "Lasted"], d.affected.map(p => [h("span", {class: "row nowrap start"}, statusIcon(p.kind === "slow" ? "attention" : "problem", 18), h("span", null, h("b", null, p.name), p.kind === "slow" && " (slow or losing data)", p.detail && advanced() && h("span", {class: "dim small"}, h("br"), upper(p.detail)))), when(p.start), p.end ? when(p.end) : h("b", null, "Still going on"), duration((p.end || d.now) - p.start)]), {label: "What failed"}),
       d.elsewhere.length ? [h("h3", null, "At the same time at other locations"), h("ul", {class: "plainlist"}, d.elsewhere.map(x => h("li", null, h("a", {href: "#/incidents/" + x.id}, x.site_name || "This location"), h("span", {class: "dim"}, ` ${x.name}, from ${when(x.start)}${x.end ? " to " + when(x.end) : " until now"}`)))), h("p", {class: "dim"}, "Look for a cause that these locations share, such as the provider.")] : null,
       d.reported.length ? [h("h3", null, "What the location recorded itself in this time"), h("ul", {class: "plainlist"}, d.reported.map(x => h("li", null, h("a", {href: "#/incidents/" + x.id}, x.name), h("span", {class: "dim"}, ` from ${when(x.start)}${x.end ? " to " + when(x.end) : " until now"}`))))] : null);
@@ -68,7 +69,7 @@ async function one(main, id) {
     }
     redraw(earlier, h("h2", null, "Earlier incidents of the same part"), h("ul", {class: "plainlist"}, d.earlier.map(x => h("li", null, h("a", {href: "#/incidents/" + x.id}, when(x.start)), h("span", {class: "dim"}, ` ${x.end ? duration(x.end - x.start) : "still going on"}`), x.resolution && h("p", {class: "pre"}, "Solution then: " + x.resolution)))));
     earlier.hidden = !d.earlier.length;
-    if (!affected.isConnected) { if (staff) notes.append(h("h2", null, "Notes and solution"), solution, noteList, noteForm, solveForm); summary.after(...[affected, aboutCase(id), d.planned ? null : ticketBox("case", id), staff && notes, earlier, h("section", {class: "panel"}, h("h2", null, "Report"), h("p", {class: "dim"}, "Everything on this page, ready to print or to send."), print)].filter(Boolean)); }
+    if (!affected.isConnected) { if (staff) notes.append(h("h2", null, "Notes and solution"), solution, noteList, noteForm, solveForm); summary.after(...[affected, aboutCase(id), d.planned ? null : ticketBox("case", id), staff && notes, earlier, h("section", {class: "panel"}, h("h2", null, "Report"), h("p", {class: "dim"}, "Everything on this page, ready to print or to send."), print, h("p", null, h("a", {href: "#/reports/incident?incident=" + encodeURIComponent(id)}, "Report with findings and recommended actions")))].filter(Boolean)); }
   }
   const stop = poll(async alive => { const d = await api("/api/incidents/" + encodeURIComponent(id)); if (alive()) show(d); }, 15000, e => { if (e.status !== 401) error.textContent = e.message; });
   state.leave = stop;

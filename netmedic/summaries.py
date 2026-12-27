@@ -42,7 +42,7 @@ def collect(store, kind, start, end, now):
     spans, found, means = {k: v for k, v in store.spans(start, last).items() if k in own}, [i for i in store.incidents(start, last) if i["target"] in own], store.averages(start, last)
     if not any(b > a for w, _ in spans.values() for a, b in w):
         return None
-    before = (start - (end - start), start)
+    before = (bounds(kind, start - 7200)[0] if kind in KINDS else start - (end - start), start)          # the calendar week or month before, which may be shorter
     old_spans, old_found, old_means = store.spans(*before), store.incidents(*before), store.averages(*before)
     days, day = [], start
     while day < last:
@@ -169,7 +169,7 @@ def make_due(store, alerts, now):
         notices.add(store, now, "report", "healthy", "The %s report is ready" % ("weekly" if kind == "week" else "monthly"), render(d)["sections"][1]["text"], link="#/health/" + key, tag="report:" + key)
         if s["alert_weekly" if kind == "week" else "alert_monthly"] and alerts.email["on"] and now - end < 3 * 86400:
             r = render(d)
-            body = json.dumps({"body": reports.as_text(r), "facts": [], "report": [r["id"] + ".html", reports.as_html(r)]})
+            body = json.dumps({"body": reports.as_text(r), "facts": [], "report": [r["id"] + ".html", reports.as_html(r, alerts.letterhead())]})
             store.write(("INSERT INTO message (created, channel, kind, title, body, next) VALUES (?, 'email', 'report', ?, ?, ?)", (now, "NetMedic: %s, %s" % (KINDS[kind].lower(), r["status_text"].lower()), body, now)))
             alerts.wake.set()
 

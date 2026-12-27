@@ -1,6 +1,7 @@
 // The problems of Zabbix: a list, one problem in plain words with what to do, and the settings page's import of hosts.
-import {ago, api, button, can, choose, duration, errorLine, h, monitorTabs, pager, plural, poll, queryText, redraw, say, solve, state, statusIcon, table, when} from "/api.js";
+import {ago, api, button, can, choose, duration, errorLine, h, loading, monitorTabs, pager, plural, poll, queryText, redraw, say, solve, state, statusIcon, table, when} from "/api.js";
 import {extend, stateLine} from "/connections.js";
+import {titled} from "/frame.js";
 import {icon} from "/icons.js";
 import {importTable, pairTable} from "/importer.js";
 import {ticketBox} from "/tickets.js";
@@ -41,7 +42,7 @@ function list(main, query) {
 }
 
 function one(main, id) {
-  const error = errorLine(), head = h("div", {class: "pagehead"}, h("h1", null, "Problem")), box = h("section", {class: "panel verdictbox"}, h("p", {class: "dim"}, "Loading…")), said = h("div"), text = h("textarea", {id: "z-ack", rows: 2, maxLength: 1500, "aria-describedby": "z-ack-help"}), send = h("button", {class: "primary"}, "Acknowledge in Zabbix");
+  const error = errorLine(), head = h("div", {class: "pagehead"}, h("h1", null, "Problem")), box = h("section", {class: "panel verdictbox"}, loading()), said = h("div"), text = h("textarea", {id: "z-ack", rows: 2, maxLength: 1500, "aria-describedby": "z-ack-help"}), send = h("button", {class: "primary"}, "Acknowledge in Zabbix");
   const form = h("form", {class: "stack tight", hidden: true}, h("div", {class: "field wide"}, h("label", {htmlFor: "z-ack"}, "What do you do about it?"), text, h("small", {id: "z-ack-help"}, "Zabbix shows this text with your name. The problem stays open there until its measurements are good again.")), h("div", {class: "row"}, send)), notes = h("section", {class: "panel"}, h("h2", null, "Notes in Zabbix"), said, form);
   let known = "";
   main.append(h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/zabbix"}, icon("back", 16), "All problems in Zabbix")), head, error, box, ticketBox("zabbix", id) || "", notes);
@@ -49,7 +50,7 @@ function one(main, id) {
   function draw(d) {
     const p = d.problem, target = p.host_data.address || "", now = JSON.stringify(d.problem) + Math.floor(d.now / 60);
     if (now === known) return;
-    known = now; document.title = p.name + " - NetMedic";
+    known = now; titled(p.name);
     redraw(head, h("h1", null, p.name), h("p", {class: "dim"}, [p.host, "Zabbix"].filter(Boolean).join(" · ")));
     box.className = "panel verdictbox " + (p.end ? "healthy" : p.status === "untested" ? "" : p.status);
     const test = p.test && can("solve") ? button("Test it from here", "play", async ev => { const b = ev.currentTarget; b.disabled = true; try { await solve({problem: p.test, ...(["app", "website"].includes(p.test) && target ? {target} : {}), note: `Zabbix: ${p.name}`.slice(0, 900)}); } catch (e) { error.textContent = e.message; b.disabled = false; } }, {class: "primary"}) : null, needs = ["app", "website"].includes(p.test) && !target;

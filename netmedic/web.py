@@ -9,6 +9,7 @@ Security model. Whoever signs in can probe the network from this host, so:
   * state-changing requests need a custom header, which other web sites cannot send.
 """
 import argparse
+import gzip
 import hashlib
 import html
 import http.server
@@ -27,21 +28,25 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import accesslog, dns, early, endpoints, guide, journal, kernel, permissions, profiles, reports, results, settings, signin, sso, summaries, workflows
+from . import accesslog, boards, branding, dns, early, endpoints, glpi_oauth, guide, journal, kernel, lookroutes, permissions, profiles, reports, results, settings, signin, sso, summaries, wallboards, workflows
 from .access import Access
 from .backup import Backups
 from .connections import installed
 from .baselines import Baselines
 from .core import VERSION, UserError, ui
+from .dashstore import Desk as Look
 from .history import History
 from .monitoring import PERIODS, Monitor
 from .permissions import MAIN, allowed
+from .profile import Recorder
 from .privacy import HIDDEN, display_target, safe_text, safe_values
 from .wizard import Wizard
 
-SCRIPTS = ["app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "importer", "tickets", "about"]
-ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
+SCRIPTS = ["app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "reporting", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "importer", "tickets", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "known", "techhome", "statusview", "statuspage", "status", "map", "mapdraw", "mapmany", "mapside", "maplayout"]
+STYLES = ["style", "frame", "boards", "wall", "map", "device", "status", "reports"]
+ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/wall": ("wall.html", "text/html; charset=utf-8"), "/status": ("status.html", "text/html; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
 ASSETS.update({"/%s.js" % n: (n + ".js", "text/javascript; charset=utf-8") for n in SCRIPTS})
+ASSETS.update({"/%s.css" % n: (n + ".css", "text/css; charset=utf-8") for n in STYLES})
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 HIDDEN_COMMANDS = {"web", "completion", "tools", "solve", "history"}
@@ -284,9 +289,11 @@ class Job:
         if self.ended or self.stopped or self.timed_out:
             return
         self.stopped, self.timed_out = not timed_out, timed_out
+        # A command that is still starting may not hear it, so ask again. Once it has shown something, a second time would cut off its summary.
+        asking = ((signal.SIGINT, 12),) if self.events else ((signal.SIGINT, 1),) * 12
 
         def work():
-            for sig, wait in ((signal.SIGINT, 12), (signal.SIGKILL, 5)):
+            for sig, wait in asking + ((signal.SIGKILL, 5),):
                 try:
                     os.killpg(self.process.pid, sig)
                 except OSError:
@@ -315,10 +322,11 @@ def without_secrets(command, values):
 
 SSO_PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">%s<title>NetMedic</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css"></head>
-<body><main id="login" class="panel"><div class="brand"><img src="/icon.svg" alt="" width="40" height="40"><h1>NetMedic</h1></div><h2>%s</h2><p>%s</p><p><a class="button primary" href="/">Continue</a></p></main></body></html>
+<body><main id="login" class="panel"><div class="brand"><img src="/icon.svg" alt="" width="40" height="40"><h1>NetMedic</h1></div><h2>%s</h2><p>%s</p><p><a class="button primary" href="%s">Continue</a></p></main></body></html>
 """
-SSO_DONE = (SSO_PAGE % ('<meta http-equiv="refresh" content="0; url=/">', "You are signed in", "One moment, NetMedic opens.")).encode()
-HERE = tuple("/api/" + x for x in ("solve", "status", "jobs", "commands", "overview", "favorites", "files", "monitor", "changes", "baselines", "warnings", "devices", "services", "system", "connections", "ports", "traps", "zabbix", "netbox", "tickets", "about"))       # what is about this installation itself
+SSO_DONE = (SSO_PAGE % ('<meta http-equiv="refresh" content="0; url=/">', "You are signed in", "One moment, NetMedic opens.", "/")).encode()
+ONLY_ASKS = ("/api/widgets", "/api/notices/read", "/api/brand/try", "/api/map/layout")        # sent often, and nothing changes that others see
+HERE = tuple("/api/" + x for x in ("solve", "status", "jobs", "commands", "overview", "favorites", "files", "monitor", "changes", "baselines", "warnings", "devices", "device", "map", "services", "system", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "tickets", "about"))       # what is about this installation itself
 
 
 class App:
@@ -340,7 +348,8 @@ class App:
         self.comparing, self.compared = threading.Lock(), (None, 0.0, None)
         self._load_runs()
         self.clean_up()
-        self.links = installed(self.monitor, data, self.log)
+        self.links, self.look = installed(self.monitor, data, self.log), Look(data)
+        self.links.ports.told, self.monitor.alerts.letterhead = Recorder(self.look), self.letterhead
         self.backups = Backups(self)
         self.monitor.chores += [self.backups.tick, self.signin.look_again, lambda s, now: self.log.clean(self.access.rules["log_days"], now), self.links.tick]
 
@@ -360,6 +369,7 @@ class App:
                 del self.jobs[key]
         self._load_runs()
         self.compared, self.monitor.cleaned = (None, 0.0, None), 0.0
+        self.look.shelf.clear()
         self.links.reload()
         self.monitor.refresh()
 
@@ -535,6 +545,10 @@ class App:
     def services(self):
         return profiles.load(self.data)
 
+    def letterhead(self):
+        """What reports carry of the organization, or None."""
+        return branding.letterhead(self.look.db) if self.look.usable() else None
+
     def names(self):
         """Host names of saved services: hidden from standard users and in their reports."""
         return [workflows.split_target(s["address"])[0] for s in self.services().values()]
@@ -666,7 +680,7 @@ class App:
         """What the page needs to know once after signing in."""
         s, here = settings.current(), who.get("here", True)              # here: may this person see this location, or only others?
         return {"name": who["name"], "label": who.get("label", ""), "role": who["role"], "how": who.get("how", ""), "must": who.get("must", ""), "role_text": who.get("role_text") or dict(r[:2] for r in permissions.ROLES)[who["role"]], "can": [k for k in permissions.NEEDS if allowed(who, k)], "here": here, "version": VERSION,
-                "host": socket.gethostname() if here else "", "site_name": s["site_name"] if here else "", "setup": self.wizard.state if allowed(who, "setup") else None, "locations": len([k for k in self.monitor.names() if k and (who.get("sites") is None or k in who["sites"])]), "sites": who.get("sites"), "links": [x.name for x in self.links.all() if x.on], "widgets": [x.name for x in self.links.services.values() if x.on and x.set.get("widget")] if here and allowed(who, "technical details") else [], "password_min": self.access.rules["password_min"], "settings": {k: s[k] for k in ("mode", "theme", "timezone", "time_format", "duration", "offline", "website_access", "redact_reports", "score")},
+                "host": socket.gethostname() if here else "", "site_name": s["site_name"] if here else "", "setup": self.wizard.state if allowed(who, "setup") else None, "locations": len([k for k in self.monitor.names() if k and (who.get("sites") is None or k in who["sites"])]), "sites": who.get("sites"), "links": [x.name for x in self.links.all() if x.on], "widgets": [x.name for x in self.links.services.values() if x.on and x.set.get("widget")] if here and allowed(who, "technical details") else [], "password_min": self.access.rules["password_min"], **lookroutes.about(self, who), "settings": {k: s[k] for k in ("mode", "theme", "timezone", "time_format", "duration", "offline", "website_access", "redact_reports", "score")},
                 "workflows": workflows.WORKFLOWS, "services": sorted((profiles.public(x) for x in (self.services().values() if here else ())), key=lambda x: (x["category"].lower(), x["name"].lower())), "statuses": results.STATUS}
 
     def report(self, who, job, query):
@@ -692,7 +706,8 @@ class App:
         if form == "text":
             return "text/plain; charset=utf-8", reports.as_text(report), name + ".txt", ()
         if form == "html":
-            return "text/html; charset=utf-8", reports.as_html(report), name + ".html" if get("download") == "1" else None, (("Content-Security-Policy", reports.CSP),)
+            brand = self.letterhead()
+            return "text/html; charset=utf-8", reports.as_html(report, brand), name + ".html" if get("download") == "1" else None, (("Content-Security-Policy", reports.policy(brand)),)
         return "application/json", json.dumps(report, indent=2, default=str), name + ".json" if get("download") == "1" else None, ()
 
     def overview(self):
@@ -736,6 +751,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.note(who, *change)
 
     def _head(self, code, kind, length=None, extra=()):
+        if self.actor and self.command not in ("GET", "HEAD") and not self.path.startswith(ONLY_ASKS):
+            self.app.look.shelf.clear()                    # before somebody hears that a change has worked, nothing from before it is left; also after an error, when a part of it may be stored
         if code < 400:
             self._log_change()
         self.begun = True
@@ -757,6 +774,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _json(self, data, code=200, extra=()):
         body = json.dumps(data, default=str).encode()
+        if len(body) > 8192 and "gzip" in self.headers.get("Accept-Encoding", ""):          # the map of a large network has megabytes, and most of it repeats
+            body, extra = gzip.compress(body, 1), tuple(extra) + (("Content-Encoding", "gzip"), ("Vary", "Accept-Encoding"))
         self._head(code, "application/json", len(body), extra)
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -787,7 +806,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         gone = ("Set-Cookie", "netmedic_sso=; HttpOnly; SameSite=Lax; Path=/sso; Max-Age=0" + safe)
 
         def page(code, title, text, extra=(), more=""):
-            body = SSO_PAGE % (more, title, html.escape(text))
+            body = SSO_PAGE % (more, title, html.escape(text), "/")
             self._head(code, "text/html; charset=utf-8", len(body.encode()), extra)
             self.wfile.write(body.encode())
         if path == sso.START:
@@ -812,6 +831,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # a page that leads on, not a redirect: the cookie of the session is not sent along on a way that began at another website
         self._head(200, "text/html; charset=utf-8", len(SSO_DONE), (gone, ("Set-Cookie", self._cookie(result))))
         self.wfile.write(SSO_DONE)
+
+    def _glpi(self, query):
+        """GLPI has sent the browser of an administrator back, with a code or with a reason. The cookie of the session is not there on this way, so the attempt itself is what counts, see glpi_oauth.py."""
+        app, m = self.app, re.search(r"(?:^|;\s*)%s=([\w-]{20,100})" % glpi_oauth.COOKIE, self.headers.get("Cookie", ""))
+
+        def may(token):
+            who = app.who(token, False)
+            return bool(who and who["here"] and not who.get("must") and allowed(who, "connections"))
+        try:
+            app.links.services["glpi"].access.finish({k: v[0] for k, v in query.items()}, m and m.group(1), may)
+            code, title, text = 200, "NetMedic is connected to GLPI", "It reads your assets now. You can close GLPI."
+        except UserError as e:
+            code, title, text = 400, "This did not work", str(e)[:1].upper() + str(e)[1:] + "."
+        body = (SSO_PAGE % ("", title, html.escape(text), "/#/settings/connections?show=glpi")).encode()
+        self._head(code, "text/html; charset=utf-8", len(body), (("Set-Cookie", self.short_cookie(glpi_oauth.COOKIE, "", glpi_oauth.CALLBACK, 0)),))
+        self.wfile.write(body)
+
+    def short_cookie(self, name, value, path, seconds):
+        """A cookie that comes back when another website sends the browser here, but only to this one address."""
+        return "%s=%s; HttpOnly; SameSite=Lax; Path=%s; Max-Age=%d%s" % (name, value, path, seconds, "; Secure" if self.app.secure or self.over_https() else "")
+
+    def session_token(self):
+        return self._token()
+
+    def send_json(self, data, extra=()):
+        self._json(data, extra=extra)
 
     def _cookie(self, token):
         return "netmedic_session=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d%s" % (token, 7 * 86400, "; Secure" if self.app.secure or self.over_https() else "")
@@ -876,6 +921,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.command != "HEAD":
                 self.wfile.write(body)
             return
+        if get and path.startswith("/brand") and lookroutes.public(self, app, path):
+            return None
         if get and path == "/healthz":
             return self._json({"ok": True})
         if self.command == "POST" and path == "/api/login":
@@ -887,6 +934,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._enter(result)
         if self.command == "GET" and path in (sso.START, sso.ANSWER):
             return self._sso(path, query)
+        if self.command == "GET" and path == glpi_oauth.CALLBACK:
+            return self._glpi(query)
         if self.command == "POST" and path == "/api/login/second":
             r = self._request_json()
             result = app.signin.second(r.get("ticket"), r.get("code"), self.visitor(), signin.browser_of(self.headers.get("User-Agent")))
@@ -898,9 +947,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._enter(result)
         if self.command == "POST" and path == "/api/sites/report":
             return endpoints.site_report(self, app)        # another NetMedic: its signature is checked there
+        if path.startswith("/api/wall/"):
+            return wallboards.screen(self, app, path)      # a screen: it has a cookie of its own, which opens nothing else
         who = app.who(self._token())
+        if get and path == "/api/public/status":
+            return lookroutes.status(self, app, who)       # the status page, if an administrator has opened it
         if get and path == "/api/session":                 # the only thing told to strangers: is a name needed to sign in?
-            return self._json(app.about(who) if who else {"accounts": app.names_needed(), "sso": sso.button(app.access.sso) if app.access.sso["on"] else ""})
+            return self._json(app.about(who) if who else {"accounts": app.names_needed(), "sso": sso.button(app.access.sso) if app.access.sso["on"] else "", **lookroutes.about(app, None)})
         if not who:
             raise Reply(401, {"error": "Please sign in"})
         self.actor = who
@@ -1056,13 +1109,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 shutil.copyfileobj(f, self.wfile)
 
     def send_report(self, r, form, download):
-        """A report as JSON, text or a page."""
+        """A report as JSON, text, table or a page with the letterhead of the organization."""
+        brand = self.app.letterhead() if form == "html" else None
         kind, body, name = {"json": ("application/json", lambda: json.dumps(r, default=str), ".json"), "text": ("text/plain; charset=utf-8", lambda: reports.as_text(r), ".txt"),
-                            "html": ("text/html; charset=utf-8", lambda: reports.as_html(r), ".html")}.get(form) or (None, None, None)
-        if not kind:
+                            "csv": ("text/csv; charset=utf-8", lambda: reports.as_csv(r), ".csv"), "html": ("text/html; charset=utf-8", lambda: reports.as_html(r, brand), ".html")}.get(form) or (None, None, None)
+        if not kind or form == "csv" and not r.get("values"):
             raise UserError("bad request")
         data = body().encode()
-        extra = (("Content-Security-Policy", reports.CSP),) if form == "html" else ()
+        extra = (("Content-Security-Policy", reports.policy(brand)),) if form == "html" else ()
         self._head(200, kind, len(data), extra + ((("Content-Disposition", 'attachment; filename="%s%s"' % (r["id"], name)),) if download else ()))
         if self.command != "HEAD":
             self.wfile.write(data)
@@ -1121,6 +1175,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 app.monitor.refresh()
             else:
                 app.accounts.delete(name)
+                if app.look.usable():
+                    boards.gone(app.look.db, name)
                 app.signin.end_all(name)
             return self._json({"ok": True})
         if self.command == "DELETE" and path == "/api/history":

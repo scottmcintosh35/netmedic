@@ -161,9 +161,10 @@ def one_day(store, names, site, date, technical, now):
         raise UserError("bad request")
     status, data = days(store, site, date, date, now).get(date, (NONE, {}))
     found = store.all("SELECT * FROM cases WHERE site = ? AND start < ? AND ifnull(end, ?) >= ? ORDER BY start", site, end, now, start)
+    known = incidents.about(store, found)
     news = [] if site else store.all("SELECT title, severity, kind FROM warning WHERE first >= ? AND first < ? ORDER BY first", start, end)
     out = {"now": now, "site": site, "site_name": names[site], "date": date, "start": start, "end": min(end, now), "status": status, "label": LABELS[status], "watched": data.get("watched", 0), "down": data.get("down", 0), "uptime": data.get("uptime"), "slow": data.get("slow", 0), "outages": data.get("outages", 0), "share": share(data.get("watched", 0), min(end, now) - start),
-           "parts": data.get("parts", []), "incidents": [incidents.show(store, c, names, technical, now) for c in found], "warnings": [w["title"] for w in news if technical or w["kind"] not in ("links", "baseline")], "series": None}
+           "parts": data.get("parts", []), "incidents": [incidents.show(store, c, names, technical, now, known[c["id"]]) for c in found], "warnings": [w["title"] for w in news if technical or w["kind"] not in ("links", "baseline")], "series": None}
     t = None if site else store.one("SELECT * FROM target WHERE key = 'internet'") or store.one("SELECT * FROM target WHERE key = 'gateway'")
     points = store.series(t["id"], start, end - 1, 900) if t else []
     if any(p["ms"] is not None for p in points):

@@ -132,7 +132,7 @@ def before(store, c):
 
 def elsewhere(store, c, now, names=None):
     """Other locations where the same kind of part was down at the same time. Services are only the same if they have the same name."""
-    if c["part"] in ("site", "device", "port") or c["planned"]:
+    if c["part"] in ("site", "device", "port") or c["planned"] or names is not None and len(names) < 2:          # nothing to compare it with
         return []
     return store.all("SELECT site, name, start, end FROM cases WHERE site != ? AND part = ? AND planned = 0 AND start <= ? AND ifnull(end, ?) >= ?" + (" AND name = ? COLLATE NOCASE" if c["part"] == "service" else "") + " AND " + within(names) + " ORDER BY start",
                      *([c["site"], c["part"], (c["end"] or now) + 120, now, c["start"] - 120] + ([c["name"]] if c["part"] == "service" else [])))
@@ -145,13 +145,28 @@ def where_silent(store, c, names, now):
     return store.all("SELECT id, name, part, start, end FROM cases WHERE site = ? AND planned = 0 AND start <= ? AND ifnull(end, ?) >= ? ORDER BY start LIMIT 10", int(c["root"][5:]), (c["end"] or now) + 300, now, c["start"] - 300)
 
 
-def show(store, c, names, technical, now):
-    """One incident for the page. names: {location: name}."""
+def about(store, cases):
+    """What show() has to know about several incidents, read together: {incident: {"parts", "repeat", "notes"}}."""
+    ids = ",".join(str(int(c["id"])) for c in cases)
+    out = {c["id"]: {"parts": [], "repeat": 0, "notes": 0} for c in cases}
+    if ids:
+        for r in store.all("SELECT i.cid, t.key, t.name, t.kind AS part, i.kind, i.start, i.end, i.detail, i.cut FROM incident i JOIN target t ON t.id = i.target WHERE i.cid IN (%s) ORDER BY i.start, i.id" % ids):
+            out[r["cid"]]["parts"].append(r)
+        for r in store.all("SELECT c.id, count(*) AS n FROM cases c JOIN cases b ON b.site = c.site AND b.root = c.root AND b.planned = 0 AND b.start > c.start - ? AND b.start <= c.start WHERE c.id IN (%s) GROUP BY c.id" % ids, OFTEN_DAYS * 86400):
+            out[r["id"]]["repeat"] = r["n"]
+        for r in store.all("SELECT cid, count(*) AS n FROM case_note WHERE cid IN (%s) GROUP BY cid" % ids):
+            out[r["cid"]]["notes"] = r["n"]
+    return out
+
+
+def show(store, c, names, technical, now, known=None):
+    """One incident for the page. names: {location: name}; known: what about() has read for it, if there are several."""
     head, meaning = plain("down", c["part"], c["name"])
-    parts = parts_of(store, c)
+    known = known or about(store, [c])[c["id"]]
+    parts = parts_of(store, c) if c["parts"] else known["parts"]
     out = {"id": c["id"], "site": c["site"], "site_name": names.get(c["site"]), "title": head, "meaning": meaning, "name": c["name"], "part": c["part"], "start": c["start"], "end": c["end"], "planned": bool(c["planned"]), "cut": bool(c["cut"]),
-           "state": state(c), "acked": c["acked"], "resolved": c["resolved"], "repeat": before(store, c), "affected": [{k: p.get(k) for k in (("key", "name", "part", "kind", "start", "end", "detail") if technical else ("name", "part", "kind", "start", "end"))} for p in parts],
-           "elsewhere": [dict(x, site_name=names.get(x["site"])) for x in elsewhere(store, c, now, names)], "reported": where_silent(store, c, names, now), "notes": store.one("SELECT count(*) AS n FROM case_note WHERE cid = ?", c["id"])["n"]}
+           "state": state(c), "acked": c["acked"], "resolved": c["resolved"], "repeat": known["repeat"], "affected": [{k: p.get(k) for k in (("key", "name", "part", "kind", "start", "end", "detail") if technical else ("name", "part", "kind", "start", "end"))} for p in parts],
+           "elsewhere": [dict(x, site_name=names.get(x["site"])) for x in elsewhere(store, c, now, names)], "reported": where_silent(store, c, names, now), "notes": known["notes"]}
     r = store.one("SELECT seen FROM site WHERE id = ?", c["site"]) if c["site"] and not c["end"] else None
     if r and r["seen"] and now - r["seen"] > settings.current()["site_late_after"] * 60:
         out["asof"] = r["seen"]                            # whether it is still going on is not known: the location does not report
@@ -186,7 +201,8 @@ def search(store, names, technical, text="", wanted="", site=None, part="", days
         where.append("ifnull(c.end, %r) >= %r" % (now, now - days * 86400.0))
     total = store.one("SELECT count(*) AS n FROM cases c WHERE " + " AND ".join(where), *values)["n"]
     rows = store.all("SELECT c.* FROM cases c WHERE " + " AND ".join(where) + " ORDER BY c.start DESC, c.id DESC LIMIT %d OFFSET %d" % (PAGE, max(0, page) * PAGE), *values)
-    return {"total": total, "page": max(0, page), "pages": (total + PAGE - 1) // PAGE, "incidents": [show(store, c, names, technical, now) for c in rows]}
+    known = about(store, rows)
+    return {"total": total, "page": max(0, page), "pages": (total + PAGE - 1) // PAGE, "incidents": [show(store, c, names, technical, now, known[c["id"]]) for c in rows]}
 
 
 WORDS = {"gateway": "router gateway", "internet": "internet connection", "dns": "dns name lookup", "site": "location site", "device": "device", "port": "switch port network uplink"}

@@ -2,7 +2,7 @@
 // Everything shown may come from the network under test, so text is only ever set with textContent.
 import {icon} from "/icons.js";
 
-export const state = {me: null, commands: {}, groups: [], favorites: [], leave: () => {}, expired: () => {}, again: () => {}, glossary: null, mode: "simple"};
+export const state = {me: null, commands: {}, groups: [], favorites: [], leave: () => {}, expired: () => {}, again: () => {}, glossary: null, mode: "simple", brand: null};
 export const $ = id => document.getElementById(id);
 export function h(tag, props, ...kids) {
   const e = document.createElement(tag);
@@ -27,9 +27,13 @@ export async function api(path, options = {}) {
   if (init.method !== "GET") init.headers["X-Netmedic"] = "1";
   if (options.file) init.body = options.file;
   else if (init.method === "POST") init.body = JSON.stringify(options.body || {});
-  let r;
-  try { r = await fetch(path, init); } catch { const e = new Error("The NetMedic server does not answer. Check your connection to it."); e.offline = true; throw e; }
-  const data = options.text ? await r.text() : await r.json().catch(() => ({}));
+  const silent = () => Object.assign(new Error("The NetMedic server does not answer. Check your connection to it."), {offline: true});
+  let r, data, late = null;
+  if (options.patience) { const c = new AbortController(); init.signal = c.signal; late = setTimeout(() => c.abort(), options.patience); }   // a server that hangs is as bad as one that is off
+  try {
+    try { r = await fetch(path, init); } catch { throw silent(); }
+    data = options.text ? await r.text() : await r.json().catch(() => { if (init.signal && init.signal.aborted) throw silent(); return {}; });
+  } finally { clearTimeout(late); }
   if (r.status === 401 && !path.startsWith("/api/login")) { state.expired(); throw Object.assign(new Error("Please sign in"), {status: 401}); }
   if (!r.ok) {
     let text = data.error;
@@ -41,6 +45,12 @@ export async function api(path, options = {}) {
 }
 export const can = what => !!state.me && state.me.can.includes(what);
 export const advanced = () => state.mode === "advanced" && can("tools");
+/** Technician mode shows details when they are asked for; it changes what is shown first, never what somebody may do. */
+export const technician = () => state.mode === "technician" && can("tools");
+
+const unfolded = new Set();
+/** A technical detail: always there in Advanced mode, one click away in Technician mode, and left out in Simple mode. */
+export const technicalLine = text => !text ? null : advanced() ? h("p", {class: "dim small"}, upper(text)) : technician() ? h("details", {class: "techline", open: unfolded.has(text), ontoggle: ev => { if (ev.target.open) unfolded.add(text); else unfolded.delete(text); }}, h("summary", null, "Technical details"), h("p", {class: "dim small"}, upper(text))) : null;
 
 // --- words and numbers
 export const size = n => { for (const u of ["B", "KiB", "MiB", "GiB", "TiB"]) { if (n < 1024 || u === "TiB") return (u === "B" ? n : n.toFixed(1)) + " " + u; n /= 1024; } };
@@ -78,6 +88,10 @@ const LABEL = {healthy: "Healthy", attention: "Attention Needed", problem: "Prob
 export const statusText = x => LABEL[x] || x;
 export const statusIcon = (x, size = 20) => icon(x === "done" ? "healthy" : x === "skipped" ? "untested" : x, size);
 export const badge = x => h("span", {class: "badge " + x}, statusIcon(x, 16), statusText(x));
+/** While something is on its way, when there is nothing, and when something went wrong: the same on every page. */
+export const loading = (text = "Loading…") => h("p", {class: "loading"}, icon("running", 20), text);
+export const empty = (pic, title, text, ...more) => h("div", {class: "emptybox"}, icon(pic, 32), h("b", null, title), text && h("p", null, text), more.length ? h("div", {class: "row"}, more) : null);
+export const failure = (e, again) => h("div", {class: "failure", role: "alert"}, h("p", {class: "error"}, e.message), h("p", null, e.offline ? "NetMedic may be starting again, or the way to it is interrupted. The page goes on by itself as soon as it answers." : "What you see may not be complete."), again && h("div", {class: "row"}, button("Try again", "again", again)));
 export const errorLine = () => h("p", {class: "error", role: "alert"});
 export const button = (text, name, onclick, props = {}) => h("button", {type: "button", onclick, ...props}, name && icon(name, 18), h("span", null, text));
 export const linkButton = (text, name, href, props = {}) => h("a", {class: "button", href, ...props}, name && icon(name, 18), h("span", null, text));
@@ -127,7 +141,10 @@ export function redraw(box, ...kids) {
 /** Is this connection turned on, and may this person see it? */
 export const linked = name => !!state.me && (state.me.links || []).includes(name);
 /** The list of devices, and what other systems know about them. */
-export const deviceTabs = here => linked("netbox") && can("devices") ? h("nav", {class: "tabs", "aria-label": "Devices"}, [["devices", "In the network"], ["netbox", "NetBox"]].map(([page, text]) => h("a", {href: "#/" + page, "aria-current": page === here ? "page" : null}, text))) : null;
+export const deviceTabs = here => (linked("netbox") || linked("glpi")) && can("devices") ? h("nav", {class: "tabs", "aria-label": "Devices"}, [["devices", "In the network"], ["glpi", "GLPI"], ["netbox", "NetBox"]].filter(([k]) => k === "devices" || linked(k)).map(([page, text]) => h("a", {href: "#/" + page, "aria-current": page === here ? "page" : null}, text))) : null;
+/** Which other systems know a device. */
+const MARKS = {glpi: ["healthy", "GLPI Verified"], netbox: ["healthy", "NetBox Verified"], zabbix: ["pulse", "Zabbix Monitored"], snmp: ["local", "SNMP Enabled"], desk: ["mail", "Zoho Desk Ticket"]};
+export const marks = list => (list || []).length ? h("span", {class: "marks"}, list.map(k => h("span", {class: "badge", "data-mark": k}, icon(MARKS[k][0], 15), MARKS[k][1]))) : null;
 /** The pages about the monitoring belong together. */
 export const monitorTabs = here => h("nav", {class: "tabs", "aria-label": "Monitoring"}, [["monitor", "Now"], ["incidents", "Incidents"], ["warnings", "Early warnings"], ["calendar", "Calendar"], ["changes", "What changed?"], linked("zabbix") && can("technical details") && ["zabbix", "Zabbix"], linked("traps") && can("devices") && ["traps", "Traps"], linked("desk") && can("technical details") && ["tickets", "Tickets"]].filter(x => x && (!state.me || state.me.here || ["incidents", "calendar"].includes(x[0]))).map(([p, t]) => h("a", {href: "#/" + p, "aria-current": p === here ? "page" : null}, t)));
 // Fields of a form: each gives [the element, the element with its label and help].
