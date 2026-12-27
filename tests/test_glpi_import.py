@@ -254,6 +254,29 @@ class Importing(Assets):
         self.assertEqual(self.undo(ids=[r["id"]])["values"], 1)
         self.assertEqual((self.row(old["id"])["name"], self.row(key)["notes"]), ("PRN-F2", "Paper is in the closet"))
 
+    def test_a_found_device_joined_by_hand(self):
+        """The imported one stays, and the answer says which device it is now."""
+        n = self.ready(associate=False)
+        self.bring()
+        d, key = self.named("PRN-F2"), self.found("Device 192.0.2.140", "192.0.2.140", "00:00:5e:00:53:40")
+        self.assertEqual(inventory.associate(self.links, "ada", {"ref": "Printer:%d" % n["printer"], "device": key}, time.time()), d["id"])
+        self.assertIsNone(self.row(key))
+        self.assertEqual((self.row(d["id"])["mac"], self.row(d["id"])["ip"]), ("00:00:5e:00:53:40", "192.0.2.140"))
+
+    def test_without_the_permission_nobody_is_named(self):
+        self.ready()
+        self.sim.asset("Computer", "PC-ACCT-10B (Dana Reed)", serial="EXC7010A", user=self.sim.user("dreed2", "Dana", "Reed"), comment="Belongs to Dana")
+        self.g.save({"fields": self.g.set["fields"] + ["text"]})
+        self.round()
+        p = glpi_import.page(self.links, False, time.time())
+        self.assertEqual(p["total"]["duplicates"], 2)
+        self.assertNotIn("Dana", json.dumps(p))
+        self.assertIn("Dana", json.dumps(self.page()))
+        self.bring([r["ref"] for r in p["rows"]])
+        kept = json.dumps(self.links.db.all("SELECT * FROM enrich WHERE field = 'import'"))
+        self.assertNotIn("Dana", kept)
+        self.assertNotIn("Dana", json.dumps(inventory.history(self.links, False)))
+
     # --- undoing
 
     def test_undoing_an_import(self):

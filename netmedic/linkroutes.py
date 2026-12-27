@@ -250,7 +250,9 @@ def _about(c, rest):
         body = c.body()
         if isinstance(body, dict) and body.get("service") == "glpi":
             c.need("glpi")
-        about.choose(c.app, c.who, key, body, c.now)
+        now = about.choose(c.app, c.who, key, body, c.now)
+        if now != key:
+            return dict(about.device(c.app, c.who, now, c.now), moved=now)
     return about.device(c.app, c.who, key, c.now)
 
 

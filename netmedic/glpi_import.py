@@ -52,6 +52,11 @@ def category_of(a, group):
     return CATEGORY.get(group) or inventory.kind_of(a) or ("workstation" if group == "computer" and re.search(r"desktop|tower|workstation|\bpc\b", a["type"], re.I) else "other")
 
 
+def called(a):
+    """A name that never contains a person: GLPI may say PC-10 (Dana Reed)."""
+    return a["host"] or a["ref"].replace(":", " ")
+
+
 def findable(a):
     """Is there a sign by which a later scan can recognize it? A scan sees hardware addresses, and names if there is a name server."""
     return any(n["mac"] and not n["virtual"] and not matching.made_up(n["mac"]) for n in a["nics"]) or any(matching.telling(short) for short, _ in matching.Assets.hosts(a))
@@ -124,7 +129,7 @@ def plan(book):
             row = {"do": "ask", "why": "%s: %s" % (book.rows[x["device"]]["name"], x["text"]), "device": x["device"]}
         elif ref in twins:
             other, words = twins[ref]
-            row = {"do": "double", "why": "%s has %s" % (book.assets[other]["name"], words), "other": other}
+            row = {"do": "double", "why": "%s has %s" % (called(book.assets[other]), words), "other": other}
         elif not (a["host"] or a["serial"] or a["asset"] or any(n["mac"] for n in a["nics"])):
             row = {"do": "skip", "why": "bare"}
         elif group not in chosen:
@@ -180,9 +185,9 @@ def page(links, people, now, q="", group="", do="", number=0):
     if q:
         text = lambda a: " ".join([a[k] for k in ("host", "serial", "asset", "maker", "model", "type", "location", "department", "entity")] + ([a["user"], a["name"]] if people else []) + [n["mac"] + " " + " ".join(n["ips"]) for n in a["nics"]]).lower()          # noqa: E731
         fit = [ref for ref in fit if q in text(book.assets[ref])]
-    fit.sort(key=lambda ref: ((book.assets[ref]["host"] or book.assets[ref]["name"]).lower(), ref))
+    fit.sort(key=lambda ref: (called(book.assets[ref]).lower(), ref))
     kinds, words = dict(devices.CATEGORIES), dict(DO)
-    shown = [dict(inventory.plain(book.assets[ref], people), network=network(book.assets[ref]), link=book.x.link(ref), do=rows[ref]["do"], text=words[rows[ref]["do"]], why=WHY.get(rows[ref]["why"], rows[ref]["why"]), group=dict(GROUPS)[rows[ref]["group"]], category=kinds[category_of(book.assets[ref], rows[ref]["group"])],
+    shown = [dict(inventory.plain(book.assets[ref], people), name=book.assets[ref]["name"] if people else called(book.assets[ref]), network=network(book.assets[ref]), link=book.x.link(ref), do=rows[ref]["do"], text=words[rows[ref]["do"]], why=WHY.get(rows[ref]["why"], rows[ref]["why"]), group=dict(GROUPS)[rows[ref]["group"]], category=kinds[category_of(book.assets[ref], rows[ref]["group"])],
                   device={"id": rows[ref]["device"], "name": book.rows[rows[ref]["device"]]["name"]} if rows[ref]["device"] else None, other=rows[ref].get("other")) for ref in fit[number * PAGE:(number + 1) * PAGE]]
     return {"now": now, "state": info, "groups": groups, "total": total, "reasons": reasons, "rows": shown, "fit": len(fit), "page": number, "pages": (len(fit) + PAGE - 1) // PAGE, "ready": len(refs), "stamp": stamp, "kinds": DO, "room": max(0, devices.MAX_DEVICES - links.monitor.store.one("SELECT count(*) AS n FROM device")["n"]),
             "settings": {k: s[k] for k in ("bring", "preview", "associate", "groups")}, "totals": totals(info["info"])}
@@ -220,10 +225,10 @@ def bring(links, book, rows, refs, who, now):
                 theirs = {k: v for k, v in inventory.values(a, s).items() if k in s["fields"]}
                 theirs["category"] = category_of(a, rows[ref]["group"]) if "category" in s["fields"] else "other"
                 d = dict.fromkeys(fields, "")
-                d.update({k: v[:inventory.CORE[k]] for k, v in theirs.items() if k in inventory.CORE}, id=top, name=(a["host"] or a["name"])[:60], mac=mac, important=0, tell=1, state="known", source="glpi", created=now)
+                d.update({k: v[:inventory.CORE[k]] for k, v in theirs.items() if k in inventory.CORE}, id=top, name=called(a)[:60], mac=mac, important=0, tell=1, state="known", source="glpi", created=now)
                 first.append(("INSERT INTO device (%s) VALUES (%s)" % (", ".join(fields), ", ".join("?" * len(fields))), [d[f] for f in fields]))
                 then += [("DELETE FROM link WHERE service = 'glpi' AND (ref = ? OR device = ?)", (ref, top)), ("INSERT INTO link VALUES ('glpi', ?, ?, ?, 'import', ?)", (ref, top, now, now)), ("DELETE FROM fact WHERE device = ?", (top,)), ("DELETE FROM ignored WHERE device = ?", (top,)),
-                         ("INSERT INTO enrich (batch, time, who, device, born, name, field, before, fact, after, source, ref) VALUES (?, ?, ?, ?, ?, ?, 'import', '', ?, ?, 'glpi', ?)", (batch, now, who, top, now, d["name"], json.dumps(d), "From GLPI", ref))]
+                         ("INSERT INTO enrich (batch, time, who, device, born, name, field, before, fact, after, source, ref) VALUES (?, ?, ?, ?, ?, ?, 'import', '', ?, ?, 'glpi', ?)", (batch, now, who, top, now, d["name"], json.dumps(dict(d, text="")), "From GLPI", ref))]          # a description may name a person, and is only kept where the others are
                 then += [("INSERT INTO fact (device, born, field, value, source, ref, time, synced, who) VALUES (?, ?, ?, ?, 'glpi', ?, ?, ?, ?)", (top, now, k, d[k] if k in inventory.CORE else v, ref, now, now, who)) for k, v in theirs.items() if v and not (k == "category" and v == "other")]
             if not first:
                 break
@@ -321,7 +326,7 @@ def one(links, keep, gone, ref, who, batch, now):
         new = {k: a[k] if gone["source"] == "glpi" else b[k] if b[k] is not None else a[k] for k in NET}
         if gone["source"] == "glpi" and not a["mac"]:
             new["mac"] = b["mac"]
-        db.write(("INSERT INTO enrich (batch, time, who, device, born, name, field, before, fact, after, source, ref) VALUES (?, ?, ?, ?, ?, ?, 'fold', ?, ?, ?, 'glpi', ?)", (batch, now, who, a["id"], a["created"], a["name"], "Two entries", json.dumps({"gone": b, "had": {k: a[k] for k in NET}, "got": new}), "One, with %s" % b["name"], ref)),
+        db.write(("INSERT INTO enrich (batch, time, who, device, born, name, field, before, fact, after, source, ref) VALUES (?, ?, ?, ?, ?, ?, 'fold', ?, ?, ?, 'glpi', ?)", (batch, now, who, a["id"], a["created"], a["name"], "Two entries", json.dumps({"gone": dict(b, text="") if b["source"] == "glpi" else b, "had": {k: a[k] for k in NET}, "got": new}), "One, with %s" % b["name"], ref)),
                  ("DELETE FROM fact WHERE device = ?", (b["id"],)), ("DELETE FROM ignored WHERE device = ?", (b["id"],)), ("DELETE FROM link WHERE device = ? AND born = ?", (b["id"], b["created"])))
         store.write(("DELETE FROM device WHERE id = ?", (b["id"],)), ("UPDATE device SET %s WHERE id = ?" % ", ".join(k + " = ?" for k in NET), [new[k] for k in NET] + [a["id"]]))
     return True

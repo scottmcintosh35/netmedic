@@ -91,7 +91,7 @@ async function pair(main, query) {
   main.append(h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/glpi"}, icon("back", 16), "Compare with GLPI")), error);
   if (!device || !ref) return pick(main, device, ref, error);
   main.append(body, preview);
-  const act = async (path, b, text) => { error.textContent = ""; try { await api("/api/glpi/" + path, {body: b}); say(text); await load(); } catch (e) { failure(error)(e); } };
+  const act = async (path, b, text) => { error.textContent = ""; try { const r = await api("/api/glpi/" + path, {body: b}); say(text); if (r.device && r.device !== device) { location.hash = "#/glpi/pair" + queryText({device: r.device, ref}); return; } await load(); } catch (e) { failure(error)(e); } };
   async function load() {
     const d = await api("/api/glpi/pair" + queryText({device, ref})), marked = new Set(), take = button("Preview", "compare", async () => { take.disabled = true; error.textContent = ""; try { await look(preview, {devices: [device], mode: "force", fields: [...marked]}, load); } catch (e) { failure(error)(e); } take.disabled = !marked.size; }, {disabled: true});
     const label = x => x.source === "GLPI" ? "taken over from GLPI" : x.source === "Entered by hand" ? "entered by hand" : x.source === "Found by a scan" ? "found by a scan" : "from " + x.source, may = d.may && d.joined, first = r => r.first ? ` For this, ${r.first} counts most.` : "";

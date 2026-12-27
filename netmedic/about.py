@@ -132,7 +132,7 @@ def aims(run):
 
 
 def choose(app, who, key, body, now):
-    """Somebody says on the device page which record belongs to it, or that the present one does not."""
+    """Somebody says on the device page which record belongs to it, or that the present one does not. Returns the device: another one, if this one was the same as an imported one."""
     links = app.links
     if not isinstance(body, dict) or set(body) != {"service", "ref"} or body["service"] not in ("netbox", "zabbix", "glpi") or not isinstance(body["ref"], (str, type(None))):
         raise UserError("bad request")
@@ -142,8 +142,10 @@ def choose(app, who, key, body, now):
     if name == "glpi":
         ref = ref or unify.linked(links, name)[1].get(key)
         if ref:                                            # this pair does not belong together; the asset may still belong to another device
-            inventory.associate(links, who["name"], {"ref": ref, "device": key}, now) if body["ref"] else inventory.ignore(links, who["name"], {"device": key, "ref": ref, "on": True}, now)
-        return
+            if body["ref"]:
+                return inventory.associate(links, who["name"], {"ref": ref, "device": key}, now)
+            inventory.ignore(links, who["name"], {"device": key, "ref": ref, "on": True}, now)
+        return key
     if ref is None:
         now_joined = unify.linked(links, name)[1].get(key)
         if now_joined:
@@ -151,6 +153,7 @@ def choose(app, who, key, body, now):
     else:
         unify.pair_by_hand(links, name, {"ref": ref, "device": key}, now)
     links.hurry(links.services[name])                      # so that the differences and the ports fit again
+    return key
 
 
 def case(app, cid, now):

@@ -16,7 +16,7 @@ export function aboutDevice(id, parts) {
   let known = "";
   box.append(error, top, rest);
   const failed = e => { if (e.status !== 401) error.textContent = e.message; };
-  const join = async (service, ref, b) => { error.textContent = ""; if (b) b.disabled = true; try { known = ""; draw(await api("/api/about/" + id, {body: {service, ref}})); say("Saved"); } catch (e) { failed(e); if (b) b.disabled = false; } };
+  const join = async (service, ref, b) => { error.textContent = ""; if (b) b.disabled = true; try { known = ""; const x = await api("/api/about/" + id, {body: {service, ref}}); say("Saved"); if (x.moved) { location.hash = "#/devices/" + x.moved; return; } draw(x); } catch (e) { failed(e); if (b) b.disabled = false; } };
   const apart = service => confirmButton("Not this one", `Separate it from the entry in ${NAME[service]}?`, () => join(service, null));
   const choice = (service, d) => {
     const e = h("select", {id: "about-" + service, "aria-label": `Entry in ${NAME[service]}`}, h("option", {value: ""}, "Choose the entry"), d.choices.map(([v, t]) => h("option", {value: v}, t)));

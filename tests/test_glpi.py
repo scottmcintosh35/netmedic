@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sim_glpi as sim  # noqa: E402
-from netmedic import backup, connections, devices, glpi, glpi_api, glpi_oauth, inventory, matching, unify, web  # noqa: E402
+from netmedic import backup, connections, devices, glpi, glpi_api, glpi_import, glpi_oauth, inventory, matching, settings, unify, web  # noqa: E402
 from netmedic.core import UserError  # noqa: E402
 from test_connect import Installation  # noqa: E402
 from test_web import Base  # noqa: E402
@@ -1263,6 +1263,22 @@ class Backups(Installation):
         self.links.db.write(("DELETE FROM ignored", ()))
         self.g.run()
         self.assertEqual(self.facts(), before, "the next synchronization knows the rest")
+
+    def test_imported_devices_there_and_back(self):
+        page = glpi_import.page(self.links, True, time.time())
+        glpi_import.apply(self.links, "ada", {"refs": "all", "groups": None, "stamp": page["stamp"]}, time.time())
+        rows = lambda: self.monitor.store.all("SELECT id, name, category, mac, source, state, created, last FROM device ORDER BY id")          # noqa: E731
+        before, joined, name = rows(), unify.linked(self.links, "glpi")[0], self.app.backups.make()
+        self.assertEqual(len(before), 6)
+        for d in before[1:]:
+            devices.delete(self.monitor.store, d["id"])
+        self.links.clean_up(settings.current(), time.time())
+        self.app.backups.restore(name, ["devices", "connections"], None, "Ada")
+        self.assertEqual((rows(), unify.linked(self.links, "glpi")[0]), (before, joined))
+        self.g.run()
+        self.assertEqual(rows(), before)
+        self.links.changed()
+        self.assertEqual({devices.show(d, self.monitor, settings.current(), time.time())["status"] for d in self.monitor.store.all("SELECT * FROM device WHERE source = 'glpi'")}, {"awaiting"})
 
     @unittest.skipUnless(backup.Fernet, "cryptography is not installed")
     def test_with_a_password(self):
