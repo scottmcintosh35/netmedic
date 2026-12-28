@@ -65,6 +65,20 @@ def number(value, label, least, most):
     return value
 
 
+def vault_problem(data):
+    """Why logins cannot be stored here, or an empty text."""
+    if not Fernet:
+        return NEEDS_LIBRARY
+    vault = Vault(data)
+    if vault.own and not os.path.exists(vault.path):       # it is made with the first login
+        return ""
+    try:
+        vault._box()
+        return ""
+    except UserError as e:
+        return str(e)
+
+
 class Vault:
     """Encrypts and decrypts with a key that is made when the first login is stored."""
 

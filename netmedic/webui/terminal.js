@@ -8,6 +8,7 @@ import {link} from "/termlink.js";
 import {divider, layout, small, tool} from "/termpanes.js";
 import {connectionsPage, loginsPage, sessionsPage, sshPane, terminalTabs} from "/termssh.js";
 import {store, stored} from "/frame.js";
+import {readyPage} from "/termready.js";
 import {prefs, THEMES} from "/termview.js";
 
 const kept = {get: k => { try { return sessionStorage.getItem(k); } catch { return null; } }, set(k, v) { try { if (v) sessionStorage.setItem(k, v); else sessionStorage.removeItem(k); } catch { /* full, or a private window */ } }};
@@ -109,7 +110,7 @@ function workspace() {
       const why = !info.ssh.may ? null : !info.secure ? "SSH needs HTTPS. Guided diagnostics work without it." : !info.ssh.installed ? "The OpenSSH client is not installed on the server." : !info.ssh.on && !all.length ? "SSH connections are turned off in the settings." : "";
       redraw(body, h("h2", null, "What do you want to open here?"), h("div", {class: "row"}, near.id ? button("Diagnostics of " + near.name, "pulse", () => start(pane, guidedPane(b, near)), {class: "primary"}) : null, button("Diagnostics of the server", "server", () => start(pane, guidedPane(b, {id: 0, name: names[0]})), {class: near.id ? "" : "primary"})),
         left.length ? h("div", {class: "stack tight"}, h("h3", null, "Your sessions that are still open"), left.map(s => h("button", {type: "button", class: "tw-offer", onclick: () => start(pane, resume(s, all))}, icon("lock", 18), h("span", null, h("b", null, s.name), h("br"), h("span", {class: "dim small"}, `${s.device_name} · since ${when(s.began)}`))))) : null,
-        why === null ? null : h("div", {class: "stack tight"}, h("h3", null, "SSH"), why ? h("p", null, why) : [all.length > 6 && field, list], h("div", {class: "row"}, linkButton("Manage connections", "settings", "#/terminal/connections", {class: "button tw-small"}))));
+        why === null ? null : h("div", {class: "stack tight"}, h("h3", null, "SSH"), why ? h("p", null, why) : [all.length > 6 && field, list], h("div", {class: "row"}, info.ssh.may && !info.secure && linkButton("Set up HTTPS", "lock", "#/terminal/setup", {class: "button tw-small"}), linkButton("Manage connections", "settings", "#/terminal/connections", {class: "button tw-small"}))));
       if (b.panes.current() === pane && !body.contains(document.activeElement) && pane.box.isConnected) pane.focus();
     }).catch(e => { redraw(body, h("p", {class: "error", role: "alert"}, e.message)); });
     return pane;
@@ -164,9 +165,10 @@ function workspace() {
 }
 
 export async function terminalPage(main, id, query) {
+  if (id === "setup") { if (can("accounts")) readyPage(main, terminalTabs("setup")); else main.append(h("h1", null, "Only administrators can open this page")); return; }
   main.classList.add("full");
   if (!state.me.settings.terminal) {
-    main.append(h("div", {class: "pagehead"}, h("h1", null, "Live Terminal is off")), empty("lock", "Turned off by default", "An administrator can turn it on under Settings, Server, Diagnostics.", can("settings") && linkButton("Open the settings", "settings", "#/settings/server")));
+    main.append(h("div", {class: "pagehead"}, h("h1", null, "Live Terminal is off")), empty("lock", "Turned off by default", "An administrator can turn it on under Settings, Server, Diagnostics.", can("settings") && h("span", {class: "row"}, linkButton("Open the settings", "settings", "#/settings/server"), can("accounts") && linkButton("SSH setup", "lock", "#/terminal/setup"))));
     return;
   }
   const manage = {connections: connectionsPage, logins: loginsPage, sessions: sessionsPage}[id];

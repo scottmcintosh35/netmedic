@@ -1,6 +1,6 @@
 // The Live Terminal in a real browser, over plain HTTP as many people use NetMedic at home: guided diagnostics, tabs, panes, notes.
 // With real SSH sessions it is tested by test_ssh.py, without a browser.
-export const PAGES = ["terminal", "terminal/1", "terminal/connections", "terminal/logins", "terminal/sessions"];
+export const PAGES = ["terminal", "terminal/1", "terminal/connections", "terminal/logins", "terminal/sessions", "terminal/setup"];
 
 export default ({open, post, must, has, sleep}) => {
   const VISIBLE = '$$(".tw-view:not([hidden]) .tw-pane")';
@@ -26,7 +26,7 @@ export default ({open, post, must, has, sleep}) => {
     async "terminal: a check with its colors, what it means, and the files"() {
       const p = await open({script: 'window.saved = []; URL.createObjectURL = b => { b.arrayBuffer().then(x => saved.push([b.type, new TextDecoder("latin1").decode(x)])); return "about:blank#x"; }; HTMLAnchorElement.prototype.click = function () {}; window.blocked = 0; document.addEventListener("securitypolicyviolation", () => { blocked++; });'});
       await again(p, {terminal: true}); await p.go("terminal"); await ready(p); await run(p, "Ping");
-      has(await p.text(".tw-card"), "pings answered", "What to do next"); must(await p.js('return !!$(".xterm-rows .xterm-fg-2")'), "nothing is green");
+      has(await p.text(".tw-card"), "pings answered", "What to do next"); await p.until('$(".xterm-rows .xterm-fg-2")', "something green");
       await p.click(".tw-pane .tw-line button", "TXT"); await p.click(".tw-pane .tw-line button", "PDF"); await p.until("saved.length === 2", "both files");
       const [txt, pdf] = await p.js("return saved");
       has(txt[1], "Ping", "pings answered"); must(!txt[1].includes("\x1b"), "codes of the terminal in the text");
@@ -60,6 +60,15 @@ export default ({open, post, must, has, sleep}) => {
       must(await warned(p), "no warning before leaving");
       await p.click(".tw-side button", "Save note"); await p.until('$("#tw-note").value === "" && $(".tw-side").innerText.includes("Half of a thought")', "the saved note"); must(!await warned(p), "a warning without a reason");
       await p.click("#account-button"); await p.click("#logout"); await p.until('!$("#login").hidden', "the sign-in page"); must(await p.js('return !$(".tw-bench")'), "the workspace is still there");
+      return p;
+    },
+    async "terminal: the page SSH setup explains HTTPS over HTTP, also while the terminal is off"() {
+      const p = await open(); await again(p, {terminal: false, terminal_ssh: false});
+      await p.go("terminal/setup"); await p.until('$$(".tw-check").length >= 6', "the checks"); has(await p.text(), "are missing for SSH", "Why does SSH need HTTPS?");
+      await again(p, {terminal: true, terminal_ssh: true}); await p.go("terminal/connections"); await p.until('$(".tw-hint a")', "the way to the page"); await p.click(".tw-hint a", "Set up HTTPS"); await p.until('location.hash === "#/terminal/setup" && $$(".tw-check").length >= 7', "the checks");
+      has(await p.text(), "It arrives at once.", "This page is not encrypted");
+      await p.fill("#tr-name", "https://wrong/"); await p.click("#main form button.primary"); await p.until('$$("#main form .error").some(e => e.textContent.includes("without https://"))', "what is wrong with the name");
+      await p.fill("#tr-name", "netmedic.example.com"); await p.click("#main form button.primary"); await p.until('$$(".tw-steps > li").length === 5', "the steps"); has(await p.text(".tw-steps"), "caddy:2", "--from https://netmedic.example.com", "Trust the proxy");
       return p;
     },
     async "terminal: a preset of one's own"() {

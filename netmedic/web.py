@@ -42,7 +42,7 @@ from .profile import Recorder
 from .privacy import HIDDEN, display_target, safe_text, safe_values
 from .wizard import Wizard
 
-SCRIPTS = ["terminal", "app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "reporting", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "glpiimport", "importpreview", "columns", "importer", "tickets", "termview", "termlink", "termpanes", "termguide", "termssh", "pdf", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "known", "techhome", "statusview", "statuspage", "status", "map", "mapdraw", "mapmany", "mapside", "maplayout"]
+SCRIPTS = ["terminal", "app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "reporting", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "glpiimport", "importpreview", "columns", "importer", "tickets", "termview", "termlink", "termpanes", "termguide", "termready", "termssh", "pdf", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "known", "techhome", "statusview", "statuspage", "status", "map", "mapdraw", "mapmany", "mapside", "maplayout"]
 STYLES = ["style", "frame", "boards", "wall", "map", "device", "status", "reports", "terminal"]
 VENDOR = {"xterm.mjs": "text/javascript; charset=utf-8", "xterm-fit.mjs": "text/javascript; charset=utf-8", "xterm-search.mjs": "text/javascript; charset=utf-8", "xterm-links.mjs": "text/javascript; charset=utf-8", "xterm.css": "text/css; charset=utf-8", "xterm-license.txt": "text/plain; charset=utf-8"}          # xterm.js, unchanged; only the Live Terminal loads it
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/wall": ("wall.html", "text/html; charset=utf-8"), "/status": ("status.html", "text/html; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
@@ -789,7 +789,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def over_https(self):
         """Does a trusted proxy say that the visitor came with HTTPS?"""
-        return self.headers.get("X-Forwarded-Proto", "").strip().lower() == "https" and self.visitor() != self.client_address[0]
+        return self.headers.get("X-Forwarded-Proto", "").strip().lower() == "https" and bool(self.headers.get("X-Forwarded-For", "").strip()) and signin.trusted(self.client_address[0], self.app.access.rules["proxies"])
 
     def note(self, who, action, text, detail=""):
         """Write into the access log what somebody has done."""
@@ -862,11 +862,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def send_json(self, data, extra=()):
         self._json(data, extra=extra)
 
-    def _cookie(self, token):
-        return "netmedic_session=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d%s" % (token, 7 * 86400, "; Secure" if self.app.secure or self.over_https() else "")
+    def _session_name(self):
+        """With HTTPS the cookie has a name of its own: a browser never lets a page without encryption replace a secure cookie, so nobody could sign in over HTTP any more."""
+        return ("__Host-netmedic", "; Secure") if self.app.secure or self.over_https() else ("netmedic_session", "")
+
+    def _cookie(self, token, seconds=7 * 86400):
+        name, safe = self._session_name()
+        return "%s=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d%s" % (name, token, seconds, safe)
 
     def _token(self):
-        m = re.search(r"(?:^|;\s*)netmedic_session=([\w-]{20,100})", self.headers.get("Cookie", ""))
+        m = re.search(r"(?:^|;\s*)%s=([\w-]{20,100})" % self._session_name()[0], self.headers.get("Cookie", ""))
         return m.group(1) if m else ""
 
     def _body(self, limit):
@@ -982,7 +987,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._request_json()
             app.signin.logout(self._token())
             app.log.add("signout", "Signed out", who["name"], who["how"], self.visitor())
-            return self._json({"ok": True}, extra=(("Set-Cookie", "netmedic_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"),))
+            return self._json({"ok": True}, extra=(("Set-Cookie", self._cookie("", 0)),))
         if get and path == "/api/status":
             return self._json(app.status(who))
         if get and path == "/api/help":

@@ -42,7 +42,7 @@ code { overflow-wrap: anywhere; }
 button, .button, input, select, textarea { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--edge); border-radius: 8px; padding: 8px 14px; min-height: 44px; }
 input, select, textarea { width: 100%; min-width: 0; }
 textarea { resize: vertical; }
-button, .button { cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-align: center; border-color: var(--line); max-width: 100%; overflow-wrap: anywhere; }
+button, .button { cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-align: center; border-color: var(--line); max-width: 100%; overflow-wrap: break-word; }
 button:hover, .button:hover { border-color: var(--edge); background: var(--sunken); }
 button:disabled { opacity: .55; cursor: default; }
 .primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
@@ -234,12 +234,14 @@ table { border-collapse: collapse; width: 100%; font-size: .9375rem; }
 th { text-align: left; font-weight: 600; color: var(--dim); font-size: .875rem; white-space: nowrap; }
 th .sort { border: 0; background: none; box-shadow: none; color: inherit; font: inherit; padding: 4px 0; min-height: 0; text-align: inherit; cursor: pointer; } th .sort:hover { text-decoration: underline; } th[aria-sort="ascending"], th[aria-sort="descending"] { color: inherit; }
 table.wide td { white-space: nowrap; }
-table.numbers th { white-space: normal; vertical-align: bottom; } table.numbers th, table.numbers td { padding-left: 4px; padding-right: 4px; min-width: 0; } table.numbers .num { width: 1%; } table.numbers th { font-size: .8125rem; hyphens: auto; }
+table.numbers th { white-space: normal; vertical-align: bottom; } table.numbers th, table.numbers td { padding-left: 4px; padding-right: 4px; min-width: 0; } table.numbers th { font-size: .8125rem; } table.numbers td:first-child a { white-space: nowrap; } @media (max-width: 1200px) { table.numbers .num { width: 1%; } table.numbers th { hyphens: auto; } }
 th, td { padding: 9px 16px 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 td { overflow-wrap: anywhere; min-width: 92px; }
 td:first-child { min-width: min(150px, 40vw); }
 td code { word-break: normal; overflow-wrap: break-word; }
 td .mono, td code { font-size: .875rem; }
+td button, td .button { white-space: nowrap; }
+.addr { overflow-wrap: break-word; }
 th:last-child, td:last-child { padding-right: 0; }
 tr:last-child td { border-bottom: 0; }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -467,6 +469,10 @@ p.onlysmall { display: none; }
 .tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); }
 .tabs a { padding: 10px 16px; color: var(--dim); text-decoration: none; border-bottom: 3px solid transparent; margin-bottom: -1px; }
 .tabs a[aria-current] { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+@media (max-width: 1500px) { .tabs a { padding-inline: 12px; } .manytabs { gap: 0; } .manytabs a { padding-inline: 8px; } }
+/* many tabs become a list on a phone */
+.tabchoice { display: none; }
+@media (max-width: 700px) { .manytabs { display: none; } .tabchoice { display: flex; gap: 10px; align-items: center; font-weight: 600; } .tabchoice select { flex: 1; } }
 .savebar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: var(--page); border-top: 1px solid var(--line); padding: 12px 0; z-index: 2; }
 .panel > .savebar { background: var(--surface); }
 .paper { max-width: 880px; gap: 22px; padding: 28px; }
@@ -483,6 +489,7 @@ p.onlysmall { display: none; }
   .wizardsteps { gap: 4px; } .wizardsteps a { padding: 6px 0; } .wizardsteps a span:not(.number) { display: none; } p.onlysmall { display: block; }
   .restorelist ul, .restorelist p { margin-left: 0; }
   .tabs { gap: 0 2px; } .tabs a { padding: 9px 10px; }
+  .savebar { gap: 6px; padding: 8px 0; } .savebar button { padding-inline: 9px; font-size: .875rem; }
   .summary { grid-template-columns: minmax(0, 1fr); }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .tile { padding: 12px; }

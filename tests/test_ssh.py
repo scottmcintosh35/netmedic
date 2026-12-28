@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Live Terminal with the real OpenSSH client, over HTTPS: signing in, resizing, reconnecting, refusing.
 
-The device is pretended by ssh_device.py, in a network namespace of its own. Needs root, ip, unshare, openssl and the OpenSSH
+The device is pretended by ssh_device.py, in a network namespace of its own. Needs root, or a system where ordinary users may have namespaces; ip, unshare, openssl and the OpenSSH
 client, and the Python packages cryptography and asyncssh; is skipped elsewhere.
 """
 import base64
@@ -27,12 +27,15 @@ LOGIN = "only-for-this-test"
 PROGRAM = [os.environ["NETMEDIC_PROGRAM"]] if os.environ.get("NETMEDIC_PROGRAM") else [sys.executable, "-m", "netmedic"]          # the finished single file, or the source
 
 
+APART = ["unshare", "-n"] if not os.geteuid() else ["unshare", "-r", "-n"]          # an ordinary user is root only inside, where the system allows that
+
+
 def missing():
-    if os.geteuid():
-        return "needs root"
     for name in ("unshare", "nsenter", "ip", "openssl", "ssh", "ssh-keygen"):
         if not shutil.which(name):
             return "needs " + name
+    if not os.environ.get(INSIDE) and subprocess.run(APART + ["ip", "link", "add", "v0", "type", "veth", "peer", "name", "v1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        return "this computer allows no network of its own here; run it as root"
     try:
         import asyncssh  # noqa: F401
         import cryptography  # noqa: F401
@@ -330,7 +333,7 @@ class SSH(unittest.TestCase):
             self.ok("POST", "/api/accounts", {"name": name, "role": role, "password": PASSWORD})
         ada, tom = self.sign_in("Ada"), self.sign_in("Tom")
         for action, more in (("connections", {}), ("sessions", {}), ("open", {"connection": key, "page": page}), ("login", {"name": "x", "kind": "password", "password": "x", "people": ["Tom"]}), ("terminate", {"session": "x"})):
-            self.refused(action, "authorized administrator", tom, **more)
+            self.refused(action, "only for administrators", tom, **more)
         self.assertNotIn("Mine", json.dumps(self.ask("connections", ada)["connections"]))
         self.refused("open", "not shared with you", ada, connection=key, page=page)
         self.refused("connection-delete", "not shared with you", ada, id=key)
@@ -360,6 +363,65 @@ class SSH(unittest.TestCase):
         for words in ("SSH session requested", "SSH session terminated", "Key of a device confirmed", "SSH login added", "authorization changed"):
             self.assertIn(words, log)
         self.assertNotIn(LOGIN, log)
+
+    def usage(self):
+        """What the server holds: open files, threads, memory in KiB, and programs."""
+        with open("/proc/%d/status" % self.server.pid) as f:
+            s = dict(line.split(":", 1) for line in f)
+        return len(os.listdir("/proc/%d/fd" % self.server.pid)), int(s["Threads"]), int(s["VmRSS"].split()[0]), self.children().count("HostKeyAlias")
+
+    def test_many_at_once_and_nothing_is_left(self):
+        key = self.connection("Many", self.login("Many", kind="password", password=LOGIN))
+
+        def round_(n):
+            page = "%032x" % (0xc0000 + n)
+            s, found = Stream(page, self.cookie), []
+            tries = [threading.Thread(target=lambda: found.append(self.call("POST", "/api/terminal", {"action": "open", "connection": key, "page": page, "rows": 24, "cols": 80}))) for _ in range(10)]
+            for t in tries:
+                t.start()
+            for t in tries:
+                t.join()
+            sids = [data["session"]["id"] for status, data, _ in found if status == 200]
+            self.assertEqual(len(sids), 8, "ten at the same moment, and eight are allowed for one person")
+            self.assertTrue(all("Active sessions" in data["error"] for status, data, _ in found if status != 200))
+            for i, sid in enumerate(sids):
+                s.wait(sid, b"$ ", 30)
+                self.ask("resize", session=sid, rows=20 + i, cols=90 + i)
+                self.type(sid, "say only-%d\r" % i)
+            for i, sid in enumerate(sids):                 # each has its own size and its own output
+                s.wait(sid, b"[only-%d]" % i)
+                self.type(sid, "size\r")
+                s.wait(sid, b"[%d x %d]" % (20 + i, 90 + i))
+                self.assertEqual(set(re.findall(rb"\[only-\d\]", s.out[sid])), {b"[only-%d]" % i}, "something of another session")
+            for i, sid in enumerate(sids):                 # half of them are closed here, half by the device
+                self.type(sid, "exit\r") if i % 2 else self.ask("close", session=sid)
+            for sid in sids[1::2]:                         # a page that closed one itself is not told again
+                self.assertEqual(s.until(s.over, sid), "ended")
+            s.leave()
+
+        def settled():
+            end = time.time() + 20
+            while time.time() < end and self.usage()[3]:
+                time.sleep(0.2)
+            time.sleep(2)
+            return self.usage()
+
+        for n in range(2):                                 # the first rounds fill what is kept for later
+            round_(n)
+        first = settled()
+        for n in range(2, 2 + int(os.environ.get("ROUNDS", 4))):
+            round_(n)
+        last, end = settled(), time.time() + 30             # that a page has gone away is noticed by the next sign of life, every 10 seconds
+        while time.time() < end and (last[0] > first[0] or last[1] > first[1]):
+            time.sleep(1)
+            last = self.usage()
+        print("files, threads, KiB, ssh: %s -> %s" % (first, last), file=sys.stderr)
+        self.assertEqual(last[3], 0, "ssh goes on although every session is over")
+        self.assertLessEqual(last[0], first[0], "open files are left")
+        self.assertLessEqual(last[1], first[1], "threads are left")
+        self.assertLess(last[2], first[2] + 12 * 1024, "memory grows")
+        run_ = subprocess.run(["ps", "-eo", "ppid,stat,args"], stdout=subprocess.PIPE).stdout.decode()
+        self.assertFalse([x for x in run_.splitlines() if x.split()[0] == str(self.server.pid) and x.split()[1].startswith("Z")], "dead programs that nobody has collected")
 
     def test_never_the_server(self):
         own = self.ok("POST", "/api/devices", {"name": "Myself", "category": "server", "address": US})["id"]
@@ -406,5 +468,5 @@ if __name__ == "__main__":
         print("skipped: " + why)
         sys.exit(0)
     if not os.environ.get(INSIDE):
-        sys.exit(subprocess.call(["unshare", "-n", sys.executable] + sys.argv, env=dict(os.environ, **{INSIDE: "1"})))
+        sys.exit(subprocess.call(APART + [sys.executable] + sys.argv, env=dict(os.environ, **{INSIDE: "1"})))
     unittest.main()

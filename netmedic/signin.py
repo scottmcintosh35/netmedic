@@ -32,6 +32,16 @@ def browser_of(agent):
     return name + (" on " + system if system else "")
 
 
+def trusted(peer, proxies):
+    """Is this the address of a proxy that an administrator trusts?"""
+    try:
+        address = ipaddress.ip_address(peer.split("%")[0])
+        address = getattr(address, "ipv4_mapped", None) or address
+        return any(address in ipaddress.ip_network(p) for p in proxies)
+    except ValueError:
+        return False
+
+
 def client(peer, forwarded, proxies):
     """The address of the visitor. What a proxy says counts only if the proxy is trusted; the first address from the right that is not a trusted one is the visitor."""
     plain = lambda a: getattr(a, "ipv4_mapped", None) or a                 # ::ffff:10.0.0.5 is 10.0.0.5

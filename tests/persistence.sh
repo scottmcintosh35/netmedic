@@ -4,7 +4,7 @@
 # It uses a container and a volume of its own, and removes both at the end.
 set -eu
 export MSYS_NO_PATHCONV=1                                  # Git for Windows: leave /data alone
-NEW=$1 OLD=${2:-ghcr.io/scottmcintosh35/netmedic:1.8.2} NAME=netmedic-persistence-$$
+NEW=$1 OLD=${2:-ghcr.io/scottmcintosh35/netmedic:1.9.1} NAME=netmedic-persistence-$$
 trap 'docker rm -f "$NAME" > /dev/null 2>&1 || true; docker volume rm "$NAME" > /dev/null 2>&1 || true' EXIT INT TERM
 
 replace() {
@@ -74,6 +74,35 @@ def looks():                                               # branding, dashboard
     assert [n["text"] for n in call("/api/device/%d" % device)["remarks"]] == ["Second shelf"], call("/api/device/%d" % device)
 def shown():
     return call("/api/monitor?period=24h")
+HTTPS, inside = {"X-Netmedic": "1", "X-Forwarded-For": "127.0.0.2", "X-Forwarded-Proto": "https"}, [""]
+def through(path, body):                                   # as a browser behind a trusted proxy: SSH is only for encrypted ways
+    q = urllib.request.Request("http://127.0.0.1:8787" + path, json.dumps(body).encode(), dict(HTTPS, Cookie=inside[0]))
+    try:
+        with urllib.request.urlopen(q, timeout=20) as r:
+            inside[0] = (r.headers.get("Set-Cookie") or inside[0]).split(";")[0]
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        raise SystemExit("%s %s" % (path, e.read().decode()[:300]))
+def modern():                                              # the version from which the browser makes SSH connections
+    return tuple(map(int, call("/api/session")["version"].split("."))) >= (1, 9, 1)
+def store_ssh():
+    call("/api/settings", {"terminal": True, "terminal_ssh": True})
+    call("/api/access/rules", {"proxies": ["127.0.0.1"]})
+    through("/api/login", {"password": "local-test-only"})
+    router = call("/api/devices", {"name": "SSH router", "category": "router", "address": "192.168.50.9"}) and next(d["id"] for d in call("/api/devices")["devices"] if d["name"] == "SSH router")
+    login = through("/api/terminal", {"action": "login", "name": "Lab login", "kind": "password", "password": "local-test-ssh-login", "people": ["administrator"]})["id"]
+    through("/api/terminal", {"action": "connection", "name": "Lab router", "folder": "Lab", "device": router, "port": 2222, "user": "reader", "credential": login, "people": ["administrator"]})
+def ssh_kept():                                            # the connection, and the login: encrypted on the disk, and still to be opened
+    import glob, os, sys
+    through("/api/login", {"password": "local-test-only"})
+    d = through("/api/terminal", {"action": "connections"})
+    assert [(c["name"], c["folder"], c["port"], c["user"]) for c in d["connections"]] == [("Lab router", "Lab", 2222, "reader")] and [x["name"] for x in d["logins"]] == ["Lab login"] and not d["problem"], d
+    sys.path.insert(0, "/usr/local/bin/netmedic")
+    from netmedic import termstore
+    t = termstore.TermStore("/data")
+    assert ["local-test-ssh-login" in json.dumps(t.vault.open(c["secret"])) for c in t.credentials().values()] == [True]
+    assert os.stat("/data/terminal.key").st_mode & 0o77 == 0 and "local-test-ssh-login" not in json.dumps(d)
+    assert not [f for f in glob.glob("/data/**", recursive=True) if os.path.isfile(f) and b"local-test-ssh-login" in open(f, "rb").read()], "a password lies readable on the disk"
 def history():                                             # the target that is down, and its outage
     d = shown()
     return next(t for t in d["targets"] if t["name"] == "Ledger"), next(i for i in d["incidents"] if i["name"] == "Ledger")
@@ -98,7 +127,9 @@ t, i = history()
 assert t["status"] == "problem" and i["end"] is None, (t, i)
 open("/data/expected", "w").write(repr(i["start"]))
 open("/data/setup", "w").write(call("/api/session").get("setup") or "done")          # before 1.5 there was no assistant, and an update must not open it
-before()'
+before()
+if modern():
+    store_ssh(), ssh_kept()'
 replace "$NEW"
 ask "update: everything is still there, and the outage is an incident now" '
 before()
@@ -109,10 +140,13 @@ assert [b["name"] for b in call("/api/baselines")] == ["First"] and [w["name"] f
 assert call("/api/session")["setup"] == open("/data/setup").read()
 case = next(x for x in call("/api/incidents")["incidents"] if x["name"] == "Ledger")
 assert case["start"] == began, case
+import os
+if not os.path.exists("/data/terminal.db"):
+    store_ssh()
+ssh_kept()
 call("/api/incidents/%d" % case["id"], {"note": "Seen after the update"})
 call("/api/devices", {"name": "Test switch", "category": "switch", "address": "192.0.2.2"})
 assert not any(c["on"] for c in call("/api/connections")["connections"]), "a connection is on after the update"
-import os
 assert not os.path.exists("/data/connect.db"), "there is a file that nobody needs yet"
 call("/api/connections/zabbix", {"on": True, "url": "http://127.0.0.1:9", "plain": True, "token": "local-test-token"})
 key = call("/api/connections/snmp/profiles", {"name": "Switches", "version": "3", "user": "reader", "auth": "sha256", "auth_password": "local-test-token-1", "priv": "aes", "priv_password": "local-test-token-2"})["saved"]
@@ -153,7 +187,7 @@ assert {"branding", "boards", "map", "statuspage"} <= {p["part"] for p in call("
 replace "$NEW"
 ask "a killed and replaced container: the history goes on" '
 before("Hanna", "Bert", "Lea")
-linked(), looks()
+linked(), looks(), ssh_kept()
 assert refused("Bert", "local-test-bert-1") and call("/api/access")["rules"]["idle_hours"] == 8 and any(e["text"] == "Role saved" for e in call("/api/access/log")["events"])
 began, had = float(open("/data/expected").read()), points()
 wait(lambda: points() > had, 45)
@@ -165,7 +199,7 @@ device = next(d for d in call("/api/devices")["devices"] if d["name"] == "Test s
 call("/api/devices/%d" % device["id"], method="DELETE")
 made = call("/api/backup")["files"][0]["name"]             # and back from the encrypted backup, which is in the volume as well
 r = call("/api/backup/restore", {"name": made, "parts": ["devices", "map"], "password": "local-test-backup"})
-assert r["restored"]["parts"] and [d["name"] for d in call("/api/devices")["devices"]] == ["Test switch"], r
+assert r["restored"]["parts"] and [d["name"] for d in call("/api/devices")["devices"] if d["name"] != "SSH router"] == ["Test switch"], r
 looks()                                                    # the note and the line on the map belong to the device again
 call("/api/connections/zabbix", method="DELETE")
 r = call("/api/backup/restore", {"name": made, "parts": ["connections"], "password": "local-test-backup"})
@@ -176,7 +210,7 @@ version = tuple(map(int, call("/api/session")["version"].split(".")))
 assert refused("Bert", "local-test-bert-1")
 if version >= (1, 6):
     before("Hanna", "Bert", "Lea")
-    assert [d["name"] for d in call("/api/devices")["devices"]] == ["Test switch"] and call("/api/backup", {})["files"]
+    assert [d["name"] for d in call("/api/devices")["devices"] if d["name"] != "SSH router"] == ["Test switch"] and call("/api/backup", {})["files"]
     assert call("/api/login", {"name": "Hanna", "password": "local-test-hanna-1"}, cookie=[""])["ok"], "an own role with a new permission is lost"
 else:                                                      # it knows no blocks, limits and own roles, so it must not know these accounts either
     before()
@@ -188,14 +222,16 @@ else:
     import sqlite3, glob
     copies = [f for f in glob.glob("/data/monitor*.db") if sqlite3.connect(f).execute("PRAGMA user_version").fetchone()[0] == 1]
     assert len(copies) == 1 and sqlite3.connect(copies[0]).execute("SELECT count(*) FROM incident").fetchone()[0] >= 1, copies          # the history from before the update
+if modern():
+    ssh_kept()
 call("/api/settings", {"latency_warn_ms": 150, "gateway_warn_ms": 40})'
 replace "$NEW"
 ask "and forward again: nothing was lost" '
 before("Hanna", "Bert", "Lea")
 assert refused("Bert", "local-test-bert-1") and call("/api/login", {"name": "Lea", "password": "local-test-lea-1"}, cookie=[""])["ok"]
 assert shown()["on"] and history()[1]["start"] == float(open("/data/expected").read()) and [b["name"] for b in call("/api/baselines")] == ["First"]
-assert [d["name"] for d in call("/api/devices")["devices"]] == ["Test switch"] and len(call("/api/backup")["files"]) >= 2
-linked(), looks()
+assert [d["name"] for d in call("/api/devices")["devices"] if d["name"] != "SSH router"] == ["Test switch"] and len(call("/api/backup")["files"]) >= 2
+linked(), looks(), ssh_kept()
 role = next(r for r in call("/api/access")["roles"] if r["label"] == "Help desk")
 assert "wallboards" in role["chosen"], role
 print("the history file has %d KB" % (shown()["size"] / 1024))'

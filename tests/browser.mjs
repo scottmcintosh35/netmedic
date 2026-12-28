@@ -18,7 +18,7 @@ import {SEE} from "./browser_see.mjs";
 import terminal, {PAGES as TERMINAL} from "./browser_terminal.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url))), PASSWORD = process.env.NETMEDIC_PASSWORD || "local-test-only", SAM = "local-test-sam-1", sleep = ms => new Promise(r => setTimeout(r, ms));
-const WIDTHS = [375, 768, 1024, 1366, 1920, 2560], own = !process.env.NETMEDIC_URL, port = 8700 + process.pid % 90, URL_ = process.env.NETMEDIC_URL || `http://127.0.0.1:${port}`, work = mkdtempSync(join(tmpdir(), "netmedic-browser-"));
+const WIDTHS = [375, 768, 1024, 1366, 1920, 2560], own = !process.env.NETMEDIC_URL, port = await new Promise(ok => { const x = createServer(); x.listen(0, "127.0.0.1", () => { const n = x.address().port; x.close(() => ok(n)); }); }), URL_ = process.env.NETMEDIC_URL || `http://127.0.0.1:${port}`, work = mkdtempSync(join(tmpdir(), "netmedic-browser-"));
 const found = [process.env.CHROME, "google-chrome", "chromium", "chromium-browser", "/usr/bin/google-chrome", "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
   .filter(Boolean).find(p => /[\\/]/.test(p) ? existsSync(p) : spawnSync("sh", ["-c", "command -v " + p]).status === 0);
 if (!found) { console.error("no Chrome, Chromium or Edge was found; set CHROME to its path"); process.exit(2); }
@@ -127,6 +127,13 @@ const links = linked && await import(process.argv[2] === "--look" ? "./browser_l
     has(await p.text(), "How can we help you today?", "Status of each part");
     await p.click("#account-button"); await p.click("#logout"); await p.until('!$("#login").hidden', "the sign-in page again");
     return p;
+  },
+  async "on a phone: the settings from a list, and the rarer actions of a device behind one button"() {
+    const p = await open({width: 390, height: 844}); await p.go("settings/server"); await p.until('$("#settings-show") && $("#settings-show").getClientRects().length', "the list"); must(!await p.js('return $(".manytabs").getClientRects().length'), "tabs and list at once");
+    await p.js('const e = $("#settings-show"); e.value = "backup"; e.dispatchEvent(new Event("change"))'); await p.until('location.hash === "#/settings/backup" && $("#main").innerText.includes("backup")', "the backup page");
+    const known = await p.js('return (await (await fetch("/api/devices")).json()).devices'), id = known.length ? known[0].id : (await post(p, "/api/devices", {name: "Phone page", category: "printer", address: "192.0.2.77"})).data.id, seen = '$$(".quick > *").filter(e => e.getClientRects().length)';
+    await p.go("devices/" + id); await p.until('$(".quick")', "the device"); must(await p.js(`return ${seen}.length`) <= 8, "too many buttons");
+    await p.click(".allactions"); await p.until(`${seen}.length > 8 && !$(".allactions").getClientRects().length`, "all actions"); await p.click(".quick .button", "Add note"); await p.until('location.hash.includes("/notes")', "the notes"); return p;
   },
   async "a guided test from the first click to the report"() {
     const p = await open({width: 390, height: 844});

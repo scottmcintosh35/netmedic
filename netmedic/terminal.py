@@ -15,7 +15,7 @@ import subprocess
 import threading
 import time
 
-from . import guided, permissions, settings, sshclient, termstore
+from . import guided, permissions, ready, settings, sshclient, termstore
 from .core import UserError
 from .permissions import allowed
 from .sshclient import NEWS, Client
@@ -24,7 +24,7 @@ from .store import StoreError
 ROOT = Path("/etc/netmedic-ssh")                         # connections that the owner of the server has put there; see LIVE-TERMINAL.md
 PRIVATE = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 MOST, MOST_EACH, KEEP_ENDED, PAGE_ID = 16, 8, 60, re.compile(r"^[0-9a-f]{32}$")
-WHY = {"ended": "The device has ended the session.", "lost": "The connection to the device was lost, or the sign-in did not work.", "closed": "Closed.", "idle": "Closed, because nothing was typed for too long.", "longest": "Closed, because the longest time for a session is over.",
+WHY = {"ended": "The device has ended the session.", "lost": "The connection to the device was lost, or the sign-in did not work. To see at which step it fails, use Test under Live Terminal \u2192 Connections.", "closed": "Closed.", "idle": "Closed, because nothing was typed for too long.", "longest": "Closed, because the longest time for a session is over.",
        "page": "Closed, because its page was gone for too long.", "signout": "Closed, because you are not signed in any more.", "changed": "Closed, because the connection, the device or your permissions were changed.", "terminated": "An administrator has ended this session.", "off": "Closed, because the server of NetMedic was stopped."}
 
 
@@ -93,10 +93,13 @@ def command(p):
     return sshclient.arguments(p["ip"], p["port"], p["user"], str(known), pty=p.get("pty") is not False, auth="key", key=str(key))
 
 
+ONLY = "SSH is only for administrators who may see the accounts and the devices"
+
+
 class Terminal:
     def __init__(self, app):
         self.app, self.lock, self.sessions, self.pages, self.tools = app, threading.Lock(), {}, {}, {}
-        self.opening, self.reaping, self.found, self.testing = 0, False, {}, threading.BoundedSemaphore(3)
+        self.opening, self.reaping, self.found, self.testing = [], False, {}, threading.BoundedSemaphore(3)
         self.store, self.problem = None, None
         self.reload()
 
@@ -120,14 +123,16 @@ class Terminal:
             raise UserError("Live Terminal is disabled. See Settings → Server → Diagnostics.")
 
     def ssh(self, who, secure):
-        if not secure or not administrator(who):
-            raise UserError("SSH requires HTTPS and an authorized administrator.")
+        if not administrator(who):
+            raise UserError(ONLY)
+        if not secure:
+            raise UserError("SSH needs HTTPS: over HTTP, others in the network could read passwords and everything that you type. Live Terminal → SSH setup shows what to do. Guided diagnostics work without it.")
 
     def entitled(self, who, ref):
         """Everything that decides about a session, or UserError. A running session is ended as soon as any of it is different."""
         s = settings.current()
         if not s["terminal"] or not administrator(who):
-            raise UserError("SSH requires HTTPS and an authorized administrator.")
+            raise UserError(ONLY)
         if isinstance(ref, str) and ref.startswith("host:"):
             for key in folder_devices():
                 try:
@@ -157,6 +162,9 @@ class Terminal:
     # --- requests ------------------------------------------------------------------------------------------------------------------
 
     def handle(self, handler, who, body):
+        if body.get("action") in ("ready", "https") and administrator(who):          # explains, and works while everything is still turned off
+            r = ready.check(self.app, handler, body.get("scheme"))
+            return r if body["action"] == "ready" else ready.files(body.get("name"), body.get("port", 443), body.get("public") is True, r["own_network"], r["port"])
         self.entry(who)
         action, secure = body.get("action"), self.app.secure or handler.over_https()
         f = {"info": self.info, "run": self.run, "preset": self.save_preset, "preset-delete": self.drop_preset}.get(action) if isinstance(action, str) else None
@@ -368,9 +376,11 @@ class Terminal:
             raise UserError("test the connection first, and confirm the key of the device")
         with self.lock:                                    # only the place is taken here: what follows may take seconds, and others go on meanwhile
             live = [c for c in self.sessions.values() if c.ended is None]
-            if len(live) + self.opening >= MOST or sum(c.owner[0] == owner[0] for c in live) >= MOST_EACH:
-                raise UserError("Close another session first.")
-            self.opening += 1
+            if len(live) + len(self.opening) >= MOST:
+                raise UserError("%d SSH sessions are open, the most that NetMedic allows. Close one under Live Terminal \u2192 Active sessions" % MOST)
+            if sum(c.owner[0] == owner[0] for c in live) + self.opening.count(owner[0]) >= MOST_EACH:
+                raise UserError("You have %d open SSH sessions, the most for one person. Close one under Live Terminal \u2192 Active sessions" % MOST_EACH)
+            self.opening.append(owner[0])
         sid, address = secrets.token_hex(16), handler.visitor()
         detail = "Device %d / %s / %s" % (facts["device"], facts["name"], sid[:8])
         note = lambda text, more="": self.app.log.add("data", text, who["name"], who.get("how", ""), address, detail + more)
@@ -384,20 +394,22 @@ class Terminal:
             def ended(c):
                 note("SSH session " + {"terminated": "terminated by an administrator", "page": "expired", "idle": "expired", "longest": "expired", "signout": "ended by signing out", "changed": "ended: authorization changed", "lost": "lost"}.get(c.reason, c.reason), " / %d s / %s" % (time.time() - c.began, c.reason))
             c = Client(args, env, holds, size, ended)
-        except OSError as e:
-            raise UserError("the session cannot be started: %s" % (e.strerror or e))
-        finally:
+            limit = lambda own, general: 60 * (min(own, general) if own else general)
+            mine = facts.get("connection") or {"idle": 0, "longest": 0}
+            c.id, c.owner, c.ref, c.facts, c.token, c.idle, c.longest, c.who, c.address, c.page = sid, owner, ref, facts, handler._token(), limit(mine["idle"], s["terminal_idle"]), limit(mine["longest"], s["terminal_longest"]), who["name"], address, body.get("page")
+            with self.lock:                                # out of one list and into the other at the same moment
+                self.sessions[sid] = c
+                self.opening.remove(owner[0])
+                page["ssh"][sid] = 0
+                if not self.reaping:
+                    self.reaping = True
+                    threading.Thread(target=self.reap, daemon=True).start()
+        except Exception as e:
             with self.lock:
-                self.opening -= 1
-        limit = lambda own, general: 60 * (min(own, general) if own else general)
-        mine = facts.get("connection") or {"idle": 0, "longest": 0}
-        c.id, c.owner, c.ref, c.facts, c.token, c.idle, c.longest, c.who, c.address, c.page = sid, owner, ref, facts, handler._token(), limit(mine["idle"], s["terminal_idle"]), limit(mine["longest"], s["terminal_longest"]), who["name"], address, body.get("page")
-        with self.lock:
-            self.sessions[sid] = c
-            page["ssh"][sid] = 0
-            if not self.reaping:
-                self.reaping = True
-                threading.Thread(target=self.reap, daemon=True).start()
+                self.opening.remove(owner[0])
+            if isinstance(e, OSError):
+                raise UserError("the session cannot be started: %s" % (e.strerror or e))
+            raise
         if self.store and not isinstance(ref, str):
             self.store.mark(who, ref, used=time.time())
         sshclient.tell()

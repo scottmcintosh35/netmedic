@@ -90,7 +90,7 @@ export function trail(page, title, names, box, inner) {
   $("trail").replaceChildren(h("ol", null, parts.map(([p, text]) => h("li", null, h("a", {href: "#/" + p}, text), icon("arrow", 14))), h("li", null, last)));
   if (!inner) return;
   last.textContent = "…";
-  const look = () => { const x = box.querySelector("h1"), text = x && x.textContent.trim(); if (text && text !== last.textContent) last.textContent = last.title = text; };
+  const look = () => { const x = box.querySelector("h1"), text = x && x.textContent.trim(); if (text && text !== last.textContent) last.textContent = last.title = text; const before = last.parentElement.previousElementSibling; if (before && text) before.hidden = text === title; };
   seen = new MutationObserver(look); seen.observe(box, {childList: true, subtree: true, characterData: true}); look();
 }
 

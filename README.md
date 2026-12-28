@@ -1,6 +1,6 @@
 # netmedic
 
-**1.9.1** • [Live Terminal: setup, SSH connections and building on Windows](LIVE-TERMINAL.md)
+**1.9.2** • [Live Terminal: setup, SSH connections and building on Windows](LIVE-TERMINAL.md)
 
 
 Network troubleshooting for a Linux server, in the browser or on the command line. Choose a problem, run the test, and read
@@ -22,7 +22,7 @@ and the wire directly, so it works on minimal servers where `dig`, `mtr`, `tcpdu
 * **[Administrator guide](docs/administrator-guide.md)**: accounts, Active Directory, single sign-on, services, monitoring, devices, locations, reports, alerts, backups, settings, upgrading, troubleshooting.
 * **[Dashboards](docs/dashboards.md)**, **[Wallboards](docs/wallboards.md)**, **[Network map](docs/network-map.md)**, **[Service status page](docs/status-page.md)**, **[Branding](docs/branding.md)**.
 * **[Connections](docs/connections.md)**: Zabbix, NetBox, GLPI, Zoho Desk, and switches, UPSs and servers over SNMP.
-* **[Changelog](CHANGELOG.md)**: what is new in 1.9.1.
+* **[Changelog](CHANGELOG.md)**: what is new in 1.9.2.
 
 ## Install with Portainer
 
@@ -62,13 +62,14 @@ the source can stay.
 | `NETMEDIC_PASSWORD` | made up | Left empty, a password is made up at the first start and printed in the container log. |
 | `NETMEDIC_PORT` | `8787` | Choose another one if this port is taken. |
 | `NETMEDIC_BIND` | `0.0.0.0` | One address of the server, to listen only there. |
-| `NETMEDIC_VERSION` | `latest` | For example `1.8.3`, to stay on one version. |
+| `NETMEDIC_VERSION` | `latest` | For example `1.9.2`, to stay on one version. |
 | `TZ` | `UTC` | Time zone of the times in the output, for example `America/Chicago`. |
 
 To update, open the stack, choose **Pull and redeploy**, turn on **Re-pull image and redeploy**, then **Update**. Without
 the re-pull the old version can stay. A stack from the web editor has **Update the stack** on its **Editor** tab instead.
 
 Everything that NetMedic stores, including the monitoring history, is in the `data` volume and stays there when the container is replaced. Without Portainer: `docker compose up -d`.
+To use NetMedic over HTTPS, which SSH in the Live Terminal needs, add [compose.https.yaml](compose.https.yaml) as a second stack: see [HTTPS](docs/administrator-guide.md#https).
 The command line is there too: `docker exec -it netmedic netmedic doctor`.
 
 ### In the browser

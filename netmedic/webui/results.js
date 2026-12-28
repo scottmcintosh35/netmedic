@@ -15,7 +15,7 @@ export function runsTable(jobs, remove) {
   if (!jobs.length) return h("p", {class: "dim"}, "Nothing here yet.");
   const headers = ["Test", "Result", "Finding", "Started"];
   if (remove) headers.push("Actions");
-  return table(headers, jobs.map(j => [h("a", {class: j.problem ? null : "mono", href: "#/job/" + j.id, "data-key": j.id}, j.title), badge(j.status), j.headline || j.verdict || "–", when(j.started, true), ...(remove ? [j.ended ? confirmButton("Delete", "Delete for good?", () => remove(j), {"aria-label": "Delete " + j.title}) : ""] : [])]), {label: "Runs"});
+  return table(headers, jobs.map(j => [h("a", {class: j.problem ? null : "mono", href: "#/job/" + j.id, "data-key": j.id}, j.title), badge(j.status), j.headline || j.verdict || "–", h("span", {class: "nobr"}, when(j.started, true)), ...(remove ? [j.ended ? confirmButton("Delete", "Delete for good?", () => remove(j), {"aria-label": "Delete " + j.title}) : ""] : [])]), {label: "Runs"});
 }
 
 /** One event of the technical output. plain collects the same as text. */

@@ -33,7 +33,7 @@ SCHEMA = [
     ("general", "timeout", "number", 5, "Time limit of one connection test (seconds)", "Used by guided tests and saved services without their own limit.", (1, 30)),
     ("general", "duration", "choice", 60, "Connection stability test", "The length that is suggested first.", [(60, "1 minute"), (300, "5 minutes"), (900, "15 minutes"), (1800, "30 minutes")]),
     ("diagnostics", "terminal", "flag", False, "Enable Live Terminal", "Guided, read-only diagnostics for everybody who may run guided tests, also without HTTPS. Interactive SSH is separate.", None),
-    ("diagnostics", "terminal_ssh", "flag", False, "Allow saved SSH connections in the Live Terminal", "Only for administrators, only over HTTPS, and only to known devices. Connections are made under Live Terminal > Connections.", None),
+    ("diagnostics", "terminal_ssh", "flag", False, "Allow saved SSH connections in the Live Terminal", "Only for administrators, only over HTTPS, and only to known devices. Live Terminal > SSH setup shows what is still missing.", None),
     ("diagnostics", "terminal_idle", "number", 10, "End an SSH session after so many minutes without typing", "A connection can have a shorter time of its own.", (1, 240)),
     ("diagnostics", "terminal_longest", "number", 60, "End every SSH session after so many minutes", "A connection can have a shorter time of its own.", (5, 1440)),
     ("diagnostics", "terminal_grace", "number", 60, "Keep an SSH session for so many seconds when its page is gone", "So that a reload or a short interruption does not end it. Signing out always ends it at once.", (15, 900)),

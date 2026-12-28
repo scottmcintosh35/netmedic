@@ -1,0 +1,18 @@
+# HTTPS in front of NetMedic, as a second stack. NetMedic and its stack stay as they are.
+#   Portainer: Stacks → Add stack, name netmedic-https, with this file and the variable NETMEDIC_NAME.
+#   Compose:   NETMEDIC_NAME=netmedic.example.com docker compose -p netmedic-https -f compose.https.yaml up -d
+# Live Terminal → SSH setup in NetMedic writes the same for your server, and shows what comes next. See LIVE-TERMINAL.md.
+services:
+  caddy:
+    image: caddy:2
+    container_name: netmedic-caddy
+    restart: unless-stopped
+    network_mode: host
+    # NETMEDIC_NAME is the name or the address of the server, as people enter it in the browser. For another port than 443: 192.168.50.10:8443
+    # Caddy makes the certificate itself. For a name that can be reached from the internet, leave out the last two words, and it gets a public one.
+    command: caddy reverse-proxy --from https://${NETMEDIC_NAME:?enter the name or address of the server} --to 127.0.0.1:${NETMEDIC_PORT:-8787} --internal-certs --disable-redirects
+    volumes:
+      - caddy:/data
+
+volumes:
+  caddy:
