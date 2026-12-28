@@ -3,3 +3,10 @@
 dist
 tests
 **/__pycache__
+
+*.key
+**/*.key
+netmedic-ssh
+profiles.json
+known_hosts
+*.tar

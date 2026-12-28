@@ -7,12 +7,12 @@ import {icon} from "/icons.js";
 const outside = (href, text) => h("a", {class: "button", href, target: "_blank", rel: "noopener noreferrer"}, icon("arrow", 18), h("span", null, text));
 const value = v => v ? h("span", {class: "pre"}, v) : h("span", {class: "dim"}, "nothing");
 const failure = error => e => { if (e.status !== 401) error.textContent = e.message; };
-export const glpiPage = (main, id, query) => id === "history" ? past(main, query) : id === "import" ? importPage(main, query) : id === "pair" ? pair(main, query) : list(main, query);
+export const glpiPage = (main, id, query) => id === "phones" ? phones(main) : id === "history" ? past(main, query) : id === "import" ? importPage(main, query) : id === "pair" ? pair(main, query) : list(main, query);
 /** From the list of devices: read GLPI again, and show the comparison. Whoever may not change anything sees the last one. */
 export async function reconcile() { if (can("glpi")) await api("/api/glpi/now", {body: {}}); location.hash = "#/glpi"; }
 
 export function frame(main, here, lead) {
-  main.append(h("div", {class: "pagehead"}, h("h1", null, "GLPI"), h("p", {class: "lead"}, lead)), deviceTabs("glpi") || "", h("nav", {class: "tabs second", "aria-label": "GLPI"}, [["glpi", "Compare"], ["glpi/import", "Import"], ["glpi/history", "Changes"]].map(([k, t]) => h("a", {href: "#/" + k, "aria-current": k === here ? "page" : null}, t))));
+  main.append(h("div", {class: "pagehead"}, h("h1", null, "GLPI"), h("p", {class: "lead"}, lead)), deviceTabs("glpi") || "", h("nav", {class: "tabs second", "aria-label": "GLPI"}, [["glpi", "Compare"], ["glpi/import", "Import"], ...(can("glpi") && can("connections") ? [["glpi/phones", "Static phones"]] : []), ["glpi/history", "Changes"]].map(([k, t]) => h("a", {href: "#/" + k, "aria-current": k === here ? "page" : null}, t))));
 }
 
 // --- what would change, and doing it --------------------------------------------------------------------------------------
@@ -70,7 +70,9 @@ function list(main, query) {
     const mark = r => h("input", {type: "checkbox", checked: picked.has(r.device.id), "aria-label": "Mark " + r.device.name, onchange: ev => { if (ev.currentTarget.checked) picked.add(r.device.id); else picked.delete(r.device.id); wish.count(); }});
     const what = r => r.synced ? h("span", {title: when(r.synced)}, "Confirmed " + ago(r.synced, d.now)) : r.text || h("span", {class: "row nowrap start"}, statusIcon("healthy", 18), "They belong together");
     const buttons = r => h("div", {class: "row"}, r.device && r.asset || d.may ? h("a", {class: "button", href: both(r), "aria-label": `${r.device && r.asset ? "Compare" : r.asset ? "Choose the device" : "Choose the asset"}: ${called(r)}`}, r.device && r.asset ? "Compare" : r.asset ? "Choose the device" : "Choose the asset") : null,
-      d.may && f.kind === "possible" ? [h("button", {type: "button", "aria-label": `The same: ${r.device.name}`, onclick: () => act("link", {ref: r.asset.ref, device: r.device.id}, "Joined")}, "The same"), h("button", {type: "button", "aria-label": `Not the same: ${r.device.name}`, onclick: () => act("ignore", {device: r.device.id, ref: r.asset.ref, on: true}, "Saved")}, "Not the same")] : null);
+      d.may && r.joined && r.asset.kind === "Phone" && !r.device.last && f.kind === "confirmed" ?
+        h("a", {class: "button", href: "#/glpi/pair" + queryText({ref: r.asset.ref, discovery: 1})}, "Match discovery") : null,
+      d.may && f.kind === "possible" && r.asset.kind !== "Phone" ? [h("button", {type: "button", "aria-label": `The same: ${r.device.name}`, onclick: () => act("link", {ref: r.asset.ref, device: r.device.id}, "Joined")}, "The same"), h("button", {type: "button", "aria-label": `Not the same: ${r.device.name}`, onclick: () => act("ignore", {device: r.device.id, ref: r.asset.ref, on: true}, "Saved")}, "Not the same")] : null);
     const marks = d.may && joined;
     redraw(rows, d.rows.length ? table([...(marks ? ["Mark"] : []), "Device", "Asset in GLPI", "What about it", "Actions"], d.rows.map(r => [...(marks ? [r.joined ? mark(r) : ""] : []), here(r.device), there(r.asset), what(r), buttons(r)]), {label: "Devices and assets", class: marks ? "marked" : ""}) : h("p", null, f.q ? "Nothing fits." : s.worked ? "Nothing here." : "GLPI has not been read yet."));
   }
@@ -89,7 +91,7 @@ const WORDS = {missing: ["attention", "Missing here"], update: ["attention", "Ne
 async function pair(main, query) {
   const device = Number(query.get("device")) || null, ref = query.get("ref") || "", error = errorLine(), body = h("div", {class: "stack"}, loading()), preview = h("div");
   main.append(h("nav", {class: "crumbs", "aria-label": "Way back"}, h("a", {href: "#/glpi"}, icon("back", 16), "Compare with GLPI")), error);
-  if (!device || !ref) return pick(main, device, ref, error);
+  if (!device || !ref) return pick(main, device, ref, error, query.has("discovery"));
   main.append(body, preview);
   const act = async (path, b, text) => { error.textContent = ""; try { const r = await api("/api/glpi/" + path, {body: b}); say(text); if (r.device && r.device !== device) { location.hash = "#/glpi/pair" + queryText({device: r.device, ref}); return; } await load(); } catch (e) { failure(error)(e); } };
   async function load() {
@@ -100,9 +102,10 @@ async function pair(main, query) {
     const state_ = r => h("div", {class: "stack tight"}, h("span", {class: "row nowrap start", title: r.state === "weaker" || r.state === "differs" ? first(r).trim() : null}, statusIcon(WORDS[r.state][0], 18), WORDS[r.state][1]), may && ["weaker", "differs", "other", "missing", "update"].includes(r.state) && r.field !== "state" ? h("button", {type: "button", class: "small", "aria-label": `Leave it as it is: ${r.label}`, onclick: () => act("ignore", {device, field: r.field, on: true}, "Saved")}, "Leave it as it is") : may && r.state === "ignored" && r.field !== "state" ? h("button", {type: "button", class: "small", "aria-label": `Show the difference again: ${r.label}`, onclick: () => act("ignore", {device, field: r.field, on: false}, "Saved")}, "Show it again") : null);
     document.title = `${d.device.name} and ${d.asset.host} - NetMedic`;
     redraw(body, h("div", {class: "pagehead"}, h("h1", null, `${d.device.name} and ${d.asset.name}`), h("p", {class: "row nowrap start"}, statusIcon(d.joined ? "healthy" : d.against ? "problem" : "attention", 20), h("span", null, d.joined ? "They belong together." : d.refused ? "Somebody has said that they do not belong together." : "It is not certain that they belong together."))),
+      d.review && h("p", {class: "panel"}, "Verify " + d.device.ip + " on the handset or in the phone system. Confirming keeps the imported phone and merges this discovery. IP addresses can change."),
       d.against && h("p", {class: "error"}, d.against), d.taken && h("p", null, "This asset belongs to ", h("a", {href: "#/devices/" + d.taken.id}, d.taken.name), " at the moment."),
       h("section", {class: "panel"}, h("h2", null, "What speaks for it"), d.signs.length ? h("ul", {class: "plainlist"}, d.signs.map(([sure, t]) => h("li", {class: "row nowrap start"}, statusIcon(sure ? "healthy" : "untested", 18), h("span", null, t)))) : h("p", {class: "dim"}, d.joined ? "Somebody has joined them by hand, or the signs have changed since." : "Nothing. Neither the hardware address nor the serial number, the name or the address fits."),
-        h("div", {class: "row"}, d.may && !d.joined ? button("Yes, they belong together", "healthy", () => act("link", {ref, device}, "Joined"), {class: "primary"}) : null, d.may && !d.joined && !d.refused ? button("No, they do not", null, () => act("ignore", {device, ref, on: true}, "Saved")) : null, d.may && d.refused ? button("They may belong together after all", null, () => act("ignore", {device, ref, on: false}, "Saved")) : null, d.may && d.joined ? confirmButton("Separate them", "Separate them?", () => act("ignore", {device, ref, on: true}, "Separated")) : null, d.asset.link && outside(d.asset.link, "Open in GLPI"), linkButton("Open the device", "server", "#/devices/" + device))),
+        h("div", {class: "row"}, d.may && !d.joined && d.taken && d.asset.kind === "Phone" && d.device.state === "new" && !d.review ? h("span", {class: "dim"}, "This phone or discovery is already in use. Check its records before linking.") : d.may && !d.joined ? button("Yes, they belong together", "healthy", () => act("link", d.review ? {ref, device, review: d.review} : {ref, device}, "Joined"), {class: "primary"}) : null, d.may && !d.joined && !d.refused ? button("No, they do not", null, () => act("ignore", {device, ref, on: true}, "Saved")) : null, d.may && d.refused ? button("They may belong together after all", null, () => act("ignore", {device, ref, on: false}, "Saved")) : null, d.may && d.joined ? confirmButton("Separate them", "Separate them?", () => act("ignore", {device, ref, on: true}, "Separated")) : null, d.asset.link && outside(d.asset.link, "Open in GLPI"), linkButton("Open the device", "server", "#/devices/" + device))),
       h("section", {class: "panel"}, h("h2", null, "Both sides"), table([...(may ? ["Take over"] : []), "", "NetMedic", "GLPI", "State"], d.rows.map(r => [...(may ? [mark(r)] : []), h("b", null, r.label), side(r, "ours"), side(r, "theirs"), state_(r)]), {label: "Both sides", class: may ? "marked" : ""}), may ? h("div", {class: "row"}, take, h("span", {class: "dim"}, "Mark what should be taken over from GLPI. You see first what will happen.")) : null, !d.people && h("p", {class: "dim small"}, "Who uses a device is only shown to technicians and administrators.")),
       d.network.length ? h("section", {class: "panel"}, h("h2", null, "Network cards in GLPI"), table(["Name", "Hardware address", "Addresses", ""], d.network.map(n => [n.name || "–", h("span", {class: "mono"}, n.mac || "–"), h("span", {class: "mono"}, n.ips.join(", ") || "–"), n.here ? h("span", {class: "row nowrap start"}, statusIcon("healthy", 18), "This is the one NetMedic sees") : n.virtual ? h("span", {class: "dim"}, "Virtual or made up; it proves nothing") : ""]), {label: "Network cards"})) : "",
       h("p", null, h("a", {href: "#/glpi/history?device=" + device}, "What was taken over at this device")));
@@ -110,11 +113,11 @@ async function pair(main, query) {
   try { await load(); } catch (e) { body.replaceChildren(); failure(error)(e); }
 }
 /** Only one side is known: choose the other one. */
-async function pick(main, device, ref, error) {
+async function pick(main, device, ref, error, discovery) {
   if (!device && !ref) { location.replace("#/glpi"); return; }
-  const [names, choices] = ref ? [ref, (await api("/api/devices?brief=1")).devices.filter(x => x.state !== "ignored").map(x => [String(x.id), [x.name, x.address || x.ip].filter(Boolean).join(" – ")])] : await api("/api/about/" + device).then(d => [d.name, d.asset ? d.asset.choices : []]);
+  const [names, choices] = ref ? [ref, (await api("/api/devices?brief=1")).devices.filter(x => discovery ? x.state === "new" : x.state !== "ignored").map(x => [String(x.id), [x.name, x.address || x.ip].filter(Boolean).join(" – ")])] : await api("/api/about/" + device).then(d => [d.name, d.asset ? d.asset.choices : []]);
   const go = button("Compare them", "compare", () => { const v = box.value && choices.find(([, t]) => t === box.value); if (!v) { error.textContent = "Choose an entry of the list."; box.focus(); return; } location.hash = "#/glpi/pair" + queryText(ref ? {device: v[0], ref} : {device, ref: v[0]}); }, {class: "primary"});
-  const box = h("input", {id: "g-other", autocomplete: "off", list: "g-others", placeholder: "Begin to type a name"});
+  const box = h("input", {id: "g-other", autocomplete: "off", list: "g-others", placeholder: discovery ? "Search by scanned IP address" : "Begin to type a name"});
   main.append(h("div", {class: "pagehead"}, h("h1", null, ref ? "Which device is it?" : `Which asset is ${names}?`)), h("section", {class: "panel"}, choices.length ? [h("div", {class: "field"}, h("label", {htmlFor: "g-other"}, ref ? "Device" : "Asset in GLPI"), box, h("datalist", {id: "g-others"}, choices.map(([, t]) => h("option", {value: t})))), h("p", {class: "dim"}, "Nothing is joined yet. You see both sides first."), h("div", {class: "row"}, go)] : h("p", null, ref ? "The list of devices is empty." : "Every asset of GLPI belongs to a device already.")));
 }
 
@@ -156,6 +159,69 @@ extend("glpi", async () => ({
   below: async d => {
     const i = d.info || {};
     return d.on && i.assets !== undefined ? [h("section", {class: "panel"}, h("h2", null, "What was read"), h("dl", {class: "kv"}, [["Assets", `${i.assets}${i.left_out ? ` (${i.left_out} more are left out)` : ""}`], ["Belong to a device", String(i.linked)], ["To look at", `${i.possible} possible, ${plural(i.conflicts, "conflict")}`], ["GLPI", [i.version && "version " + i.version, i.way === "v1" ? "older API" : `new API ${i.api || ""}`].filter(Boolean).join(", ")], ["Signed in as", [i.user, i.profile && `profile ${i.profile}`].filter(Boolean).join(", ")],
-      ["Rights in GLPI", i.reads_only === true ? "Can only read assets" : i.reads_only === false ? "Could change assets. NetMedic never does, but a user who can only read is safer" : "GLPI does not say what this user may do. Check it in GLPI"], ["Not readable for this user", (i.hidden || []).join(", ")]].filter(r => r[1]).map(([k, v]) => [h("dt", null, k), h("dd", null, v)])), i.cut ? h("p", {class: "dim"}, "GLPI has more assets than NetMedic reads. Choose entities, locations or kinds above.") : null, h("div", {class: "row"}, linkButton("Compare with the devices", "compare", "#/glpi"), linkButton("Import assets", "archive", "#/glpi/import")))] : [];
+      ["Phone network data", i.network && i.network.phones], ["Rights in GLPI", i.reads_only === true ? "Can only read assets" : i.reads_only === false ? "Could change assets. NetMedic never does, but a user who can only read is safer" : "GLPI does not say what this user may do. Check it in GLPI"], ["Not readable for this user", (i.hidden || []).join(", ")]].filter(r => r[1]).map(([k, v]) => [h("dt", null, k), h("dd", null, v)])), i.cut ? h("p", {class: "dim"}, "GLPI has more assets than NetMedic reads. Choose entities, locations or kinds above.") : null, h("div", {class: "row"}, linkButton("Compare with the devices", "compare", "#/glpi"), linkButton("Import assets", "archive", "#/glpi/import")))] : [];
   },
 }));
+
+async function phones(main) {
+  frame(main, "glpi/phones", "Join imported VoIP phones to recent discoveries on a dedicated static IP network.");
+  const path = "/api/glpi/phones", error = errorLine(), info = h("div"), result = h("div", {role: "status"});
+  const box = h("input", {id: "voice-net", placeholder: "172.16.64.0/24", autocomplete: "off"});
+  const post = (action, body) => api(path + "/" + action, {body});
+  let current;
+  function show(s) {
+    current = s;
+    const disable = button("Disable automatic matching", null, async () => {
+      try { show(await post("disable", {})); result.replaceChildren(); }
+      catch (e) { failure(error)(e); }
+    });
+    redraw(info, h("div", {class: "row"}, s.subnet ? "Automatic matching " + (s.associate ? "enabled for " : "paused for ") + s.subnet : "Automatic static IP matching is off.", s.subnet && disable));
+  }
+  const preview = button("Preview phones", "compare", async () => {
+    const subnet = box.value.trim();
+    preview.disabled = box.disabled = true;
+    result.replaceChildren();
+    error.textContent = "";
+    try {
+      const {rows} = await post("preview", {subnet});
+      if (!rows.length) { result.textContent = "No eligible pairs. Check the last GLPI sync, scan time and subnet."; return; }
+      const auto = h("input", {type: "checkbox"});
+      const selected = () => rows.filter((r, i) => checks[i].checked).map(r => r.mark);
+      function update() {
+        const n = selected().length;
+        apply.disabled = !n;
+        apply.textContent = "Confirm " + plural(n, "phone");
+      }
+      const checks = rows.map(r => h("input", {type: "checkbox", "aria-label": "Select " + r.ip, onchange: update}));
+      const select = on => () => { checks.forEach(c => { c.checked = on; }); update(); };
+      const apply = button("Confirm", null, async () => {
+        const marks = selected();
+        if (!marks.length) return;
+        preview.disabled = box.disabled = true;
+        result.inert = true;
+        error.textContent = "";
+        try {
+          const x = await post("apply", {subnet, marks, auto: auto.checked});
+          show(x);
+          result.replaceChildren(h("p", null, "Joined " + x.count + " phones. Skipped " + x.skipped + " changed pairs. " +
+            (x.batch ? "Batch " + x.batch + ". " : "") + (x.skipped ? "Review a fresh preview. Automatic settings were left unchanged." : "")),
+            linkButton("Review or undo in Changes", "history", "#/glpi/history"));
+        } catch (e) { failure(error)(e); }
+        finally { result.inert = preview.disabled = box.disabled = false; }
+      }, {class: "primary"});
+      update();
+      redraw(result, h("section", {class: "panel stack"}, h("h2", null, rows.length + " eligible pairs across all pages"),
+        h("p", null, "Verify extension assignments against your phone system. Confirmation keeps the imported phone and removes the separate discovery."),
+        current.associate && h("label", {class: "plaincheck"}, auto, "After successful confirmation, automatically join future discoveries on " + subnet + " during GLPI sync. This replaces any previous subnet rule."),
+        h("div", {class: "row"}, button("Select all", null, select(true)), button("Clear selection", null, select(false)), apply),
+        table(["Select", "GLPI phone", "Location", "Static IP", "Scanned MAC", "Last seen"], rows.map((r, i) => [checks[i], r.name, r.location || "—", r.ip, r.mac || "—", when(r.last)]), {label: "Static phone preview"})));
+    } catch (e) { failure(error)(e); }
+    finally { preview.disabled = box.disabled = false; }
+  });
+  box.oninput = () => result.replaceChildren();
+  preview.disabled = true;
+  main.append(error, h("section", {class: "panel stack"}, info, h("p", null, "Only unique addresses seen within 24 hours qualify. Shared addresses and conflicting hardware stay out of this batch. A static IP alone cannot verify a handset."),
+    h("div", {class: "row bottom"}, h("div", {class: "field"}, h("label", {htmlFor: "voice-net"}, "Private voice subnet (/20 to /30)"), box), preview)), result);
+  try { show(await api(path)); box.value = current.subnet || ""; preview.disabled = false; }
+  catch (e) { failure(error)(e); }
+}

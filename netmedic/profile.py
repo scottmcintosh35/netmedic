@@ -63,7 +63,7 @@ def _facts(app, r, d, now):
     if r.links.used():
         book = app.look.shelf.get(("book",), 15, lambda: inventory.Book(r.links, now))
         row = book.rows.get(d["id"])
-        for f in ("maker", "model", "serial", "asset", "os") if row else ():
+        for f in ("maker", "model", "serial", "asset", "os", "user") if row else ():
             v, source, _ = book.ours(row, f)
             if v:
                 out[f] = (v, source)
@@ -127,6 +127,8 @@ def build(app, who, key, now):
     row = lambda k, label, v, source="": {"key": k, "label": label, "value": v or None, "source": FROM.get(source, source) if v else ""}          # noqa: E731
     from_ = lambda k, label: row(k, label, *facts.get(k, ("", "")))          # noqa: E731
     rows = [row("category", "Category", kind), from_("maker", "Manufacturer"), from_("model", "Model"), from_("serial", "Serial number"), from_("asset", "Asset tag"), row("location", "Location", d["location"]), row("department", "Department", d["department"]), from_("rack", "Rack location")]
+    if allowed(who, "people") and "user" in facts:
+        rows.append(from_("user", "Assigned user"))
     if "os" in facts:
         rows.insert(3, from_("os", "Operating system"))
     systems, notes = _systems(r, d), remarks(app, d)

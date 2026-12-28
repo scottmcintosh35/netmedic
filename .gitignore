@@ -4,3 +4,10 @@ __pycache__/
 .env
 *.pcap
 *.pcapng
+
+# SSH access for Live Terminal belongs on the server, never in Git
+*.key
+netmedic-ssh/
+profiles.json
+known_hosts
+*.tar

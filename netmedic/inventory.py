@@ -461,6 +461,15 @@ def ignore(links, who, body, now):
 @alone
 def associate(links, who, body, now):
     """Somebody says which asset a device is. device None: the asset belongs to no device."""
+    if isinstance(body, dict) and set(body) == {"ref", "device", "review"}:
+        with links.services["glpi"].deciding, links.monitor.store.lock:
+            if type(body["device"]) is not int or not isinstance(body["ref"], str):
+                raise UserError("bad request")
+            book = Book(links, now)
+            mark = phone_review(book, body["ref"], body["device"])
+            if not mark or mark != body["review"]:
+                raise UserError("The discovery or phone has changed. Check both records again.")
+            return associate(links, who, {"ref": body["ref"], "device": body["device"]}, now)
     if not isinstance(body, dict) or set(body) != {"ref", "device"}:
         raise UserError("bad request")
     if body["device"] is not None and isinstance(body["ref"], str) and isinstance(body["device"], int):
@@ -516,6 +525,7 @@ def search(links, kind, q, page, people, now):
         def fits(device, ref):
             d, a = book.rows.get(device) or {}, book.assets.get(ref) or {}
             words = [d.get(k) for k in ("name", "address", "ip", "mac", "location", "department")] + [a.get(k) for k in ("host", "serial", "asset", "maker", "model", "location", "department", "entity")] + ([a.get(k) for k in ("name", "user", "login")] if people else [])
+            words.extend(ip for n in a.get("nics", []) for ip in n["ips"])
             return any(q in str(w).lower() for w in words if w)
         rows = [r for r in rows if fits(r[0], r[1])]
     rows = sorted(rows, key=lambda r: ((book.rows[r[0]]["name"] if r[0] else book.assets[r[1]]["host"]).lower(), r[1] or ""))
@@ -524,6 +534,20 @@ def search(links, kind, q, page, people, now):
         a = book.assets.get(ref)
         out.append({"device": _device(book.rows[device]) if device else None, "asset": dict(plain(a, people), link=x.link(ref)) if a else None, "text": words if kind != "synced" else "", "synced": words if kind == "synced" else None, "joined": bool(device and book.ref_of.get(device) == ref and ref)})
     return {"now": now, "kind": kind, "rows": out, "total": len(rows), "page": page, "pages": (len(rows) + PAGE - 1) // PAGE, "counts": {k: len(v) for k, v in lists.items()}, "kinds": KINDS, "state": x.state(), "modes": MODES, "fields": LABELS + [("state", LABEL["state"])], "chosen": x.set["fields"], "auto": x.set["auto"]}
+
+
+def phone_review(book, ref, device):
+    """Bind confirmation to both rows and the actual address shown during review."""
+    from .glpi_import import busy, waiting
+    old = book.rows.get(book.joined.get(ref))
+    new = book.rows.get(device)
+    if not old or not new or not ref.startswith("Phone:") or not waiting(old):
+        return None
+    if new["state"] != "new" or new["source"] != "found" or device in book.linked.values() or not new["ip"]:
+        return None
+    if busy(book.links, old) or busy(book.links, new):
+        return None
+    return [old["id"], old["created"], old["name"], new["created"], new["ip"], new["mac"]]
 
 
 def pair(links, device, ref, people, now):
@@ -545,7 +569,7 @@ def pair(links, device, ref, people, now):
     signs = matching.signs(d, book.found, book.devices).get(ref, {})
     joined = book.ref_of.get(device) == ref
     network = [{"name": n["name"], "mac": n["mac"], "ips": n["ips"], "virtual": n["virtual"], "here": bool(n["mac"]) and n["mac"] == d["mac"]} for n in a["nics"]]
-    return {"now": now, "device": _device(d), "asset": dict(plain(a, people), link=book.x.link(ref)), "joined": joined, "taken": None if joined else next(({"id": k, "name": book.rows[k]["name"]} for r, k in book.joined.items() if r == ref), None), "rows": rows, "signs": [[k in ("mac", "serial", "name"), signs[k]] for k in ("mac", "serial", "name", "like", "address") if k in signs],
+    return {"review": phone_review(book, ref, device), "now": now, "device": _device(d), "asset": dict(plain(a, people), link=book.x.link(ref)), "joined": joined, "taken": None if joined else next(({"id": k, "name": book.rows[k]["name"]} for r, k in book.joined.items() if r == ref), None), "rows": rows, "signs": [[k in ("mac", "serial", "name"), signs[k]] for k in ("mac", "serial", "name", "like", "address") if k in signs],
             "against": next((x["text"] for x in book.open() if x["device"] == device and x["ref"] == ref and x["conflict"]), ""), "network": network, "refused": (device, ref) in book.refused, "modes": MODES}
 
 

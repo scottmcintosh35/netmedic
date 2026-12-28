@@ -59,7 +59,14 @@ function list(main, query) {
   state.leave = poll(load, 15000, failed);
 }
 
+let pending = null;
+export function attachGuided(id, text) {
+  pending = {id: String(id), text: text.slice(-16000)};
+  location.hash = "#/tickets/new" + queryText({kind: "device", ref: String(id), guided: "1"});
+}
 async function create(main, query) {
+  const report = query.has("guided") && pending && pending.id === query.get("ref") ? pending.text : "";
+  pending = null;
   const kind = query.get("kind") || "", ref = query.get("ref") || "", error = errorLine(), box = h("div", {class: "stack"}, loading());
   main.append(h("div", {class: "pagehead"}, h("h1", null, "New ticket"), h("p", {class: "lead"}, "Read it, change what you like, then send it.")), error, box);
   let d;
@@ -69,12 +76,13 @@ async function create(main, query) {
   const free = (id, label, now, options) => { const [e, f] = input(id, label, now, "", {maxLength: 200}); const names = h("datalist", {id: id + "-list"}, options.map(([v]) => h("option", {value: v}))); e.setAttribute("list", id + "-list"); f.append(names); return [e, f]; };
   const [priority, fPriority] = free("t-priority", "Priority", d.priority, d.choices.priority), [category, fCategory] = free("t-category", "Category", d.category, d.choices.category), [agent, fAgent] = choose("t-agent", "Assigned to", [["", "As the rules of Zoho Desk decide"], ...d.choices.agent], d.agent), [email, fEmail] = input("t-email", "Email address of the contact", d.email, "", {type: "email", maxLength: 200});
   const [attach, fAttach] = check("t-attach", "Attach the report", d.attach && d.report, "A page with the details, without internal addresses. The contact does not see it."), send = h("button", {class: "primary"}, icon("mail", 18), h("span", null, "Send to Zoho Desk"));
+  const [include, field] = check("guided-attach", "Attach guided results privately", true, "Review the output below before sending.");
   fSubject.classList.add("wide"); fText.classList.add("wide");
   const form = h("form", {class: "stack", novalidate: true}, d.others.length ? h("section", {class: "panel"}, h("p", {class: "row nowrap start"}, statusIcon("untested", 20), h("span", null, "There are open tickets about the same device. Is one of them about this?")), ticketTable(d.others, d.now)) : null,
-    h("section", {class: "panel"}, h("p", {class: "dim"}, `About: ${d.title}. Department in Zoho Desk: ${d.department}.`), h("div", {class: "fields"}, fSubject, fText, fPriority, fCategory, fAgent, fEmail, d.report ? fAttach : null), h("div", {class: "row"}, send, button("Cancel", null, () => history.back()))));
+    h("section", {class: "panel"}, h("p", {class: "dim"}, `About: ${d.title}. Department in Zoho Desk: ${d.department}.`), h("div", {class: "fields"}, fSubject, fText, fPriority, fCategory, fAgent, fEmail, d.report ? fAttach : null, report && field, report && h("pre", {class:"wide"}, report)), h("div", {class: "row"}, send, button("Cancel", null, () => history.back()))));
   form.addEventListener("submit", async ev => {
     ev.preventDefault(); send.disabled = true; error.textContent = "";
-    try { const x = await api("/api/tickets", {body: {kind, ref, mark: d.mark, subject: subject.value, text: text.value, agent: agent.value, priority: priority.value, category: category.value, email: email.value, attach: d.report && attach.checked}}); say(x.ticket.state === "there" ? "The ticket was created" : "The ticket is waiting"); location.replace("#/tickets/" + x.ticket.id); }
+    try { const x = await api("/api/tickets", {body: {kind, ref, mark: d.mark, subject: subject.value, text: text.value, agent: agent.value, priority: priority.value, category: category.value, email: email.value, attach: d.report && attach.checked, ...(report && include.checked ? {terminal: report} : {})}}); say(x.ticket.state === "there" ? "The ticket was created" : "The ticket is waiting"); location.replace("#/tickets/" + x.ticket.id); }
     catch (e) { failure(error)(e); send.disabled = false; error.scrollIntoView({block: "center"}); }
   });
   box.replaceChildren(form);

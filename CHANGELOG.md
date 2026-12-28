@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.9.0
+
+* Optional Live Terminal, device shortcuts, guided checks and private Zoho Desk attachments.
+* SSH profiles require an administrator, HTTPS, a pinned host key and an encrypted identity. See [setup](LIVE-TERMINAL.md).
+
+
+## 1.8.5
+
+* Preview and select static VoIP phone matches across pages. Review and undo batches in Changes.
+* Optionally trust one private voice subnet for future discoveries after review. See [phone setup](PHONE-SETUP.md).
+
+## 1.8.4
+
+* Imported GLPI phones can be matched to a new discovery from Confirmed matches.
+* Optional phone address lookup supplements OAuth with read-only legacy port data. IP-only matches require review.
+* See [phone setup](PHONE-SETUP.md) for deployment and rollback.
+
 ## 1.8.3
 
 Importing from GLPI works while everything else goes on. The files keep their format, and you can go back to 1.8.2.
