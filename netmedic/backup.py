@@ -21,7 +21,7 @@ import threading
 import time
 import zipfile
 
-from . import alerts, connections, devices, journal, localtime, lookbackup, notices, permissions, profiles, settings, sites
+from . import alerts, connections, devices, journal, localtime, lookbackup, notices, permissions, profiles, settings, sites, termstore
 from .core import VERSION, UserError
 from .dashstore import Dash
 from .settings import write_json
@@ -33,14 +33,14 @@ try:
 except ImportError:                                        # optional; everything else works without it
     Fernet = None
 
-FORMAT, MAGIC = 4, b"NETMEDIC ENCRYPTED BACKUP 1\n"
+FORMAT, MAGIC = 5, b"NETMEDIC ENCRYPTED BACKUP 1\n"
 NAME = re.compile(r"^netmedic-(manual|auto|safety|upload)-\d{8}-\d{6}(?:-\d{1,3})?\.(zip|nmb)$")
 KINDS = {"manual": "Made by hand", "auto": "Made by schedule", "safety": "Made before a restore", "upload": "Uploaded"}
 PARTS = [("settings", "Settings"), ("services", "Saved services"), ("devices", "Devices and their maintenance history"), ("sites", "Locations"), ("alerts", "Email, webhook and maintenance windows"), ("accounts", "Accounts, roles and ways to sign in"), ("connections", "Connections to other systems"), ("baselines", "Known good baselines"),
-         ("favorites", "Favorites")] + lookbackup.PARTS + [("history", "Monitoring history, incidents, notifications, stored runs, traffic of ports and tickets")]
+         ("favorites", "Favorites")] + lookbackup.PARTS + [("terminal", "SSH connections, their logins and the presets of the Live Terminal"), ("history", "Monitoring history, incidents, notifications, stored runs, traffic of ports and tickets")]
 FILES = {"settings": r"settings\.json", "services": r"services\.json", "devices": r"(?:devices|look/remarks)\.json", "sites": r"(?:sites|reporting)\.json", "alerts": r"alerts\.json", "accounts": r"(?:accounts|access)\.json", "baselines": r"baselines/[0-9a-f]{12}\.json", "favorites": r"favorites\.json", "connections": r"connections\.json",
          "history": r"history/(?:monitor\.db|connect\.db|dash\.db|runs/[0-9a-f]{16}\.json)"}
-FILES.update(lookbackup.FILES)
+FILES.update(lookbackup.FILES, terminal=r"terminal\.json")
 MAX_JSON, MAX_TOTAL, MAX_FILES, MAX_SEALED = 20 << 20, 6 << 30, 20000, 200 << 20         # MAX_SEALED: Fernet needs the whole file in memory
 WAYS = {"rules": "Rules for signing in", "blocked": "Blocked names", "directory": "Signing in with a directory", "sso": "Single sign-on"}
 KEEP_SAFETY, KEEP_UPLOADS, RETRY = 5, 3, 3600
@@ -123,6 +123,9 @@ class Backups:
             out["connections"] = {"connections.json": links}
         for part, content in lookbackup.collect(self.app, private).items():
             out.setdefault(part, {}).update(content)
+        term = self.app.terminal.store
+        if term and not term.empty():
+            out["terminal"] = {"terminal.json": term.for_backup(private)}
         if history:
             runs = self.app.history.folder
             out["history"] = {"history/runs/" + n: os.path.join(runs, n) for n in sorted(os.listdir(runs)) if re.match(r"^[0-9a-f]{16}\.json$", n)}
@@ -154,7 +157,9 @@ class Backups:
             name, where = self._place(kind, "nmb" if password else "zip")
             part, temp, other, load = where + ".part", None, None, None
             try:
-                files = self.collect(history, private)
+                files, term = self.collect(history, private), self.app.terminal.store
+                if term and kind == "safety" or term and password and private and "terminal" in files:
+                    files["terminal"] = {"terminal.json": term.for_backup(True, bool(password))}          # a safety backup also says that there was nothing
                 store = self.app.monitor.store
                 if history and store:
                     links, look = self.app.links, self.app.look
@@ -174,7 +179,7 @@ class Backups:
                         load = where + ".look.db.part"
                         lookbackup.copy_gauges(look.db, load)
                         files["history"][lookbackup.HISTORY] = load
-                manifest = {"format": _format(files.get("connections", {}).get("connections.json"), other, load or lookbackup.REMARKS in files.get("devices", {}) or any(p in files for p, _ in lookbackup.PARTS)), "program": "netmedic", "version": VERSION, "schema": SCHEMA, "links": connections.Links.schema, "look": Dash.schema, "created": time.time(), "host": socket.gethostname(), "name": settings.current()["site_name"], "kind": kind, "private": private, "files": {}, "parts": [k for k, _ in PARTS if k in files]}
+                manifest = {"format": FORMAT if "terminal" in files else _format(files.get("connections", {}).get("connections.json"), other, load or lookbackup.REMARKS in files.get("devices", {}) or any(p in files for p, _ in lookbackup.PARTS)), "program": "netmedic", "version": VERSION, "schema": SCHEMA, "links": connections.Links.schema, "look": Dash.schema, "created": time.time(), "host": socket.gethostname(), "name": settings.current()["site_name"], "kind": kind, "private": private, "files": {}, "parts": [k for k, _ in PARTS if k in files]}
                 with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f, zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
                     for content in files.values():
                         for inner, value in content.items():
@@ -357,6 +362,8 @@ class Backups:
                     out[part] = {"devices": [_device(d) for d in x["devices"]][:devices.MAX_DEVICES], "log": [_log(x) for x in x["log"]], "remarks": lookbackup.remarks(files[lookbackup.REMARKS]) if lookbackup.REMARKS in files else None}
                 elif part in lookbackup.FILES:
                     out[part] = lookbackup.clean(part, first, notes)
+                elif part == "terminal":
+                    out[part] = termstore.TermStore.checked(first)
                 elif part == "sites":
                     rows = files.get("sites.json", [])
                     for r in rows:
@@ -492,6 +499,12 @@ class Backups:
             have = (now or {}).get("remarks") or []
             if new["remarks"] is not None and new["remarks"] != have:
                 lines.append("Notes about devices: %d, now %d" % (len(new["remarks"]), len(have)))
+        elif part == "terminal":
+            a, b = ({r["id"]: r for r in (x or {"connections": []})["connections"]} for x in (new, now))
+            lines = lists([r["name"] for k, r in a.items() if k not in b], [r["name"] for k, r in a.items() if k in b and any(r[f] != b[k][f] for f in r if f != "changed")], [r["name"] for k, r in b.items() if k not in a])
+            lines += ["%s: %d, now %d" % (words, len(new[k]), len((now or {}).get(k, []))) for k, words in (("credentials", "Logins"), ("presets", "Presets")) if [(r["id"], r["name"]) for r in new[k]] != [(r["id"], r["name"]) for r in (now or {}).get(k, [])]]
+            lost = self.app.terminal.db().lost(new)
+            warn += ["These logins have to be entered again, because the backup does not contain them or they were made with another key: %s" % _names(lost)] * bool(lost)
         elif part in lookbackup.FILES:
             three, more, warn = lookbackup.compare(part, new, now)
             lines = lists(*three) + more
@@ -603,6 +616,8 @@ class Backups:
             app.signin.look_again_soon()
         if "connections" in parts:
             app.links.restore(parts["connections"])
+        if "terminal" in parts:
+            app.terminal.db().replace(parts["terminal"])
         if "baselines" in parts:
             folder = app.baselines.folder
             os.makedirs(folder, mode=0o700, exist_ok=True)
@@ -786,11 +801,11 @@ def _forget_people(path):
 def _format(links, history, look=None):
     """The oldest format that can hold this, so that a version before can still read a backup without anything new in it."""
     if look:
-        return FORMAT
+        return 4
     if links is None:
         return 3 if history else 2
     new = "glpi" in links["services"] or links.get("facts") or links.get("ignored") or "skip" in links["services"].get("netbox", {})
-    return FORMAT if new else 3
+    return 4 if new else 3
 
 
 def _rows(table, rows, fields):

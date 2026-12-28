@@ -1,6 +1,7 @@
 // The page of one device: what it is, what can be done with it, and a tab for everything that is known about it. Nothing is asked of the device here.
 import {ago, api, button, can, choose, confirmButton, duration, errorLine, h, input, linked, linkButton, loading, marks, plural, poll, queryText, redraw, say, state, statusIcon, table, when} from "/api.js";
 import {aboutDevice, testButton} from "/about.js";
+import {launch} from "/advanced.js";
 import {dropdown} from "/boards.js";
 import {timeline} from "/charts.js";
 import {badge, form, PIC, place, planText} from "/devices.js";
@@ -31,18 +32,18 @@ export async function devicePage(main, id, query, part = "") {
   }
   function drawHead() {
     const x = d.device, target = x.address || x.ip, more = dropdown("More about " + x.name), item = (pic, text, href, props = {}) => h("a", {href, ...props}, icon(pic, 18), text), going = d.windows.find(w => w.now);
+    const live = state.me.settings.terminal && can("solve"), quick = (name, text, pic) => !target ? null : live ? linkButton(text, pic, `#/terminal/${id}?run=${name}`) : can("tools") ? button(text, pic, () => launch(name, {host: target}).catch(failed)) : null;          // with the Live Terminal off, the same tool runs on its own page
     const link = name => d.systems.find(s => s.service === name), away = {target: "_blank", rel: "noopener noreferrer"};
     more.list.append(...[item("map", "Show on the map", "#/map/device:" + id), d.watched && item("pulse", "Time line", "#/monitor?period=7d&target=device:" + id), item("bell", "Notifications", "#/notices" + queryText({device: id})), link("glpi") && item("arrow", "Open in GLPI", link("glpi").link, away), link("desk") && item("arrow", `Open ${link("desk").text || "the ticket"} in Zoho Desk`, link("desk").link, away),
       h("div", {class: "menuline"}, confirmButton("Delete this device", "Delete it with its history?", async () => { try { await api("/api/devices/" + id, {method: "DELETE"}); say("Deleted"); location.hash = "#/devices"; } catch (e) { failed(e); } }))].filter(Boolean));
     redraw(head, h("div", {class: "row spread start"}, h("div", {class: "iconhead"}, h("span", {class: "bubble"}, icon(PIC[x.category] || "cube", 28)), h("div", null, h("h1", null, x.name), h("p", {class: "dim"}, [d.kind, x.text].filter(Boolean).join(" · ")))),
       h("div", {class: "row"}, badge(x), going && h("span", {class: "badge maintenance"}, statusIcon("maintenance", 16), "Maintenance"), d.counts.incidents ? h("a", {class: "badge problem", href: `#/devices/${id}/incidents`}, statusIcon("problem", 16), plural(d.counts.incidents, "open incident")) : null, x.important && h("span", {class: "badge running"}, "Important"))),
       d.badges.length ? h("div", {id: "about-marks"}, marks(d.badges)) : null,
-      h("div", {class: "row quick", role: "group", "aria-label": "What you can do"}, state.me.settings.terminal && linkButton("Terminal", "tools", "#/terminal/" + id),
-        state.me.settings.terminal && target && linkButton("Ping", "pulse", "#/terminal/" + id + "?ping=1"),
-        state.me.settings.terminal && target && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(x.ip || target) && outside("https://" + (x.ip || target), "Web interface"),
-        state.me.settings.terminal && linkButton("Monitoring", "pulse", "#/devices/" + id + "/performance"),
-        state.me.settings.terminal && link("glpi") && outside(link("glpi").link, "GLPI"),
-        target && d.may.test && testButton(target, x.name, failed, "Run diagnostics", {class: "primary"}), d.may.ticket && ticketLink("device", id), linkButton("Add note", "pencil", `#/devices/${id}/notes?write=1`), d.may.maintenance && linkButton("Schedule maintenance", "calendar", `#/devices/${id}/maintenance?plan=1`), linkButton("View history", "history", `#/devices/${id}/history`), d.may.report && linkButton("Generate report", "report", "#/reports/device?device=" + id),
+      h("div", {class: "row quick", role: "group", "aria-label": "What you can do"}, live && linkButton("Terminal", "tools", "#/terminal/" + id),
+        quick("ping", "Ping", "pulse"), quick("trace", "Traceroute", "map"), target && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(x.ip || target) && outside("https://" + (x.ip || target), "Web interface"),
+        linkButton("Monitoring", "pulse", "#/devices/" + id + "/performance"),
+        link("glpi") && outside(link("glpi").link, "GLPI"),
+        target && d.may.test && testButton(target, x.name, failed, "Diagnostics", {class: "primary"}), d.may.ticket && ticketLink("device", id), linkButton("Add note", "pencil", `#/devices/${id}/notes?write=1`), d.may.maintenance && linkButton("Schedule maintenance", "calendar", `#/devices/${id}/maintenance?plan=1`), linkButton("View history", "history", `#/devices/${id}/history`), d.may.report && linkButton("Generate report", "report", "#/reports/device?device=" + id),
         link("netbox") && outside(link("netbox").link, "Open in NetBox"), link("zabbix") && outside(link("zabbix").link, "Open in Zabbix"), button("Change", "settings", change), more.wrap),
       h("label", {class: "tabchoice"}, h("span", null, "Show"), h("select", {id: "device-show", onchange: ev => { location.hash = `#/devices/${id}${ev.target.value ? "/" + ev.target.value : ""}`; }}, TABS.filter(t => t[0] !== "tickets" || tickets()).map(([key, text]) => h("option", {value: key, selected: key === here}, text)))),
       h("nav", {class: "tabs devicetabs", "aria-label": x.name}, TABS.filter(t => t[0] !== "tickets" || tickets()).map(([key, text]) => { const n = {incidents: d.counts.incidents, tickets: d.counts.tickets, notes: d.counts.notes}[key]; return h("a", {href: `#/devices/${id}${key ? "/" + key : ""}`, "aria-current": key === here ? "page" : null}, text, n ? h("span", {class: "count"}, String(n)) : null); })));

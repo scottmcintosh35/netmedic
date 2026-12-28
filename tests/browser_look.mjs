@@ -10,11 +10,11 @@ export default ({open, post, must, has, sleep}) => {
   const drag = async (p, find, dx, dy) => { const {x, y} = await middle(p, find); await mouse(p, "mouseMoved", x, y); await mouse(p, "mousePressed", x, y); for (let i = 1; i <= 8; i++) { await mouse(p, "mouseMoved", x + dx * i / 8, y + dy * i / 8, {held: true}); await sleep(20); } await mouse(p, "mouseReleased", x + dx, y + dy); await sleep(80); };
   const key = async (p, k, more = {}) => { for (const type of ["keyDown", "keyUp"]) await p.cmd("Input.dispatchKeyEvent", {type, key: k, code: k, windowsVirtualKeyCode: {Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Tab: 9, Delete: 46, " ": 32}[k] || k.toUpperCase().charCodeAt(0), ...(k === "Enter" && type === "keyDown" ? {text: "\r"} : {}), ...more}); await sleep(60); };
   const thing = name => `$$("#main .node").find(e => e.getAttribute("aria-label").startsWith(${JSON.stringify(name + ",")}))`;
-  const advanced = async p => { await p.js('localStorage.setItem("mode", "advanced")'); await p.cmd("Page.reload"); await p.until('$("#shell") && !$("#shell").hidden', "the page"); return p; };
+  const advanced = async p => { await p.js('localStorage.setItem("mode", "advanced")'); await p.js("window.before = true"); await p.cmd("Page.reload"); await p.until('!window.before && $("#shell") && !$("#shell").hidden', "the page"); return p; };
   const map = async (p, query = "") => { await advanced(p); await p.go("map" + query); await p.until('$$("#main .node").length > 8', "the map"); };
   const press = async (p, find) => { const {x, y} = await middle(p, find); for (const t of ["mouseMoved", "mousePressed", "mouseReleased"]) await mouse(p, t, x, y); await sleep(120); };
 
-  const mode = async (p, m) => { await p.js(`localStorage.setItem("mode", "${m}")`); await p.cmd("Page.reload"); await p.until('$("#shell") && !$("#shell").hidden', "the page"); };
+  const mode = async (p, m) => { await p.js(`localStorage.setItem("mode", "${m}")`); await p.js("window.before = true"); await p.cmd("Page.reload"); await p.until('!window.before && $("#shell") && !$("#shell").hidden', "the page"); };
   const CARDS = ["My internet is not working", "My internet is slow", "I cannot access a website", "My email is not working", "My printer is not working", "I cannot access a shared folder", "My phone calls are breaking up", "My VPN is not connecting", "I cannot access an application", "Is there a known outage?", "Run a complete health check", "Contact IT support"];
 
   return {
@@ -86,7 +86,7 @@ export default ({open, post, must, has, sleep}) => {
       has(await p.text(), "Last successful check", "Running for", "says the device"); await p.shot("look-device");
       const tabs = await p.js('return $$(".devicetabs a").map(a => [a.firstChild.textContent, a.getAttribute("href")])'); must(tabs.map(t => t[0]).join() === "Overview,Performance,Interfaces,Connections,Incidents,Diagnostics,Monitoring,Tickets,Inventory,Maintenance,Notes,History", "the tabs: " + tabs.map(t => t[0]));
       for (const [name, href] of tabs) { await p.click(".devicetabs a", name); await p.until(`location.hash === ${JSON.stringify(href)} && $(".devicetabs [aria-current=page]") && $(".devicetabs [aria-current=page]").firstChild.textContent === ${JSON.stringify(name)} && $("#device-tab").innerText.length > 20 && !$$("#device-tab .loading").some(e => e.offsetParent)`, name); must(!(await p.text("#main > .error")), name + ": " + await p.text("#main > .error")); }
-      const links = await p.js('return $$(".quick a[target=_blank]").filter(a => a.offsetParent).map(a => [a.textContent, a.rel])'); must(links.length === 2 && links.every(l => l[1].includes("noreferrer")), "the ways to NetBox and Zabbix: " + JSON.stringify(links)); return p;
+      const links = await p.js('return $$(".quick a[target=_blank]").filter(a => a.offsetParent).map(a => [a.textContent, a.rel])'); must(links.length === 3 && links.every(l => l[1].includes("noreferrer")), "the ways to its web page, NetBox and Zabbix: " + JSON.stringify(links)); return p;
     },
     async "device: performance over time, as graphs and as tables"() {
       const p = await advanced(await open()), id = (await get(p, "devices")).devices.find(d => d.name === "Server room switch").id; await p.go(`devices/${id}/performance`); await p.until('$$("[data-chart] svg path").length > 1', "the graphs");

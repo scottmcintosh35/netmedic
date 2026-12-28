@@ -605,6 +605,12 @@ The server checks each value; a damaged one falls back to its default.
 | Show the network health score | `score` | on |  |
 | Websites that standard users may test | `website_access` | Any public website | Internal addresses always have to be approved below. Choices: `public`, `approved`. |
 | Approved test destinations | `approved` | empty | Names, *.example.com, addresses or networks such as 10.0.5.0/24 that standard users may enter themselves. |
+| Enable Live Terminal | `terminal` | off | [Live Terminal](../LIVE-TERMINAL.md): guided, read-only diagnostics for everybody who may run guided tests, also without HTTPS. |
+| Allow saved SSH connections in the Live Terminal | `terminal_ssh` | off | Only for administrators, only over HTTPS, and only to known devices. |
+| End an SSH session after so many minutes without typing | `terminal_idle` | `10` | 1 to 240. A connection can have a shorter time of its own. |
+| End every SSH session after so many minutes | `terminal_longest` | `60` | 5 to 1440. |
+| Keep an SSH session for so many seconds when its page is gone | `terminal_grace` | `60` | So that a reload does not end it. Signing out ends it at once. |
+| Addresses that SSH may never reach | `terminal_blocked` | empty | For example another address of the Docker host. The server of NetMedic itself is always refused. |
 
 ### Thresholds
 
@@ -866,6 +872,8 @@ Everything is in the data folder: `/data` in the container (the `data` volume), 
 | `access.json` | own roles, rules, blocked names, and the settings of the directory and of single sign-on, **with their password and secret** |
 | `access.db` | the access log (SQLite) |
 | `favorites.json` | favorites |
+| `terminal.db` | the SSH connections, presets and favorites of the Live Terminal, and its logins, encrypted (SQLite) |
+| `terminal.key` | the key of these logins, unless `NETMEDIC_VAULT_KEY_FILE` names another file. **Whoever has both files has the logins.** |
 | `password` | the main password, only if NetMedic made it up |
 | `history/` | stored runs |
 | `monitor.db` | the monitoring history, incidents, notifications, devices, locations **with their keys**, reports and messages (SQLite). `monitor.lock` next to it is empty. |
@@ -916,6 +924,8 @@ What you may notice, coming from 1.2.0 or earlier:
 * The home page starts in Simple mode. Press **Advanced** at the top, or change the start for everybody in the settings.
 * `netmedic check URL` now tests exactly that page. It ends with exit code 1 when the page is missing or the server reports an error.
 * Runs that an older version showed are not taken over, because it kept them only in memory.
+
+**To go back to 1.9.0**, set `NETMEDIC_VERSION` to `1.9.0`. Everything goes on. 1.9.0 leaves the stored SSH connections alone, and they are there again after the next upgrade. It cannot restore a backup that contains them.
 
 **To go back to 1.8.2**, set `NETMEDIC_VERSION` to `1.8.2`. Everything goes on, with the mistakes named in the [changelog](../CHANGELOG.md). 1.8.2 cannot restore the connections of a backup made by 1.8.3 while *Import only devices with network information* was turned on.
 

@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.9.1
+
+The Live Terminal is now a complete workspace. It is still off until an administrator turns it on, and SSH still needs HTTPS. Setup: [Live Terminal](LIVE-TERMINAL.md).
+
+### New
+
+* **A real terminal** with all colors and interactive programs (xterm.js, included, nothing is loaded from elsewhere). Tabs with names, halves next to each other and below each other, borders to drag, full screen, size of the text, five color themes, search, copy, paste, clear and download.
+* **The device next to the terminal**: addresses, manufacturer, model, who it is assigned to, location, monitoring, notes and the latest diagnostics. A note that is not saved yet is not lost.
+* **SSH connections** are made in the browser: folders, favorites, recently used, a test, time limits, and who may use them. Logins are stored encrypted, and NetMedic can make the keys. Administrators see all open sessions and can end them.
+* **Guided diagnostics** show their output while they run, explain the result and say what to do next. Stop, restart, repeat, presets of your own, TXT and PDF, and attaching the result to a Zoho Desk ticket that exists already.
+* **On the page of a device**: Terminal, Ping, Traceroute, Web interface, Monitoring, GLPI, Diagnostics and Create a ticket, also while the Live Terminal is off (without Terminal).
+
+### Corrected
+
+* The size of the terminal is passed on to the device.
+* A slow session no longer holds up the others.
+* A session is not lost by loading the page again or by a short interruption, and none stays behind when its page is gone.
+
+### Good to know
+
+* The profiles of 1.9.0 in a folder of the server still work.
+* Backups now also hold connections, presets and, if you ask for passwords, the encrypted logins. A backup with them cannot be restored in 1.9.0; one without them can.
+* Going back to 1.9.0 needs only the version of the stack. It leaves the new files alone.
+
 ## 1.9.0
 
 * Optional Live Terminal, device shortcuts, guided checks and private Zoho Desk attachments.

@@ -240,6 +240,8 @@ def _tickets(c, rest):
         _sure(isinstance(body, dict) and len(body) == 1)
         if "note" in body:
             d.note(c.who["name"], tid, body["note"], c.now)
+        elif "terminal" in body:
+            d.attach(c.who["name"], tid, body["terminal"], c.now)
         elif body.get("look") is True:
             d.look_at(d.one(tid), c.now) if d.one(tid)["ref"] else None
         elif body.get("withdraw") is True:

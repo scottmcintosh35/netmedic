@@ -15,6 +15,7 @@ import {tmpdir} from "node:os";
 import {dirname, join} from "node:path";
 import {fileURLToPath} from "node:url";
 import {SEE} from "./browser_see.mjs";
+import terminal, {PAGES as TERMINAL} from "./browser_terminal.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url))), PASSWORD = process.env.NETMEDIC_PASSWORD || "local-test-only", SAM = "local-test-sam-1", sleep = ms => new Promise(r => setTimeout(r, ms));
 const WIDTHS = [375, 768, 1024, 1366, 1920, 2560], own = !process.env.NETMEDIC_URL, port = 8700 + process.pid % 90, URL_ = process.env.NETMEDIC_URL || `http://127.0.0.1:${port}`, work = mkdtempSync(join(tmpdir(), "netmedic-browser-"));
@@ -101,7 +102,7 @@ if (document.documentElement.scrollWidth > W) bad.push("scrolls sideways: " + do
 if (main.length < 60 || /undefined|NaN|\\[object|(^|\\n)(null|false|true)(\\n|$)/.test(main)) bad.push("odd text: " + (main.match(/.{0,40}(undefined|NaN|\\[object).{0,20}/) || main.match(/.*\\n(null|false|true)(\\n|$)/) || [main.slice(0, 80)])[0]);
 for (const e of $$("#main .error")) if (e.textContent) bad.push("error: " + e.textContent);
 for (const e of $$("#top *, #main *")) {
-  if (!e.getClientRects().length || e.closest(".scroll, .offscreen, svg") || e.id === "skip") continue;
+  if (!e.getClientRects().length || e.closest(".scroll, .offscreen, .xterm, svg") || e.id === "skip") continue;
   const r = e.getBoundingClientRect(), name = e.tagName + "." + (e.className.baseVal ?? e.className) + " " + (e.textContent || "").trim().slice(0, 40), css = getComputedStyle(e);
   if (r.width && (r.right > W + 1 || r.left < -1)) bad.push("outside the window: " + name + " (" + Math.round(r.left) + " to " + Math.round(r.right) + ", in " + (e.parentElement.className || e.parentElement.tagName) + ")");
   if (e.scrollWidth > e.clientWidth + 1 && css.overflowX !== "visible" && e.clientWidth && !["INPUT", "SELECT", "TEXTAREA"].includes(e.tagName) && e.id !== "host" && !(css.textOverflow === "ellipsis" && e.title === e.textContent)) bad.push("cut off: " + name);
@@ -376,10 +377,11 @@ Object.assign(TESTS, {
   },
 });
 const PAGES = ["", "solve", "solve/website", "solve/printer", "solve/drops", "solve/report", "monitor?period=24h", "monitor?period=90d", "health/month-now", "changes", "runs", "help", "help?q=dns", "settings", "settings/server", "settings/monitoring", "settings/alerts", "settings/services", "settings/accounts", "settings/accounts?show=roles", "settings/accounts?show=directory", "settings/accounts?show=sso", "settings/accounts?show=rules", "settings/accounts?show=sessions", "settings/accounts?show=log", "settings/backup", "settings/system", "incidents", "incidents/3", "notices", "warnings", "calendar", "calendar?day=worst", "devices", "devices/2", "sites", ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => "setup/" + n), "tools", "run/ping", "run/mtu", "files"];
+if (!linked) { Object.assign(TESTS, terminal({open, post, must, has, sleep})); PAGES.push(...TERMINAL); }
 if (linked) { for (const x of Object.keys(TESTS)) delete TESTS[x]; Object.assign(TESTS, links.default({open, post, must, has, sleep, sim})); if (process.argv[2] === "--look") Object.assign(TESTS, (await import("./browser_boards.mjs")).default({open, post, must, has, sleep, sim})); }
 for (const [n, width] of WIDTHS.entries()) for (const mode of ["simple", "technician", "advanced"]) TESTS[`every page at ${width} pixels, ${mode}${n % 2 ? ", dark" : ""}`] = async () => {
   const p = await open({width, dark: n % 2 === 1}), bad = [];
-  await p.js(`localStorage.setItem("mode", "${mode}")`); await p.cmd("Page.reload"); await p.until('$("#shell") && !$("#shell").hidden', "the page");
+  await p.js(`localStorage.setItem("mode", "${mode}")`); await p.js("window.before = true"); await p.cmd("Page.reload"); await p.until('!window.before && $("#shell") && !$("#shell").hidden', "the page");
   for (const page of linked ? await links.pages(p) : [...PAGES, ...jobs.flatMap(j => ["job/" + j]), "report/" + jobs[0]]) {
     if (mode === "simple" && /^(tools|run|files)/.test(page)) continue;
     await p.go(page.replace("worst", worst)); await p.until('!$("#main").innerText.includes("Loading…") && !$$("#main .i-running").some(e => !e.closest("details:not([open])")) && $("#main").innerText.length > 40', page, 25); await sleep(150);
@@ -403,7 +405,7 @@ async function run(name) {
 try {
   for (let i = 0; ; i++) { try { if ((await fetch(URL_ + "/healthz")).ok) break; } catch { /* not yet */ } if (i > 60) throw new Error("the server does not answer"); await sleep(250); }
   if (!linked) {
-  const first = await open(); await post(first, "/api/settings", {monitor: true, internet_targets: ["127.0.0.1"], test_name: "localhost"});
+  const first = await open(); await post(first, "/api/settings", {monitor: true, internet_targets: ["127.0.0.1"], test_name: "localhost", terminal: true, terminal_ssh: true});
   for (const x of [{problem: "website", target: "http://127.0.0.1:9/old-page?token=abc"}, {problem: "health"}]) jobs.push((await post(first, "/api/solve", x)).data.id);
   worst = await first.js('const d = (await (await fetch("/api/calendar")).json()).days, x = d.filter(x => x.status === "problem").pop() || d.filter(x => x.status).pop(); return x ? x.date : ""');
   jobs.push((await post(first, "/api/jobs", {command: "ping", values: {targets: "127.0.0.1", count: "3"}})).data.id); await first.until(`(await (await fetch("/api/jobs")).json()).filter(j => ${JSON.stringify(jobs)}.includes(j.id)).every(j => j.ended || j.status !== "running")`, "the sample tests", 90); first.close();

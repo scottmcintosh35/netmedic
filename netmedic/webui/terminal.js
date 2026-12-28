@@ -1,131 +1,191 @@
-import {api, button, can, copy, errorLine, h, linkButton, say, state} from "/api.js";
-import {attachGuided} from "/tickets.js";
+// The Live Terminal: a workspace with tabs and split panes next to what is known about the device.
+// There is one workspace for each window. It goes on while other pages are open, and it ends with signing out.
+import {ago, api, button, can, copy, duration, empty, errorLine, h, linkButton, loading, poll, redraw, say, state, when} from "/api.js";
+import {badge} from "/devices.js";
+import {icon} from "/icons.js";
+import {guidedPane} from "/termguide.js";
+import {link} from "/termlink.js";
+import {divider, layout, small, tool} from "/termpanes.js";
+import {connectionsPage, loginsPage, sessionsPage, sshPane, terminalTabs} from "/termssh.js";
+import {store, stored} from "/frame.js";
+import {prefs, THEMES} from "/termview.js";
 
-const tools = {ping: "Ping", route: "Route", web: "HTTPS port", storage: "Free space"};
-const action = (label, fn, primary=false) => button(label, null, fn, primary ? {class:"primary"} : {});
-const text = (tag, value) => h(tag, null, value);
+const kept = {get: k => { try { return sessionStorage.getItem(k); } catch { return null; } }, set(k, v) { try { if (v) sessionStorage.setItem(k, v); else sessionStorage.removeItem(k); } catch { /* full, or a private window */ } }};
+const mark = (what, id = "") => `term-${what}:${state.me.name}:${id}`;
+
+// --- notes that are not saved yet: kept until they are, also when the page is loaded again ----------------------------------------------
+
+const drafts = new Map();
+addEventListener("beforeunload", ev => { if ([...drafts.values()].some(t => t.trim())) { ev.preventDefault(); ev.returnValue = ""; } });
+const draftOf = id => drafts.get(id) ?? (kept.get(mark("note", id)) || "");
+function draft(id, text) { if (text) drafts.set(id, text); else drafts.delete(id); kept.set(mark("note", id), text); }
+
+// --- the side: what is known about the device of the pane that is used --------------------------------------------------------------------
+
+function about(bench) {
+  const box = h("aside", {class: "tw-side", "aria-label": "About the device"}), facts = h("div", {class: "stack"}), writer = h("div"), past = h("div");
+  let id = -1, note = null;
+  box.append(facts, writer, past);
+  const outside = (href, text) => h("a", {class: "button tw-small", href, target: "_blank", rel: "noopener noreferrer"}, icon("arrow", 16), h("span", null, text));
+  function draw(d) {
+    const x = d.device, row = k => (d.rows.find(r => r.key === k) || {}).value, link_ = name => d.systems.find(s => s.service === name), ip = x.ip || x.address, watched = x.status === "online" || x.status === "offline";
+    const list = [["IP address", ip, true], ["MAC address", x.mac, true], ["Manufacturer", row("maker") || x.vendor], ["Model", row("model")], ["Assigned to", row("user")], ["Location", row("location") || x.location], ["Monitoring", x.status_text || x.text], ["Up", d.up ? duration(d.up) : ""], ["Seen", d.checked ? ago(d.checked, d.now) : ""]];
+    redraw(facts, h("div", {class: "stack tight"}, h("h2", null, h("a", {href: "#/devices/" + x.id}, x.name)), h("div", {class: "row"}, badge(x), h("span", {class: "dim small"}, d.kind)), !watched && h("p", {class: "dim small"}, "The monitoring does not watch this device.")),
+      h("dl", {class: "kv tw-facts"}, list.flatMap(([k, v, mono]) => [h("dt", null, k), h("dd", {class: mono ? "mono" : ""}, v || "–")])), d.device.notes && h("p", {class: "pre tw-always"}, d.device.notes),
+      h("div", {class: "row"}, /^\d+(\.\d+){3}$/.test(ip || "") && outside("https://" + ip, "Web interface"), link_("glpi") && outside(link_("glpi").link, "GLPI"), h("a", {class: "button tw-small", href: `#/devices/${x.id}/performance`}, icon("pulse", 16), h("span", null, "Monitoring")), d.may.ticket && h("a", {class: "button tw-small", href: `#/tickets/new?kind=device&ref=${x.id}`}, icon("mail", 16), h("span", null, "Create ticket"))));
+    redraw(note.list, d.remarks.length ? h("ul", {class: "plainlist"}, d.remarks.slice(0, 5).map(r => h("li", null, h("span", {class: "dim small"}, `${when(r.time)}, ${r.who}`), h("br"), h("span", {class: "pre"}, r.text)))) : null, d.remarks.length > 5 && h("a", {href: `#/devices/${x.id}/notes`}, "All notes"));
+  }
+  function notes(key) {
+    const text = h("textarea", {id: "tw-note", rows: 4, maxLength: 2000, value: draftOf(key), placeholder: "What you see, and what you tried"}), hint = h("small", {role: "status"}), save = h("button", {class: "tw-small"}, "Save note"), list = h("div"), wrong = errorLine();
+    const tell = () => { hint.textContent = text.value.trim() ? "Not saved yet. It is kept in this window until you save it." : "Everybody who may see the devices can read it. Do not write passwords here."; save.disabled = !text.value.trim(); };
+    text.addEventListener("input", () => { draft(key, text.value); tell(); });
+    const form = h("form", {class: "stack tight", onsubmit: async ev => {
+      ev.preventDefault(); const sent = text.value; save.disabled = true; wrong.textContent = "";
+      try { await api(`/api/device/${key}/notes`, {body: {text: sent}}); if (text.value === sent) { text.value = ""; draft(key, ""); } say("Note saved"); load(undefined, 0).catch(fail); } catch (e) { wrong.textContent = e.message; }
+      tell();
+    }}, h("label", {htmlFor: "tw-note"}, h("b", null, "Troubleshooting notes")), text, hint, wrong, h("div", {class: "row"}, save));
+    tell(); writer.replaceChildren(form, list);
+    return {list};
+  }
+  async function load(alive = () => true, most = 3000) {
+    const key = id;
+    if (!key || key < 0) return;
+    const [d, runs] = await Promise.all([bench.device(key, most), api(`/api/device/${key}/history?kind=test`).catch(() => ({rows: []}))]);
+    if (key !== id || !alive()) return;
+    draw(d);
+    redraw(past, h("h3", null, "Recent diagnostics"), runs.rows.length ? h("ul", {class: "plainlist tw-runs"}, runs.rows.slice(0, 8).map(r => h("li", null, r.link ? h("a", {href: r.link}, r.title) : r.title, h("br"), h("span", {class: "dim small"}, `${r.text} ${ago(r.time, d.now)}`)))) : h("p", {class: "dim small"}, "None yet."));
+  }
+  const fail = e => { if (e.status !== 401) redraw(facts, h("p", {class: "error"}, e.message)); };
+  return {box, load, show(device) {
+    if (device.id === id) return;
+    id = device.id; past.replaceChildren();
+    if (!id) { note = null; writer.replaceChildren(); redraw(facts, h("h2", null, "NetMedic server"), h("p", null, "The computer or container that NetMedic runs on. Open a device to see what is known about it."), can("devices") && linkButton("Choose a device", "server", "#/devices", {class: "button tw-small"})); return; }
+    redraw(facts, h("h2", null, device.name), loading()); note = notes(id); load().catch(fail);
+  }, fail};
+}
+
+// --- the workspace ------------------------------------------------------------------------------------------------------------------------
+
+let bench = null;
+/** Signing out: everything that is open ends, and nothing of it stays on the page. */
+export function closeTerminals() { if (bench) { bench.end(); bench = null; } drafts.clear(); }
+
+function workspace() {
+  const devices = new Map(), error = errorLine(), names = {0: "NetMedic server"};
+  let shift = 0, late = 0, side = stored("term-side") !== "off", ended = false;
+  const b = {owner: state.me.name, tool, error: text => { error.textContent = text; }, fail: e => { if (e.status !== 401) error.textContent = e.message; }, copy: (text, el) => copy(text, el),
+    ask: (action, more = {}) => api("/api/terminal", {body: {action, ...more}, patience: 30000}), now: () => Date.now() / 1000 + shift, info: id => b.ask("info", {device: id}),
+    /** What is known about a device. Whoever asks at the same moment gets the same answer; `most`: how old it may be, in ms. */
+    device(id, most = 60000) {
+      const old = devices.get(id);
+      if (old && Date.now() - old.at < most) return old.answer;
+      const answer = api("/api/device/" + id).then(d => { shift = d.now - Date.now() / 1000; names[id] = d.device.name; return d; });
+      devices.set(id, {at: Date.now(), answer}); answer.catch(() => devices.delete(id));
+      return answer;
+    }};
+  b.link = link(() => { for (const p of b.panes.all()) if (p.contact) p.contact(); });
+  const of = async id => { if (!id) return {id: 0, name: names[0]}; const x = (await b.device(id)).device; return {id, name: x.name, ip: x.ip || x.address}; };
+  const keep = () => { clearTimeout(late); late = setTimeout(() => { if (!ended) kept.set(mark("layout"), JSON.stringify(b.panes.keep(p => p.keep()))); }, 200); };
+
+  /** A pane that shows nothing yet, or waits for what will be in it. */
+  function blank(device, title, content) {
+    const pane = {kind: "choose", device, title: () => title, alive: () => false, close() {}, focus: () => pane.box.querySelector("button, a, input")?.focus(), keep: () => ({kind: "choose", device}), box: h("section", {class: "tw-pane tw-choose", "aria-label": title}, content)};
+    pane.box.addEventListener("focusin", () => { if (b.panes.current() !== pane) b.panes.pick(pane, false); });
+    return pane;
+  }
+  function become(pane, making) {                        // the pane is replaced by what is being made
+    pane.box.replaceChildren(loading());
+    return making.then(next => { if (b.panes.all().includes(pane)) b.panes.swap(pane, next); else next.close(); return next; }, e => { pane.box.replaceChildren(h("p", {class: "error", role: "alert"}, e.message), h("div", {class: "row"}, small("Close", "close", () => b.panes.remove(pane)))); throw e; });
+  }
+  const start = (pane, making) => become(pane, making).catch(b.fail);
+  /** Choose what to open in a new tab or in the other half. */
+  function chooser() {
+    const near = (b.panes && b.panes.current() || {}).device || {id: 0, name: names[0]}, body = h("div", {class: "stack"}, loading()), pane = blank(near, "New terminal", body);
+    b.info(0).then(info => {
+      const field = h("input", {type: "search", placeholder: "Device, connection or folder", "aria-label": "Find a connection"}), list = h("div", {class: "stack tight"}), all = info.connections || [], shown = new Set(b.panes.all().map(p => p.keep().session).filter(Boolean)), left = (info.sessions || []).filter(s => !shown.has(s.id));
+      const open = c => h("button", {type: "button", class: "tw-offer", disabled: !!c.why, onclick: () => start(pane, sshPane(b, c))}, icon(c.favorite ? "star" : "lock", 18), h("span", null, h("b", null, c.name), h("br"), h("span", {class: "dim small"}, `${c.device_name || "No device"} · ${c.user}@${c.ip}`, c.why ? " · " + c.why : "")));
+      const draw = () => { const words = field.value.toLowerCase(), order = c => (c.device === near.id ? 0 : c.favorite ? 1 : c.used ? 2 : 3), found = all.filter(c => [c.name, c.device_name, c.ip, c.folder, c.user].join(" ").toLowerCase().includes(words)).sort((x, y) => order(x) - order(y) || (y.used || 0) - (x.used || 0)).slice(0, 12); redraw(list, found.length ? found.map(open) : h("p", {class: "dim small"}, all.length ? "Nothing fits." : "There is no saved connection yet.")); };
+      field.addEventListener("input", draw); draw();
+      const why = !info.ssh.may ? null : !info.secure ? "SSH needs HTTPS. Guided diagnostics work without it." : !info.ssh.installed ? "The OpenSSH client is not installed on the server." : !info.ssh.on && !all.length ? "SSH connections are turned off in the settings." : "";
+      redraw(body, h("h2", null, "What do you want to open here?"), h("div", {class: "row"}, near.id ? button("Diagnostics of " + near.name, "pulse", () => start(pane, guidedPane(b, near)), {class: "primary"}) : null, button("Diagnostics of the server", "server", () => start(pane, guidedPane(b, {id: 0, name: names[0]})), {class: near.id ? "" : "primary"})),
+        left.length ? h("div", {class: "stack tight"}, h("h3", null, "Your sessions that are still open"), left.map(s => h("button", {type: "button", class: "tw-offer", onclick: () => start(pane, resume(s, all))}, icon("lock", 18), h("span", null, h("b", null, s.name), h("br"), h("span", {class: "dim small"}, `${s.device_name} · since ${when(s.began)}`))))) : null,
+        why === null ? null : h("div", {class: "stack tight"}, h("h3", null, "SSH"), why ? h("p", null, why) : [all.length > 6 && field, list], h("div", {class: "row"}, linkButton("Manage connections", "settings", "#/terminal/connections", {class: "button tw-small"}))));
+      if (b.panes.current() === pane && !body.contains(document.activeElement) && pane.box.isConnected) pane.focus();
+    }).catch(e => { redraw(body, h("p", {class: "error", role: "alert"}, e.message)); });
+    return pane;
+  }
+  const resume = (s, all) => sshPane(b, all.find(c => c.id === s.connection) || {id: s.connection, name: s.name, device: s.device, device_name: s.device_name, ip: s.ip, user: s.user, asks: s.asks}, s);
+
+  const known = about(b);
+  b.panes = layout({fresh: chooser, picked: p => known.show(p.device), changed: keep});
+
+  // --- the bar above
+  const bar = h("div", {class: "tw-bar", role: "toolbar", "aria-label": "Workspace"}), sized = h("span", {class: "tw-size", role: "status", "aria-label": "Font size"}), grow = n => { prefs.set("size", Math.min(28, Math.max(9, prefs.size() + n))); sized.textContent = prefs.size(); };
+  const theme = h("select", {"aria-label": "Colors", title: "Colors", onchange: () => prefs.set("theme", theme.value)}, Object.entries(THEMES).map(([k, [name]]) => h("option", {value: k, selected: k === prefs.theme()}, name)));
+  const again = h("input", {type: "checkbox", id: "tw-again", checked: prefs.again(), onchange: () => prefs.set("again", again.checked ? "on" : "off")});
+  const box = h("div", {class: "tw-bench"}), left = h("div", {class: "tw-half tw-left"}, known.box), right = h("div", {class: "tw-half"}, error, b.panes.box);
+  let ratio = Math.min(.6, Math.max(.15, Number(stored("term-ratio")) || .27));
+  const put = x => { ratio = x; left.style.flexGrow = x; right.style.flexGrow = 1 - x; store("term-ratio", x.toFixed(3)); }, border = divider(true, "Move the border between the device and the terminals", () => ratio, put);
+  const aside = tool("Show or hide the device", "sidebar", () => { side = !side; store("term-side", side ? "on" : "off"); lay(); }), lay = () => { left.hidden = border.hidden = !side; aside.setAttribute("aria-pressed", String(side)); };
+  const full = tool("Full screen", "full", async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else { await box.requestFullscreen(); if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(["Escape"]).catch(() => {}); } } catch { b.error("The browser does not allow full screen here."); } });
+  box.addEventListener("fullscreenchange", () => { const on = document.fullscreenElement === box; full.setAttribute("aria-pressed", String(on)); full.title = on ? "Leave full screen (hold Esc)" : "Full screen"; });
+  sized.textContent = prefs.size(); put(ratio); lay();
+  bar.append(aside, h("span", {class: "tw-gap"}), tool("Smaller text", "minus", () => grow(-1)), sized, tool("Larger text", "plus", () => grow(1)), theme, h("span", {class: "plaincheck"}, again, h("label", {htmlFor: "tw-again"}, "Reconnect by itself")), full);
+  box.append(bar, h("div", {class: "tw-main"}, left, border, right));
+
+  return Object.assign(b, {box, known,
+    /** Begin with what was open before the page was loaded again. */
+    async begin() {
+      let saved = [];
+      try { saved = JSON.parse(kept.get(mark("layout")) || "[]"); } catch { /* begin anew */ }
+      if (!saved.length) return;
+      const info = await b.info(0), all = info.connections || [], waiting = [];
+      b.panes.restore(saved, k => {
+        const c = k.kind === "ssh" && all.find(x => x.id === k.id), s = k.kind === "ssh" && (info.sessions || []).find(x => x.id === k.session);
+        if (k.kind === "choose" || (k.kind === "ssh" && !c && !s)) return null;
+        const pane = blank(k.device || {id: (c || s).device, name: (c || s).device_name}, k.kind === "ssh" ? (c || s).name : "Guided · " + k.device.name, loading());
+        waiting.push([pane, () => k.kind === "ssh" ? s ? resume(s, all) : sshPane(b, c, null, true) : guidedPane(b, k.device)]);
+        return pane;
+      });
+      await Promise.all(waiting.map(([pane, make]) => become(pane, make()).catch(() => {})));
+    },
+    async guided(id) {
+      const there = b.panes.all().find(p => p.kind === "guided" && p.device.id === id);
+      if (there) { b.panes.pick(there); return there; }
+      return become(b.panes.add(blank({id, name: names[id] || "…"}, "Guided", loading())), of(id).then(d => guidedPane(b, d)));
+    },
+    async connect(id) {
+      const info = await b.info(0), c = (info.connections || []).find(x => String(x.id) === id);
+      if (!c) throw new Error("This connection does not exist, or it is not shared with you.");
+      if (c.why) throw new Error(c.why + ".");
+      return become(b.panes.add(blank({id: c.device, name: c.device_name, ip: c.ip}, c.name, loading())), sshPane(b, c));
+    },
+    end() { ended = true; clearTimeout(late); for (const p of b.panes.all()) p.close(); b.link.end(); box.remove(); }});
+}
 
 export async function terminalPage(main, id, query) {
-  const device = Number(id || 0), ask = (action, extra={}) => api("/api/terminal", {body:{action, device, ...extra}, patience:15000});
+  main.classList.add("full");
   if (!state.me.settings.terminal) {
-    main.append(text("h1","Live Terminal is off"), text("p","An administrator can enable it in Settings → Server → Diagnostics."));
+    main.append(h("div", {class: "pagehead"}, h("h1", null, "Live Terminal is off")), empty("lock", "Turned off by default", "An administrator can turn it on under Settings, Server, Diagnostics.", can("settings") && linkButton("Open the settings", "settings", "#/settings/server")));
     return;
   }
-  const d = device ? await api("/api/device/" + device) : null, x = d?.device;
-  const info = await ask("info");
-  if (!main.isConnected) return;
-  const error = errorLine(), tabs = h("div",{class:"row"}), panes = h("div"), notes = h("textarea",{rows:6,maxLength:2000,placeholder:"Record observations and next steps", "aria-label":"Troubleshooting notes"});
-  const workspace = h("div",{class:"termwork"}), sessions = new Set();
-  const title = x?.name || "NetMedic server";
-  const fail = e => { error.textContent = e.message; };
-  const save = async () => {
-    try { await api("/api/device/"+device+"/notes",{body:{text:notes.value}}); notes.value=""; say("Device note saved"); }
-    catch(e){ fail(e); }
-  };
-  const sidebar = h("aside",{class:"panel stack"},text("h2",title),
-    x ? h("dl",{class:"kv"},[["IP",x.ip || x.address],["MAC",x.mac],["Status",x.status_text],...d.rows.map(r=>[r.label,r.value])].map(([k,v])=>[text("dt",k),text("dd",v || "—")])) : text("p","Run a local check here. Open a known device to test its connection or access an approved SSH profile."),
-    can("devices") && linkButton(x ? "Device details":"Choose a device","server",x ? "#/devices/"+device : "#/devices"),
-    x && text("h2","Troubleshooting notes"),x && notes,x && action("Save device note",save));
-  const full = action("Full screen",async()=>{
-    try { if(document.fullscreenElement) await document.exitFullscreen(); else await workspace.requestFullscreen(); }
-    catch(e){ fail(e); }
-  });
-  workspace.onfullscreenchange = () => { full.textContent = document.fullscreenElement ? "Exit full screen" : "Full screen"; };
-  workspace.append(sidebar,h("section",{class:"panel stack termmain"},h("div",{class:"row spread"},tabs,full),error,panes));
-  main.append(h("div",{class:"pagehead"},text("h1","Live Terminal")),workspace);
-  let active;
-  function show(tab) {
-    active=tab;
-    for(const t of sessions){t.pane.hidden=t!==tab; t.toggle.setAttribute("aria-pressed",String(t===tab));}
-    tab.out.focus();
-  }
-  function add(label) {
-    const out=h("pre",{class:"termout",tabIndex:0,"aria-label":label+" output"}), controls=h("div",{class:"row"}), status=h("span",{class:"dim",role:"status"}), pane=h("div",{class:"stack"},controls,status,out);
-    const tab={out,pane,controls,status,toggle:action(label,()=>show(tab)),stop:()=>{}};
-    sessions.add(tab); tabs.append(tab.toggle); panes.append(pane); show(tab);
-    return tab;
-  }
-  const guided=add("Guided");
-  let generation=0, last="ping", busy=false;
-  const line=(msg,level="")=>{
-    const out=guided.out;
-    out.append(h("span",{class:"term-"+level},new Date().toLocaleTimeString()+"  "+msg+"\n"));
-    while(out.childNodes.length>400) out.firstChild.remove();
-    out.scrollTop=out.scrollHeight;
-  };
-  const stop=action("Stop",()=>guided.stop()), restart=action("Restart",()=>run(last));
-  stop.disabled=true;
-  guided.stop=()=>{generation++; if(busy) line("Stopped.","warn"); busy=false; stop.disabled=true; guided.status.textContent="Stopped";};
-  async function run(tool){
-    if(busy) guided.stop();
-    const token=++generation;
-    busy=true; last=tool; stop.disabled=false; error.textContent="";
-    line("› "+tools[tool]+" · "+title,"cmd");
-    const total=tool==="ping"?12:1;
-    let replies=0;
-    try {
-      for(let i=1;i<=total && token===generation;i++){
-        guided.status.textContent=tools[tool]+" · "+i+" / "+total;
-        const r=await ask("guided",{tool});
-        if(token!==generation) return;
-        line(r.text,r.level);
-        if(r.level==="error") return;
-        if(r.text.startsWith("Reply")) replies++;
-        if(i<total) await new Promise(resolve=>setTimeout(resolve,850));
-      }
-      if(token===generation && total>1) line(replies+" of "+total+" replies. "+(replies===total?"All checks answered.":"Check the route and ICMP policy before assuming an outage."),replies===total?"ok":"warn");
-    }catch(e){if(token===generation) line(e.message,"error");}
-    finally{if(token===generation){busy=false;stop.disabled=true;guided.status.textContent="Finished";}}
-  }
-  const download=()=>{
-    const href=URL.createObjectURL(new Blob([guided.out.textContent],{type:"text/plain"}));
-    h("a",{href,download:"netmedic-guided.txt"}).click();setTimeout(()=>URL.revokeObjectURL(href),2000);
-  };
-  guided.controls.append(...(x?["ping","route","web"]:["ping","storage"]).map(k=>action(tools[k],()=>run(k),k==="ping")),stop,restart);
-  const results=h("div",{class:"row"},action("Copy",e=>copy(guided.out.textContent,e.currentTarget)),action("Download",download),action("Clear",()=>guided.out.replaceChildren()),
-    d?.may.ticket && action("Attach to Zoho draft",()=>{if(guided.out.textContent) attachGuided(device,guided.out.textContent);}));
-  guided.pane.append(results);
-  guided.status.textContent="Ready · Read-only checks";
-  let closed=false, serial=0;
-  async function open(profile){
-    error.textContent="";
-    try {
-      const {session}=await ask("open",{profile});
-      const finish=()=>ask("close",{session}).catch(()=>{});
-      if(closed){finish();return;}
-      const t=add(profile+" · "+(++serial)), decoder=new TextDecoder();
-      let ended=false, queue="", buffer="";
-      t.stop=()=>{if(!ended) finish();ended=true;queue="";};
-      t.controls.append(action("Close session",()=>{t.stop();sessions.delete(t);t.toggle.remove();t.pane.remove();show(guided);}));
-      t.status.textContent="SSH · Click the console to type. ↑/↓ shell history · Ctrl+C interrupt · 10 min idle limit";
-      const keys={Enter:"\r",Backspace:"\x7f",Tab:"\t",Escape:"\x1b",ArrowUp:"\x1b[A",ArrowDown:"\x1b[B",ArrowLeft:"\x1b[D",ArrowRight:"\x1b[C"};
-      t.out.onkeydown=e=>{
-         e.stopPropagation(); if(ended||e.metaKey||e.altKey||e.isComposing)return;
-        const v=e.ctrlKey && /^[a-z]$/i.test(e.key)?String.fromCharCode(e.key.toUpperCase().charCodeAt(0)-64):keys[e.key] || (e.key.length===1?e.key:"");
-        if(v){e.preventDefault();if(queue.length<4000)queue+=v;}
-      };
-      while(!ended){
-        const input=queue;queue="";
-        const r=await ask("io",{session,input}).catch(e=>{t.stop();t.status.textContent="Session disconnected";throw e;});
-        if(ended)break;
-        if(r.output){
-          const data=decoder.decode(Uint8Array.from(atob(r.output),c=>c.charCodeAt(0)),{stream:true});
-          buffer=(buffer+data).slice(-64000);
-          t.out.textContent=buffer.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,"").replace(/[^\n\r]\x08/g,"").replace(/[\x00-\x08\x0b-\x1f]/g,"");
-          t.out.scrollTop=t.out.scrollHeight;
-        }
-        if(r.done){ended=true;t.status.textContent="Session ended";break;}
-        await new Promise(resolve=>setTimeout(resolve,active===t?120:900));
-      }
-    }catch(e){fail(e);}
-  }
-  if(x && can("accounts")){
-    const row=h("div",{class:"row"},text("b","Advanced SSH"));
-    if(!info.secure)row.append("HTTPS required for SSH.");
-    else if(!info.profiles.length)row.append("No authorized profile for this device.");
-    else for(const p of info.profiles)row.append(action("Connect · "+p,()=>open(p)));
-    workspace.lastChild.append(row);
-  }
-  state.leave=()=>{closed=true; for(const t of sessions)t.stop();};
-  if(query.has("ping"))run("ping");
+  const manage = {connections: connectionsPage, logins: loginsPage, sessions: sessionsPage}[id];
+  if (manage) { if (can("accounts")) manage(main, query); else main.append(h("h1", null, "Only administrators can open this page")); return; }
+  if (bench && bench.owner !== state.me.name) closeTerminals();
+  const fresh = !bench, b = bench = bench || workspace(), key = /^\d+$/.test(id || "") ? Number(id) : 0;
+  let shown = true;
+  main.append(h("div", {class: "row spread"}, h("h1", null, "Live Terminal"), h("span", {class: "dim small tw-help"}, "Shift+F6 leaves a terminal · Ctrl+Shift+F searches")), ...[terminalTabs("")].filter(Boolean), b.box);
+  const stop = poll(alive => b.known.load(alive), 15000, b.known.fail);
+  state.leave = () => { shown = false; stop(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); b.box.remove(); };
+  b.error("");
+  try {
+    if (fresh) await b.begin();
+    if (!shown) return;
+    const connect = query.get("connect"), run = query.get("ping") ? "ping" : query.get("run");
+    if (connect || run) history.replaceState(null, "", "#/terminal" + (key ? "/" + key : ""));          // loading the page again does not run it again
+    if (connect) await b.connect(connect);
+    else if (run || !b.panes.size() || (key && !b.panes.all().some(p => p.device.id === key))) { const p = await b.guided(key); if (run === "quick") p.preset("quick"); else if (run) p.run([run]); }
+    else if (key && b.panes.current().device.id !== key) b.panes.pick(b.panes.all().find(p => p.device.id === key));
+    else b.panes.current().focus();
+  } catch (e) { b.fail(e); }
 }
