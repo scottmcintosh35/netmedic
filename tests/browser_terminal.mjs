@@ -50,7 +50,7 @@ export default ({open, post, must, has, sleep}) => {
       await p.js('$(".tw-on .tw-name").dispatchEvent(new MouseEvent("dblclick", {bubbles: true}))'); await p.until('$(".tw-rename")', "the field for the name");
       await p.js('const e = $(".tw-rename"); e.value = "Router room"; e.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true}))'); has(await p.text(".tw-tabs"), "Router room");
       await p.click('[aria-label="New tab"]'); await p.until('$$(".tw-tab").length === 2', "the second tab"); await sleep(500);
-      await p.cmd("Page.reload"); await p.until('$(".tw-tabs") && $(".tw-tabs").innerText.includes("Router room")', "the tabs after the reload");
+      await p.js("window.before = true"); await p.cmd("Page.reload"); await p.until('!window.before && ($(".tw-tabs") && $(".tw-tabs").innerText.includes("Router room"))', "the tabs after the reload");
       await p.click(".tw-name", "Router room"); await p.until('$$(".tw-view:not([hidden]) .xterm-rows").length === 2', "the halves after the reload");
       return p;
     },
