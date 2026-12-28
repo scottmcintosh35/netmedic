@@ -12,7 +12,7 @@ import {alerts, monitoring} from "/watching.js";
 const TABS = [["", "You", null], ["server", "Server", "settings"], ["monitoring", "Monitoring", "monitoring"], ["alerts", "Alerts", "alerts"], ["services", "Saved services", "services"], ["branding", "Branding", "branding"], ["connections", "Connections", "connections"], ["accounts", "Accounts and access", "accounts"], ["backup", "Backup", "backup"], ["system", "System health", "system"]];
 export function settingsPage(main, tab, query) {
   const tabs = TABS.filter(([, , need]) => !need || can(need)), here = tabs.find(([id]) => id === (tab || "")) || tabs[0], box = h("div", {class: "stack"});
-  main.append(h("div", {class: "pagehead"}, h("h1", null, "Settings")), tabs.length > 1 && h("nav", {class: "tabs", "aria-label": "Settings"}, tabs.map(([id, text]) => h("a", {href: "#/settings" + (id ? "/" + id : ""), "aria-current": id === here[0] ? "page" : null}, text))) || "", box);
+  main.append(h("div", {class: "pagehead"}, h("h1", null, "Settings")), tabs.length > 1 && h("label", {class: "tabchoice"}, h("span", null, "Show"), h("select", {id: "settings-show", onchange: ev => { location.hash = "#/settings" + (ev.target.value ? "/" + ev.target.value : ""); }}, tabs.map(([id, text]) => h("option", {value: id, selected: id === here[0]}, text)))) || "", tabs.length > 1 && h("nav", {class: "tabs manytabs", "aria-label": "Settings"}, tabs.map(([id, text]) => h("a", {href: "#/settings" + (id ? "/" + id : ""), "aria-current": id === here[0] ? "page" : null}, text))) || "", box);
   ({"": personal, server, monitoring, alerts, services, branding: brandingTab, connections, accounts: access, backup, system})[here[0]](box, query);
 }
 async function personal(box) {

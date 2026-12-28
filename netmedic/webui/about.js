@@ -5,7 +5,7 @@ import {icon} from "/icons.js";
 import {problemTable} from "/zabbix.js";
 
 const outside = (href, text) => h("a", {class: "button", href, target: "_blank", rel: "noopener noreferrer"}, icon("arrow", 18), h("span", null, text));
-const value = v => v ? h("span", {class: "pre"}, v) : h("span", {class: "dim"}, "nothing");
+const value = v => v ? h("span", {class: /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$|^\d+(\.\d+){3}$/i.test(v) ? "pre addr" : "pre"}, v) : h("span", {class: "dim"}, "nothing");
 const facts = rows => h("dl", {class: "kv"}, rows.map(([k, v]) => [h("dt", null, k), h("dd", null, v)]));
 const NAME = {netbox: "NetBox", zabbix: "Zabbix", glpi: "GLPI"};
 export const trapList = (rows, device) => h("ul", {class: "plainlist"}, rows.map(t => h("li", {class: "row nowrap start"}, statusIcon(t.severity, 18), h("span", null, h("a", {href: "#/traps?id=" + t.id}, t.title), device && [" from ", h("a", {href: "#/devices/" + t.device}, t.device_name)], h("span", {class: "dim"}, ` ${when(t.last || t.time)}${t.count > 1 ? `, ${t.count} times` : ""}`)))));

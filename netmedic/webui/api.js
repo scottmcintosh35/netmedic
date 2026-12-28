@@ -22,7 +22,13 @@ export function s(tag, attrs, ...kids) {
   e.append(...kids.filter(k => k !== null && k !== undefined));
   return e;
 }
+/** How many answers the page is still waiting for. */
+export const waiting = {count: 0};
 export async function api(path, options = {}) {
+  waiting.count++;
+  try { return await ask(path, options); } finally { waiting.count--; }
+}
+async function ask(path, options) {
   const init = {method: options.method || (options.body || options.file ? "POST" : "GET"), headers: {}, credentials: "same-origin"};
   if (init.method !== "GET") init.headers["X-Netmedic"] = "1";
   if (options.file) init.body = options.file;
@@ -146,7 +152,7 @@ export const deviceTabs = here => (linked("netbox") || linked("glpi")) && can("d
 const MARKS = {glpi: ["healthy", "GLPI Verified"], netbox: ["healthy", "NetBox Verified"], zabbix: ["pulse", "Zabbix Monitored"], snmp: ["local", "SNMP Enabled"], desk: ["mail", "Zoho Desk Ticket"]};
 export const marks = list => (list || []).length ? h("span", {class: "marks"}, list.map(k => h("span", {class: "badge", "data-mark": k}, icon(MARKS[k][0], 15), MARKS[k][1]))) : null;
 /** The pages about the monitoring belong together. */
-export const monitorTabs = here => h("nav", {class: "tabs", "aria-label": "Monitoring"}, [["monitor", "Now"], ["incidents", "Incidents"], ["warnings", "Early warnings"], ["calendar", "Calendar"], ["changes", "What changed?"], linked("zabbix") && can("technical details") && ["zabbix", "Zabbix"], linked("traps") && can("devices") && ["traps", "Traps"], linked("desk") && can("technical details") && ["tickets", "Tickets"]].filter(x => x && (!state.me || state.me.here || ["incidents", "calendar"].includes(x[0]))).map(([p, t]) => h("a", {href: "#/" + p, "aria-current": p === here ? "page" : null}, t)));
+export const monitorTabs = here => h("nav", {class: "tabs", "aria-label": "Monitoring"}, [["monitor", "Now"], ["incidents", "Incidents"], ["warnings", "Early warnings"], ["calendar", "Calendar"], ["changes", "What Changed?"], linked("zabbix") && can("technical details") && ["zabbix", "Zabbix"], linked("traps") && can("devices") && ["traps", "Traps"], linked("desk") && can("technical details") && ["tickets", "Tickets"]].filter(x => x && (!state.me || state.me.here || ["incidents", "calendar"].includes(x[0]))).map(([p, t]) => h("a", {href: "#/" + p, "aria-current": p === here ? "page" : null}, t)));
 // Fields of a form: each gives [the element, the element with its label and help].
 export const input = (id, label, value, help, props = {}) => { const e = h(props.rows ? "textarea" : "input", {id, value, autocomplete: "off", spellcheck: false, "aria-describedby": help ? id + "-help" : null, ...props}); return [e, h("div", {class: "field"}, h("label", {htmlFor: id}, label), e, help && h("small", {id: id + "-help"}, help))]; };
 export const choose = (id, label, options, now, help) => { const e = h("select", {id, "aria-describedby": help ? id + "-help" : null}, options.map(([v, t]) => h("option", {value: v, selected: v === now}, t))); return [e, h("div", {class: "field"}, h("label", {htmlFor: id}, label), e, help && h("small", {id: id + "-help"}, help))]; };

@@ -1,5 +1,5 @@
 // The frame around every page: signing in, the header, the menu and the address of each page.
-import {$, api, can, failure, h, state} from "/api.js";
+import {$, api, can, failure, h, loading, state, waiting} from "/api.js";
 import {drawTools, filesPage, loadTools, runPage, runsPage, toolsPage} from "/advanced.js";
 import {mustPage} from "/account.js";
 import {boardPage, boardsPage} from "/boards.js";
@@ -97,7 +97,12 @@ function route() {
   // Each page gets an element of its own, so that a slow answer for the page before cannot write into this one.
   const box = h("div", {class: "page", "data-page": page || "home"});
   main.replaceChildren(box); scrollTo(0, 0);
-  titled(page === "run" ? id : title); trail(page, title, names, box, id && page !== "settings" && page !== "map" && !(page === "terminal" && id > 0));
+  titled(page === "run" ? id : title); trail(page, title, names, box, id && page !== "settings" && page !== "map" && page !== "setup" && !(page === "terminal" && id > 0));
+  setTimeout(() => {                                // a slow answer: say so on every page that does not do it itself
+    if (!box.isConnected || !waiting.count || box.querySelector(".loading")) return;
+    const note = loading(); note.setAttribute("role", "status"); box.append(note);
+    const look = setInterval(() => { if (!waiting.count || !box.isConnected) { note.remove(); clearInterval(look); } }, 100);
+  }, 400);
   if (need && !can(need)) box.append(h("h1", null, "Your account may not open this page"), h("p", null, h("a", {href: "#/"}, "Return Home")));
   else Promise.resolve(show(box, id, new URLSearchParams(query || ""), part)).catch(e => { if (e.status !== 401) box.append(failure(e, route)); });
   if (!first && !box.contains(document.activeElement)) main.focus({preventScroll: true});

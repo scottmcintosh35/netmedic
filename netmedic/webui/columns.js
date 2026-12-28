@@ -3,7 +3,7 @@ import {ago, h, when} from "/api.js";
 import {stored, store} from "/frame.js";
 import {icon} from "/icons.js";
 
-const mono = v => v ? h("span", {class: "mono"}, v) : "–";
+const mono = v => v ? h("span", {class: "mono addr"}, v) : "–";
 /** What only GLPI says is marked: nobody has seen that address in the network. */
 const told = v => h("span", null, mono(v), h("span", {class: "dim small"}, h("br"), "from GLPI"));
 const fact = k => x => (x.facts && x.facts[k]) || "–";
@@ -32,6 +32,6 @@ export function columns(own, more, again) {
     /** f: {sort, order}; turn(key) sorts by another column, or the other way round. */
     heads: (f, turn) => all.filter(c => chosen.includes(c[0])).map(([k, text]) => ({text, sort: f.sort === k ? f.order === "down" ? "descending" : "ascending" : "none", onsort: () => turn(k)})),
     cells: (x, now) => all.filter(c => chosen.includes(c[0])).map(([k, , make]) => own[k] ? own[k](x) : make(x, now)),
-    names: all.map(([k, text]) => [k, text]), wide: () => chosen.length > 6,
+    names: all.map(([k, text]) => [k, text]), wide: () => chosen.length > 7,
   };
 }

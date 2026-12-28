@@ -19,19 +19,19 @@ It is **off by default**. An administrator turns it on under **Settings → Serv
 
 ## Upgrade and build
 
-From 1.9.0 or older: make a backup under **Settings → Backup**, set `NETMEDIC_VERSION` of the stack to `1.9.1`, and update the stack in Portainer. Keep the `data` volume. Everything stays as it is, and the Live Terminal stays as you had set it. The first login or connection that you store makes the files `terminal.db` and `terminal.key` in the data folder.
+Make a backup under **Settings → Backup**, set `NETMEDIC_VERSION` of the stack to `1.9.2`, and update the stack in Portainer with **Re-pull image** on. Keep the `data` volume. Everything stays as it is, and the Live Terminal stays as you had set it. As after every restart, everybody signs in again. The first login or connection that you store makes the files `terminal.db` and `terminal.key` in the data folder.
 
-**To go back**, set `NETMEDIC_VERSION` to the earlier version. 1.9.0 does not know the stored connections and leaves their files alone; they are there again when you return.
+**To go back**, set `NETMEDIC_VERSION` to the earlier version. 1.9.1 knows everything that is stored. 1.9.0 does not know the stored connections and leaves their files alone; they are there again when you return.
 
-**To build the image on a Windows PC** instead, extract the source and run `./Build-NetMedic.ps1` in PowerShell. It builds the image, checks the version and the SSH client, and writes `netmedic-1.9.1.tar` next to the folder. If scripts are not allowed there, use these commands in the folder with the `Dockerfile`:
+**To build the image on a Windows PC** instead, extract the source and run `./Build-NetMedic.ps1` in PowerShell. It builds the image, checks the version and the SSH client, and writes `netmedic-1.9.2.tar` next to the folder. If scripts are not allowed there, use these commands in the folder with the `Dockerfile`:
 
 ```powershell
-docker build --tag ghcr.io/scottmcintosh35/netmedic:local-1.9.1 .
-docker run --rm ghcr.io/scottmcintosh35/netmedic:local-1.9.1 --version
-docker save --output "$env:USERPROFILE\Downloads\netmedic-1.9.1.tar" ghcr.io/scottmcintosh35/netmedic:local-1.9.1
+docker build --tag ghcr.io/scottmcintosh35/netmedic:local-1.9.2 .
+docker run --rm ghcr.io/scottmcintosh35/netmedic:local-1.9.2 --version
+docker save --output "$env:USERPROFILE\Downloads\netmedic-1.9.2.tar" ghcr.io/scottmcintosh35/netmedic:local-1.9.2
 ```
 
-In Portainer, import the TAR under **Images**, set `NETMEDIC_VERSION` of the stack to `local-1.9.1`, and redeploy with **Re-pull image** off. Images with other tags stay, so you can go back to them.
+In Portainer, import the TAR under **Images**, set `NETMEDIC_VERSION` of the stack to `local-1.9.2`, and redeploy with **Re-pull image** off. Images with other tags stay, so you can go back to them.
 
 ## The workspace
 
@@ -68,7 +68,9 @@ The output appears line by line in colors. Below it stands what it means and wha
 
 ## SSH connections
 
-You need **HTTPS**, either with a certificate in NetMedic or with a reverse proxy: see [HTTPS](docs/administrator-guide.md#https). Then turn on **Allow saved SSH connections in the Live Terminal** in the settings.
+You need **HTTPS**. In an SSH session you type passwords and commands that change a device. Over HTTP, everybody in between could read them or take over the session, so NetMedic never opens SSH there, and there is no setting for it.
+
+**SSH setup** in the Live Terminal shows administrators what is ready and what is missing, writes the texts that turn on HTTPS with Caddy, and finds and trusts the proxy. It works over HTTP, and also while the Live Terminal is off. By hand: [HTTPS](docs/administrator-guide.md#https). Then turn on **Allow saved SSH connections in the Live Terminal** in the settings.
 
 1. **Make an account on the device** that may do only what you need. `root` is refused.
 2. **Live Terminal → Logins and keys → Add a login.** The safest is **New key, made here**: the private half never leaves the server. Copy the public key from the list to the account on the device. You can also store a key that you have, or a password. For a key with a passphrase, leave the passphrase empty if you want to be asked each time.
@@ -116,7 +118,9 @@ It holds `profiles.json`, for each profile an encrypted key `NAME.key` with perm
 
 | What you see | What to do |
 |---|---|
-| SSH needs HTTPS | Open NetMedic with `https://`. Behind a reverse proxy, it has to pass on `X-Forwarded-Proto`, and NetMedic has to trust it. |
+| SSH needs HTTPS | Open **SSH setup**. It says what is missing. Behind a reverse proxy, open NetMedic with `https://`; the proxy has to pass on `X-Forwarded-For` and `X-Forwarded-Proto`, and NetMedic has to trust it. |
+| NetMedic cannot find out its own addresses | SSH is refused on purpose, because NetMedic could not tell whether an address is its own server. Something stops the container from asking the Linux kernel (Netlink), usually a stricter seccomp or AppArmor profile, or a sandbox such as gVisor. Use the normal profile of Docker; `compose.yaml` works as it is. |
+| 16 or 8 SSH sessions are open | Close one under **Active sessions**. |
 | Test the connection first | Open **Connections**, press **Test** and confirm the key of the device. |
 | The key of the device has changed | The device was reset or replaced, or something else answers at its address. Find out which before you confirm the new key. |
 | The device refused this login | Check the user name, and that the public key is in the account on the device. |

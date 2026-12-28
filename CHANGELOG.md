@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.9.2
+
+A maintenance release: safer, clearer, and easier to set up. All data and settings stay as they are.
+
+### New
+
+* **SSH setup** in the Live Terminal. It shows what is ready for SSH and what is missing, explains why SSH needs HTTPS, writes the texts that turn on HTTPS with Caddy, and trusts the proxy with one button. It works over HTTP. See [HTTPS](docs/administrator-guide.md#https).
+* [compose.https.yaml](compose.https.yaml), a second small stack for HTTPS, and [Caddyfile.example](Caddyfile.example).
+* Any page that needs longer than a moment now says that it is loading.
+
+### Safer
+
+* When NetMedic cannot read the routes of the server, it refuses SSH. Before, it did so only when it could not read the addresses.
+* In a container with several Docker networks, the address of the host in each of them is refused for SSH.
+* Ten SSH sessions opened at the same moment could exceed the limit of eight for one person.
+* Over HTTPS the session cookie is only for this one address and never sent without encryption.
+
+### Corrected
+
+* HTTPS through a proxy was not recognized for a browser on the server itself.
+* Signing in over HTTP failed after somebody had used HTTPS on the same server in the same browser.
+* Addresses, dates and buttons in tables are no longer broken in the middle. The many tabs of the settings and of a device fit into one line, and are a list on a phone. The bar for saving takes less room there, and the page of a device shows the usual actions first.
+* "Did not answer just now" no longer has a green check mark.
+* "What Changed?" has the same name everywhere, and the path above the page no longer says the same name twice.
+* Messages about SSH say what to do next.
+
+### Good to know
+
+* Going back to 1.9.1 needs only the version of the stack. The [guide](docs/administrator-guide.md#upgrading) now also says how to copy the whole data volume and bring it back.
+
 ## 1.9.1
 
 The Live Terminal is now a complete workspace. It is still off until an administrator turns it on, and SSH still needs HTTPS. Setup: [Live Terminal](LIVE-TERMINAL.md).

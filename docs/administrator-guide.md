@@ -206,10 +206,35 @@ written as Keycloak sends it, usually with its path, such as `/it`. **Authentik 
 
 ## HTTPS
 
-Without it, passwords travel readable from the browser to NetMedic, and single sign-on does not work. Either way is enough:
+Without it, passwords travel readable from the browser to NetMedic, and single sign-on and SSH in the [Live Terminal](../LIVE-TERMINAL.md) do not work. Everything else works over HTTP, also the guided diagnostics.
 
-* **A reverse proxy** such as Caddy, nginx or Traefik on the same server: set `NETMEDIC_BIND` to `127.0.0.1`, forward to port 8787 without buffering, pass on `X-Forwarded-For` and `X-Forwarded-Proto`, and enter the address of the proxy under **Rules → Trusted proxies**.
-* **A certificate of its own**: mount the files and set `NETMEDIC_CERT` and `NETMEDIC_KEY` to their paths, or use `netmedic web --cert FILE --key FILE`.
+**The easy way: Live Terminal → SSH setup.** This page for administrators asks for the name of the server, writes the texts for Portainer, and checks afterwards whether everything is right. It adds Caddy, a free program, as a second small stack. The stack of NetMedic is not changed. By hand it is the same:
+
+1. In Portainer: **Stacks → Add stack**, name `netmedic-https`, **Web editor**, paste [compose.https.yaml](../compose.https.yaml), add the variable `NETMEDIC_NAME` with the name or the address of the server, and **Deploy the stack**. If another program uses port 443, enter for example `192.168.50.10:8443`.
+2. Open `https://` and this name. The browser warns, because it does not know the certificate that Caddy has made. In your own network you can continue.
+3. Sign in, open **Live Terminal → SSH setup**, and press **Trust this proxy**. Then sign in once more.
+4. To remove the warning, copy the root certificate to the computers of the administrators: `docker cp netmedic-caddy:/data/caddy/pki/authorities/local/root.crt netmedic-root.crt`. On Windows: open it, **Install Certificate**, **Local Machine**, **Trusted Root Certification Authorities**.
+5. When HTTPS works for everybody, set `NETMEDIC_BIND` to `127.0.0.1` in the stack of NetMedic. The old address without encryption is then closed for other computers.
+
+To undo it, set `NETMEDIC_BIND` back to `0.0.0.0` and delete the stack `netmedic-https`.
+
+**A proxy that you have already**: for Caddy see [Caddyfile.example](../Caddyfile.example). nginx needs these lines, with your own certificate:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8787;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+}
+```
+
+Then enter the address of the proxy under **Rules → Trusted proxies**. NetMedic believes `X-Forwarded-For` and `X-Forwarded-Proto` only from there.
+
+**A certificate of its own**, without a proxy: mount the files and set `NETMEDIC_CERT` and `NETMEDIC_KEY` to their paths, or use `netmedic web --cert FILE --key FILE`.
 
 ## Saved services
 
@@ -924,6 +949,26 @@ What you may notice, coming from 1.2.0 or earlier:
 * The home page starts in Simple mode. Press **Advanced** at the top, or change the start for everybody in the settings.
 * `netmedic check URL` now tests exactly that page. It ends with exit code 1 when the page is missing or the server reports an error.
 * Runs that an older version showed are not taken over, because it kept them only in memory.
+
+**Before an upgrade**: make a backup under **Settings → Backup** and download it. For a copy of everything, including the key of the stored SSH logins, stop the container and copy the volume. Portainer shows its name under **Volumes**; for a stack called `netmedic` it is `netmedic_data`:
+
+```sh
+docker stop netmedic
+docker run --rm -v netmedic_data:/data:ro -v "$PWD:/copy" alpine tar czf /copy/netmedic-data.tar.gz -C /data .
+docker start netmedic
+```
+
+Keep this file in a safe place: whoever has it can read the stored logins. **To bring it back**, stop the container, and write it into the volume. This replaces everything that is stored now:
+
+```sh
+docker stop netmedic
+docker run --rm -v netmedic_data:/data -v "$PWD:/copy:ro" alpine sh -c 'find /data -mindepth 1 -delete && tar xzf /copy/netmedic-data.tar.gz -C /data'
+docker start netmedic
+```
+
+**To go back to an earlier version**, set `NETMEDIC_VERSION` of the stack to it, for example `1.9.1`, and update the stack with **Re-pull image** on. The volume stays. What to know about each version:
+
+**To go back to 1.9.1**, set `NETMEDIC_VERSION` to `1.9.1`. Everything goes on, also the stored SSH connections and logins.
 
 **To go back to 1.9.0**, set `NETMEDIC_VERSION` to `1.9.0`. Everything goes on. 1.9.0 leaves the stored SSH connections alone, and they are there again after the next upgrade. It cannot restore a backup that contains them.
 

@@ -6,6 +6,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -19,7 +20,7 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from test_web import PASSWORD, Base  # noqa: E402
 
-from netmedic import guided, sshclient, termstore  # noqa: E402
+from netmedic import guided, ready, sshclient, termstore  # noqa: E402
 from netmedic import terminal as t  # noqa: E402
 from netmedic.core import UserError  # noqa: E402
 from netmedic.permissions import person  # noqa: E402
@@ -72,6 +73,42 @@ class Web(Base):
             self.assertEqual(self.post(body)[0], 400, body)
         self.assertEqual(self.call("GET", "/api/terminal/stream?page=%s&ssh=x:1" % ("a" * 32), cookie=self.cookie)[0], 400)
         self.assertEqual(self.call("POST", "/api/terminal", json.dumps({"action": "info"}), self.cookie, headers={})[0], 403, "from another site")
+
+    def test_2_setup_of_https(self):
+        """The page "SSH setup" works before SSH and even the terminal are turned on, but only for administrators, and never opens anything."""
+        plain = {"X-Netmedic": "1"}
+        through = dict(plain, **{"X-Forwarded-For": "192.168.50.20", "X-Forwarded-Proto": "https"})
+
+        def ask(cookie, headers=plain, **body):
+            status, data, _ = self.call("POST", "/api/terminal", dict({"action": "ready"}, **body), cookie, headers=headers)
+            return status, json.loads(data)
+        self.settings(terminal=False, terminal_ssh=False)
+        self.assertEqual(self.call("POST", "/api/accounts", {"name": "Uwe", "role": "technician", "password": "Uwe long password"}, self.cookie)[0], 200)
+        for action in ("ready", "https"):
+            self.assertEqual(ask(self.sign_in("Uwe", "Uwe long password"), action=action)[0], 400, action)
+        status, d = ask(self.cookie, scheme="http")
+        level = {x["title"]: x["level"] for x in d["checks"]}
+        self.assertEqual((status, d["ready"], d["secure"], level["HTTPS"], level["Live Terminal"], level["SSH connections"]), (200, False, False, "bad", "bad", "bad"))
+        texts = ask(self.cookie, action="https", name="netmedic.example.com", port=443, public=False)[1]
+        self.assertRegex(texts["stack"], r"--from https://netmedic\.example\.com --to (127\.0\.0\.1|netmedic):%d " % self.port)          # the second in a Docker network of its own
+        self.assertEqual(ask(self.cookie, action="https", name="x; id", port=443, public=False)[0], 400)
+        # A header alone opens nothing: only an administrator decides which proxy is believed.
+        self.settings(terminal=True, terminal_ssh=True)
+        d = ask(self.cookie, through, scheme="https")[1]
+        self.assertEqual((d["secure"], d["checks"][0]["trust"]), (False, "127.0.0.1"))
+        self.assertIn("HTTPS", ask(self.cookie, through, action="open", connection=1)[1]["error"])
+        rules = json.loads(self.call("GET", "/api/access", cookie=self.cookie)[1])["rules"]
+        self.addCleanup(self.call, "POST", "/api/access/rules", rules, self.cookie)
+        self.assertEqual(self.call("POST", "/api/access/rules", {"proxies": ["127.0.0.1"]}, self.cookie)[0], 200)
+        self.assertEqual(self.call("POST", "/api/terminal", {"action": "ready"}, self.cookie, headers=through)[0], 401, "a session of the way without encryption does not count on the other one")
+        head = self.call("POST", "/api/login", {"password": PASSWORD}, headers=through)[2].getheader("Set-Cookie")
+        self.assertRegex(head, r"^__Host-netmedic=[\w-]+; HttpOnly; SameSite=Strict; Path=/; Max-Age=\d+; Secure$")
+        safe = head.split(";")[0]
+        self.assertTrue(ask(safe, through, scheme="https")[1]["secure"])
+        self.assertNotIn("HTTPS", ask(safe, through, action="open", connection=1)[1]["error"], "now something else is missing: the connection")
+        self.assertEqual(ask(self.cookie)[0], 200, "over HTTP everything else goes on")
+        self.assertIn("HTTPS", ask(self.cookie, action="open", connection=1)[1]["error"])
+        self.assertIn("HTTPS", ask(self.cookie, dict(plain, **{"X-Forwarded-Proto": "https"}), action="open", connection=1)[1]["error"], "without the visitor")
 
     def stream(self, page):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
@@ -152,11 +189,28 @@ class Rules(unittest.TestCase):
                 (t.ROOT / "demo.key").unlink()
                 (t.ROOT / "demo.key.pub").unlink()
 
+    ADDRESSES = [{"iface": "lo", "family": 4, "address": "127.0.0.1", "prefix": 8, "scope": "host"}, {"iface": "card", "family": 4, "address": "192.168.50.7", "prefix": 24, "scope": "global"}]
+
     def test_never_the_server(self):
-        for ip in ("127.0.0.1", "0.0.0.0", "169.254.169.254", "224.0.0.1"):
-            self.assertRaises(UserError, sshclient.refuse, ip)
-        self.assertRaises(UserError, sshclient.refuse, "192.168.50.9", ["192.168.50.9"])
-        sshclient.refuse("192.168.50.9", ["192.168.50.10"])
+        with patch.object(sshclient.kernel, "addresses", return_value=self.ADDRESSES), patch.object(sshclient, "CONTAINER", ()):
+            for ip in ("127.0.0.1", "0.0.0.0", "169.254.169.254", "224.0.0.1", "192.168.50.7"):
+                self.assertRaises(UserError, sshclient.refuse, ip)
+            self.assertRaises(UserError, sshclient.refuse, "192.168.50.9", ["192.168.50.9"])
+            sshclient.refuse("192.168.50.9", ["192.168.50.10"])
+
+    def test_nobody_connects_while_the_own_addresses_are_unknown(self):
+        """A sandbox can forbid to ask the kernel. Then the server cannot be protected, so SSH stays closed, and the reason is said."""
+        no, container = PermissionError(1, "Netlink is blocked"), (tempfile.gettempdir(),)
+        with patch.object(sshclient.kernel, "addresses", side_effect=no):
+            with self.assertRaises(UserError) as e:
+                sshclient.refuse("192.168.50.9")
+            self.assertRegex(str(e.exception), "own addresses .Netlink is blocked.*does not open SSH.*Guided diagnostics still work")
+        with patch.object(sshclient.kernel, "addresses", return_value=[]):
+            self.assertRaises(UserError, sshclient.refuse, "192.168.50.9")
+        with patch.object(sshclient.kernel, "addresses", return_value=self.ADDRESSES), patch.object(sshclient.kernel, "link_names", return_value={}), patch.object(sshclient.kernel, "_netlink", side_effect=no):
+            self.assertEqual(sshclient.kernel.routes(), [])              # as before for everything else
+            with patch.object(sshclient, "CONTAINER", container):        # but here an empty list would hide the Docker host
+                self.assertRaises(UserError, sshclient.refuse, "192.168.50.9")
 
     def test_never_the_host_of_the_containers(self):
         """The gateway of a Docker network is the server itself. On the network of the server, the gateway is a router, which is a device like others."""
@@ -167,15 +221,43 @@ class Rules(unittest.TestCase):
                     f.write(uevent)
             blank = {"family": 4, "dst": "default", "gateway": None, "iface": None, "nexthops": []}
             for name, container, refused in (("veth", True, True), ("veth", False, False), ("card", True, False), ("br0", True, False)):
+                own = [dict(self.ADDRESSES[1], iface=name)]
                 for route in (dict(blank, gateway="192.168.50.254", iface=name), dict(blank, nexthops=[{"gateway": "192.168.50.254", "iface": name}])):
-                    with patch.object(sshclient, "NET", d), patch.object(sshclient, "CONTAINER", (d if container else d + "/none",)), patch.object(sshclient.kernel, "routes", return_value=[route]):
-                        self.assertEqual(sshclient._bridge_gateway(), {"192.168.50.254"} if refused else set(), (name, container))
-                        if refused:
-                            self.assertRaisesRegex(UserError, "host of the containers", sshclient.refuse, "192.168.50.254")
-                        else:
-                            sshclient.refuse("192.168.50.254")
-        for r in sshclient.kernel.routes():                # the real ones have these fields
+                    with patch.object(sshclient, "NET", d), patch.object(sshclient, "CONTAINER", (d if container else d + "/none",)), patch.object(sshclient.kernel, "routes", return_value=[route]), patch.object(sshclient.kernel, "addresses", return_value=own):
+                        self.assertEqual(sshclient.own_addresses(), ({"192.168.50.7"}, {"192.168.50.254", "192.168.50.1"} if refused else set()), (name, container))
+                        for ip in ("192.168.50.254", "192.168.50.1"):      # the second: a network that is not the way out, where Docker has the first address
+                            if refused:
+                                self.assertRaisesRegex(UserError, "host of the containers", sshclient.refuse, ip)
+                            else:
+                                sshclient.refuse(ip)
+
+    def test_the_real_addresses(self):
+        try:
+            own, _ = sshclient.own_addresses()
+        except OSError as e:
+            self.skipTest("this system does not say its addresses: %s" % e)
+        self.assertIn("127.0.0.1", own)
+        for r in sshclient.kernel.routes():
             self.assertLessEqual({"gateway", "iface", "nexthops"}, set(r))
+
+    def test_the_texts_for_a_proxy(self):
+        f = ready.files("NetMedic.example.com.", 443, False, False, 8787)
+        self.assertEqual(f["address"], "https://netmedic.example.com/")
+        self.assertIn("caddy reverse-proxy --from https://netmedic.example.com --to 127.0.0.1:8787 --internal-certs --disable-redirects\n", f["stack"])
+        self.assertIn("network_mode: host", f["stack"])
+        # The files in the repository say the same.
+        words = lambda text: [x for x in text.splitlines() if x.strip() and not x.strip().startswith("#")]
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "compose.https.yaml")) as a, open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Caddyfile.example")) as b:
+            self.assertEqual(words(re.sub(r"\$\{NETMEDIC_NAME:[^}]*\}", "netmedic.example.com", a.read()).replace("${NETMEDIC_PORT:-8787}", "8787")), words(f["stack"]))
+            self.assertEqual(words(b.read()), words(f["caddyfile"]))
+        f = ready.files("192.168.50.7", 8443, False, True, 8787)
+        self.assertIn("--from https://192.168.50.7:8443 --to netmedic:8787", f["stack"])
+        self.assertIn('ports: ["8443:8443"]', f["stack"])
+        self.assertIn("default_sni 192.168.50.7", f["caddyfile"])
+        self.assertNotIn("internal", ready.files("netmedic.example.com", 443, True, False, 8787)["stack"])
+        for name, port, public in (("https://x", 443, False), ("a b", 443, False), ("x\n  evil: 1", 443, False), ("x;id", 443, False), ("", 443, False), (None, 443, False), ("999.1.1.1", 443, False), ("x", 0, False), ("x", 8787, False), ("x", True, False), ("x", "443", False),
+                                   ("192.168.50.7", 443, True), ("netmedic", 443, True), ("netmedic.example.com", 8443, True)):
+            self.assertRaises(UserError, ready.files, name, port, public, False, 8787)
 
     def test_arguments(self):
         args = sshclient.arguments("192.168.50.5", 2222, "ops", "/x/known", alias="netmedic-1")
@@ -339,6 +421,34 @@ class Session(unittest.TestCase):
             data += more
         lines = data.decode().split("\r\n")[1:-2]
         self.assertEqual(lines, [str(i) for i in range(int(lines[0]), 300000)])
+
+
+class Expiry(unittest.TestCase):
+    def test_what_ends_a_session(self):
+        now, facts = time.monotonic(), {"ip": "192.168.50.7"}
+
+        def ended(who=("Ada",), **change):
+            said = []
+            c = SimpleNamespace(**dict({"ended": None, "active": now, "start": now, "seen": now, "idle": 600, "longest": 3600, "watchers": 1, "token": "x", "ref": 1, "facts": facts, "close": said.append}, **change))
+
+            def entitled(who, ref):
+                if ref == 3:
+                    raise UserError("no")
+                return facts if ref == 1 else {}
+            app = SimpleNamespace(who=lambda token, touch: dict(zip(("name", "must"), who)))
+            with patch.object(t.settings, "current", return_value={"terminal_grace": 60}):
+                self.assertEqual(t.Terminal.valid(SimpleNamespace(app=app, entitled=entitled), c), not said)
+            return said
+        self.assertEqual(ended(), [])
+        self.assertEqual(ended(active=now - 590), [])
+        self.assertEqual(ended(active=now - 601), ["idle"])
+        self.assertEqual(ended(start=now - 3601), ["longest"])
+        self.assertEqual(ended(watchers=0, seen=now - 50), [])
+        self.assertEqual(ended(watchers=0, seen=now - 61), ["page"])
+        self.assertEqual(ended(who=()), ["signout"])
+        self.assertEqual(ended(who=("Ada", "password")), ["signout"])
+        self.assertEqual(ended(ref=2), ["changed"])
+        self.assertEqual(ended(ref=3), ["changed"])
 
 
 class Library(unittest.TestCase):

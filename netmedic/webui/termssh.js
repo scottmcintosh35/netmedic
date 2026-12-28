@@ -113,7 +113,7 @@ export async function sshPane(bench, c, open = null, quiet = false) {
 
 // --- the pages for administrators ------------------------------------------------------------------------------------------------------
 
-const TABS = [["", "Workspace"], ["connections", "Connections"], ["logins", "Logins and keys"], ["sessions", "Active sessions"]];
+const TABS = [["", "Workspace"], ["connections", "Connections"], ["logins", "Logins and keys"], ["sessions", "Active sessions"], ["setup", "SSH setup"]];
 export const terminalTabs = here => can("accounts") ? h("nav", {class: "tabs", "aria-label": "Live Terminal"}, TABS.map(([k, t]) => h("a", {href: "#/terminal" + (k && "/" + k), "aria-current": k === here ? "page" : null}, t))) : null;
 const ask = (action, more = {}) => api("/api/terminal", {body: {action, ...more}, patience: 70000});
 const LEVEL = {ok: "healthy", warn: "attention", bad: "problem", info: "information"};
@@ -121,7 +121,7 @@ const LEVEL = {ok: "healthy", warn: "attention", bad: "problem", info: "informat
 /** What has to be right before anything here works. */
 function hints(d) {
   const out = [];
-  if (!d.secure) out.push(["lock", "SSH needs HTTPS. You can look at everything here, but only add, test and open connections over HTTPS.", null]);
+  if (!d.secure) out.push(["lock", "SSH needs HTTPS. You can look at everything here, but only add, test and open connections over HTTPS.", linkButton("Set up HTTPS", "settings", "#/terminal/setup")]);
   if (!d.on) out.push(["attention", "Saved SSH connections are turned off.", linkButton("Settings", "settings", "#/settings/server")]);
   if (!d.installed) out.push(["problem", "The OpenSSH client is not installed on the server of NetMedic. The Docker image contains it.", null]);
   if (!d.storing) out.push(["attention", "Logins cannot be stored here, because the Python package cryptography is missing. Connections that ask each time work.", null]);

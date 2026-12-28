@@ -1,0 +1,12 @@
+# For a Caddy that you have already. Replace the name, and the address if NetMedic runs on another server.
+# Then trust the address of Caddy in NetMedic: Settings → Accounts → Rules → Trusted proxies, or Live Terminal → SSH setup.
+{
+	admin off
+	auto_https disable_redirects
+}
+
+https://netmedic.example.com {
+	# Caddy makes the certificate itself. Without this line it gets a public one, if the name can be reached from the internet.
+	tls internal
+	reverse_proxy 127.0.0.1:8787
+}

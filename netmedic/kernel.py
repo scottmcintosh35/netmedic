@@ -233,13 +233,16 @@ def _route(m, names):
             "mtu": _u32(metrics[2]) if 2 in metrics else None}
 
 
-def routes(all_tables=False):
+def routes(all_tables=False, strict=False):
+    """strict: OSError if the routes of IPv4 cannot be read, instead of an empty list."""
     names = link_names()
     out = []
     for fam in (socket.AF_INET, socket.AF_INET6):
         try:
             msgs = _netlink(0, RTM_GETROUTE, struct.pack("=BBBBBBBBI", fam, 0, 0, 0, 0, 0, 0, 0, 0))
         except OSError:
+            if strict and fam == socket.AF_INET:
+                raise
             continue                   # IPv6 disabled
         for m in msgs:
             if struct.unpack_from("=I", m, 8)[0] & 0x200:

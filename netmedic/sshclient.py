@@ -105,24 +105,40 @@ NET = "/sys/class/net"
 CONTAINER = ("/.dockerenv", "/run/.containerenv")
 
 
-def _bridge_gateway():
-    """In a container with a network of its own, the way out is the Docker host. Such a container has one end of a pair of interfaces (veth):
-    no hardware, and no kind of its own, which bridges, bonds and VLANs of a server have. There the way out is a router, and that is a device."""
+def _veth(name):
+    """One end of a pair of interfaces: no hardware, and no kind of its own, which bridges, bonds and VLANs of a server have."""
+    folder = os.path.join(NET, name or "")
+    if os.path.exists(folder + "/device"):
+        return False
+    try:
+        with open(folder + "/uevent") as f:
+            return "DEVTYPE=" not in f.read()
+    except OSError:
+        return True                                        # not known: better one address too many
+
+
+def _docker_host(addresses):
+    """In a container with a network of its own, the way out is the Docker host, in every network that it is part of. Such a container has one end
+    of a pair of interfaces in each. On the network of the server, the way out is a router, and that is a device like others."""
     if not any(os.path.exists(x) for x in CONTAINER):
         return set()
-    out = set()
-    for r in kernel.routes():
-        for hop in [r] + r["nexthops"]:
-            folder = os.path.join(NET, hop["iface"] or r["iface"] or "")
-            if hop["gateway"] and not os.path.exists(folder + "/device"):
-                try:
-                    with open(folder + "/uevent") as f:
-                        own_kind = "DEVTYPE=" in f.read()
-                except OSError:
-                    own_kind = False
-                if not own_kind:
-                    out.add(hop["gateway"])
+    out = {hop["gateway"] for r in kernel.routes(strict=True) for hop in [r] + r["nexthops"] if hop["gateway"] and _veth(hop["iface"] or r["iface"])}
+    for a in addresses:                                    # networks without a way out, and the second and third network: Docker takes the first address
+        if a["scope"] == "global" and a["prefix"] < (31 if a["family"] == 4 else 127) and _veth(a["iface"]):
+            out.add(str(ipaddress.ip_interface("%s/%d" % (a["address"], a["prefix"])).network[1]))
     return out
+
+
+BLIND = "NetMedic cannot find out its own addresses (%s). Without them it cannot protect the server, so it does not open SSH sessions. Guided diagnostics still work"
+
+
+def own_addresses():
+    """(the addresses of NetMedic, those of the Docker host as far as they can be known). OSError: nobody may use SSH then."""
+    addresses = kernel.addresses()
+    if not addresses:
+        raise OSError("the system names none")
+    own = {a["address"] for a in addresses}
+    return own, _docker_host(addresses) - own
 
 
 def refuse(ip, blocked=()):
@@ -131,10 +147,10 @@ def refuse(ip, blocked=()):
     if address.is_loopback or address.is_unspecified or address.is_multicast or address.is_link_local:
         raise UserError("SSH to this address is not possible")
     try:
-        own = {a["address"] for a in kernel.addresses()} | _bridge_gateway()
-    except OSError:
-        raise UserError("NetMedic cannot find out its own addresses, so it does not open SSH sessions")
-    if ip in own:
+        own, host = own_addresses()
+    except OSError as e:
+        raise UserError(BLIND % (e.strerror or e))
+    if ip in own | host:
         raise UserError("SSH to the server that NetMedic runs on is turned off, so that nobody gets from here to the host of the containers")
     if any(address in ipaddress.ip_network(b, strict=False) for b in blocked if ipaddress.ip_network(b, strict=False).version == address.version):
         raise UserError("an administrator has blocked SSH to this address")
@@ -403,8 +419,8 @@ class Client:
 
 # --- testing a connection ------------------------------------------------------------------------------------------------------------
 
-WORDS = [(r"Connection refused", "The device answers, but nothing listens on this port. Is SSH turned on there?"), (r"timed out|Operation timed out", "Nothing answered in time. The device is off, or a firewall drops the connection."),
-         (r"No route to host|Network is unreachable", "There is no way to this device from the server of NetMedic."), (r"no matching (host key type|key exchange method|cipher|MAC)", "The device offers only encryption that is too old for OpenSSH. Update its firmware."),
+WORDS = [(r"Connection refused", "The device answers, but nothing listens on this port. Turn on SSH on the device, or correct the port of the connection."), (r"timed out|Operation timed out", "Nothing answered in time. The device is off, or a firewall drops the connection. Ping it in the Live Terminal first."),
+         (r"No route to host|Network is unreachable", "There is no way to this device from the server of NetMedic. Check the address of the device, and whether the server may reach its network."), (r"no matching (host key type|key exchange method|cipher|MAC)", "The device offers only encryption that is too old for OpenSSH. Update its firmware."),
          (r"REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed", "The device shows another key than the one that was confirmed."), (r"Too many authentication failures|Permission denied", "The device refused this login. Check the user name and the stored login."),
          (r"Connection (closed|reset)|kex_exchange_identification", "The device ended the connection before the sign-in. It may allow only certain addresses.")]
 
@@ -413,7 +429,7 @@ def plain(text):
     for rule, words in WORDS:
         if re.search(rule, text):
             return words
-    return "The connection did not work, and OpenSSH does not say why."
+    return "The connection did not work, and OpenSSH does not say why. Check with Ping and One port in the Live Terminal whether the device can be reached."
 
 
 def _attempt(args, env, seconds=25):

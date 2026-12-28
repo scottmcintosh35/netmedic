@@ -111,3 +111,9 @@
 }
 @media (forced-colors: active) { .tw-dot, .tw-divider { forced-color-adjust: none; } .tw-on { outline: 2px solid; outline-offset: -2px; } }
 @media print { .tw-bar, .tw-tools { display: none; } }
+
+.tw-check { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 12px; padding: 10px 0; }
+.tw-check > span { flex: 1 1 260px; min-width: 0; }
+.tw-steps { display: grid; gap: 22px; margin: 18px 0; padding-left: 1.4em; }
+.tw-steps h3 { margin: 0 0 6px; }
+.tw-code { max-width: 100%; margin: 0; padding: 12px; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--sunken); font: 13px/1.5 ui-monospace, Consolas, monospace; white-space: pre; }
