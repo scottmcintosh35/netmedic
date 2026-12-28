@@ -139,6 +139,27 @@ class Importing(Import):
         self.assertEqual((r["imported"], r["matched"], len(self.all())), (5, 1, 6), "no second entry for the same machine")
         self.assertEqual((self.row(key)["state"], self.row(key)["name"]), ("known", "PRN-F2"), "the settings want found devices to become known")
 
+    def test_a_scan_and_an_import_enter_the_same_machine(self):
+        store, real, late = self.monitor.store, self.monitor.store.one, []
+
+        def other():
+            try:
+                store.write(("INSERT INTO device (name, text, category, address, mac, state, source, created) VALUES ('PRN-F2', '', 'printer', '', ?, 'known', 'glpi', 1)", (MAC % 0x40,)))
+            except UserError as e:                         # it comes too late, and the scan is not disturbed
+                late.append(e)
+
+        def one(sql, *args):
+            out = real(sql, *args)
+            if "count(*)" in sql and not late:             # the scan has looked, and is about to write
+                late.append(threading.Thread(target=other))
+                late[0].start()
+                late[0].join(0.3)
+            return out
+        with mock.patch.object(store, "one", one):
+            self.monitor.devices.enter([("192.0.2.140", MAC % 0x40, None), ("192.0.2.141", MAC % 0x41, None)], settings.current(), time.time())
+        late[0].join(10)
+        self.assertEqual([d["mac"] for d in self.all()], [MAC % 0x40, MAC % 0x41])
+
     def test_twice_in_glpi_is_imported_once(self):
         for name in ("PC-1", "PC-1B", "PC-1C"):
             self.sim.asset("Computer", name, serial="SAME1")

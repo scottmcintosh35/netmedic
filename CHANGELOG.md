@@ -9,6 +9,7 @@ Importing from GLPI works while everything else goes on. The files keep their fo
 * **The import from GLPI** stopped again and again with "Something has changed in the meantime. Look at the numbers again." One sign was made of all assets together, and any change made it worthless: a scan that found a device, an address that changed, or a synchronization.
   Now each asset has a sign of its own. It is compared right before the asset is entered; what has changed is skipped, with the reason, and all others are imported.
 * **An import and a synchronization** can no longer decide about the same asset at the same time. A machine that a scan has found since the last synchronization does not get a second entry.
+* **A scan** could stop with an error if an import entered the same machine at the same moment.
 * **Twice in GLPI**: when several assets are the same machine, only one of them becomes a device, also if somebody has marked all of them.
 * An asset whose device is ignored in NetMedic is no longer offered.
 
