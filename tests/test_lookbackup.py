@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_look  # noqa: E402
 import test_manage  # noqa: E402
-from netmedic import backup, bell, boards, branding, dashstore, devices, lookbackup, profile, statuspage, topology, wallboards, web  # noqa: E402
+from netmedic import backup, bell, boards, branding, dashstore, devices, lookbackup, profile, statuspage, termstore, topology, wallboards, web  # noqa: E402
 from netmedic.core import UserError  # noqa: E402
 from netmedic.permissions import person  # noqa: E402
 from test_monitor import START, Base  # noqa: E402
@@ -124,6 +124,36 @@ class Look(Base):
         b.restore(done["safety"], ALL + ["devices"], None, "Ada")
         again = self.state()
         self.assertEqual(again, changed, "and everything back, with the screens")
+
+    @unittest.skipUnless(termstore.Fernet, "needs the package cryptography")
+    def test_the_terminal(self):
+        """Connections and logins of the Live Terminal: a login is never readable in the file, and it works elsewhere only from an encrypted backup."""
+        app, b, secret = self.app, self.app.backups, "a-secret-of-the-switch"
+        plain = b.make()
+        devices.save(app.monitor.store, {"name": "Core switch", "category": "switch", "address": "192.168.50.20"}, now=START)
+        t = app.terminal.db()
+        login = t.save_credential(self.admin, None, "Switches", "password", {"password": secret}, "", False, ["*"], 1000)
+        key = t.save_connection(self.admin, None, t.clean({"name": "Core", "folder": "", "port": 22, "user": "ops", "people": ["*"], "idle": 0, "longest": 0}), 1, START, login, 1000)
+        names = {"plain": b.make(), "locked": b.make(private=True, password=self.PASSWORD)}
+        token = t.credentials()[login]["secret"]
+        for word in (secret, token, t.vault.key()):
+            self.assertNotIn(word.encode(), self.content(names["plain"]))
+        self.assertNotIn(secret.encode(), self.bytes_of(os.path.join(b.folder, names["locked"])))
+        self.assertNotIn("terminal", self.parts(plain))
+        for name, password, works in (("plain", None, True), ("locked", self.PASSWORD, True)):          # on the same server
+            t.drop_connection(key)
+            self.assertEqual(self.parts(names[name], password=password)["terminal"]["changes"], ["Added: Core"])
+            b.restore(names[name], ["terminal"], password, "Ada")
+            self.assertEqual(bool(t.vault.readable(t.credentials()[login]["secret"])), works, name)
+            self.assertEqual(t.connection(key)["name"], "Core")
+        for name, password, works in (("plain", None, False), ("locked", self.PASSWORD, True)):        # on another server, with a key of its own
+            t.replace(t.checked({"credentials": [], "connections": [], "presets": [], "marks": []}))
+            os.unlink(os.path.join(self.dir, "terminal.key"))
+            t.save_credential(self.admin, None, "Other", "password", {"password": "x"}, "", False, ["*"], 1)
+            self.assertEqual(bool(self.parts(names[name], password=password)["terminal"]["warnings"]), not works, name)
+            b.restore(names[name], ["terminal"], password, "Ada")
+            token = t.credentials()[login]["secret"]
+            self.assertEqual(t.vault.open(token) if works else token, {"password": secret} if works else "")
 
     def test_what_was_never_used_is_not_in_a_backup(self):
         name = self.app.backups.make()

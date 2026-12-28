@@ -300,7 +300,7 @@ The page of a device in **Devices** brings together what is known about it. Each
 | Notes | What people write down, with name and time |
 | History | All of it in the order in which it happened |
 
-At the top: **Run diagnostics**, **Create a ticket**, **Add note**, **Schedule maintenance**, **View history**, **Generate report**, and the ways to NetBox, Zabbix, GLPI and Zoho Desk. What an account may not do is not shown. NetMedic shows only what was measured or entered; what a device does not report is left out, not guessed.
+At the top: **Terminal** (if the [Live Terminal](../LIVE-TERMINAL.md) is on), **Ping**, **Traceroute**, **Web interface**, **Monitoring**, **GLPI**, **Diagnostics**, **Create a ticket**, **Add note**, **Schedule maintenance**, **View history**, **Generate report**, and the ways to NetBox, Zabbix and Zoho Desk. What an account may not do is not shown. NetMedic shows only what was measured or entered; what a device does not report is left out, not guessed.
 
 An incident shows the same from its side: problems that Zabbix reported at the same time, the entries of the affected devices, traps in that time, and the ticket.
 

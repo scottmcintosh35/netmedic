@@ -1,6 +1,6 @@
 # netmedic
 
-**1.9.0** • [Live Terminal setup and Windows build instructions](LIVE-TERMINAL.md)
+**1.9.1** • [Live Terminal: setup, SSH connections and building on Windows](LIVE-TERMINAL.md)
 
 
 Network troubleshooting for a Linux server, in the browser or on the command line. Choose a problem, run the test, and read
@@ -22,7 +22,7 @@ and the wire directly, so it works on minimal servers where `dig`, `mtr`, `tcpdu
 * **[Administrator guide](docs/administrator-guide.md)**: accounts, Active Directory, single sign-on, services, monitoring, devices, locations, reports, alerts, backups, settings, upgrading, troubleshooting.
 * **[Dashboards](docs/dashboards.md)**, **[Wallboards](docs/wallboards.md)**, **[Network map](docs/network-map.md)**, **[Service status page](docs/status-page.md)**, **[Branding](docs/branding.md)**.
 * **[Connections](docs/connections.md)**: Zabbix, NetBox, GLPI, Zoho Desk, and switches, UPSs and servers over SNMP.
-* **[Changelog](CHANGELOG.md)**: what is new in 1.8.2.
+* **[Changelog](CHANGELOG.md)**: what is new in 1.9.1.
 
 ## Install with Portainer
 

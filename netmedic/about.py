@@ -125,7 +125,8 @@ def _runs(app, who, d, now):
 def aims(run):
     """The names and addresses that a test was aimed at."""
     out = set()
-    for word in str(run.get("command") or "").split() + [str((run.get("result") or {}).get("target") or "")]:
+    values = run.get("values") if isinstance(run.get("values"), dict) else {}
+    for word in str(run.get("command") or "").split() + [str((run.get("result") or {}).get("target") or "")] + " ".join(str(values.get(k) or "") for k in ("target", "targets", "ip", "name")).split():
         word = re.sub(r"^[a-z]+://", "", word.strip("'\"").lower()).split("/")[0]
         out |= {word, word.rsplit(":", 1)[0] if word.count(":") == 1 else word.strip("[]")}
     return out - {""}

@@ -15,6 +15,8 @@ services:
       # Set this to one address of the server to listen only there.
       NETMEDIC_BIND: ${NETMEDIC_BIND:-0.0.0.0}
       TZ: ${TZ:-UTC}
+      # Only if the key of the stored SSH logins must not lie in the data folder: a file with at least 32 characters. See LIVE-TERMINAL.md.
+      # NETMEDIC_VAULT_KEY_FILE: /run/secrets/netmedic_vault
     volumes:
       - data:/data
     # Only what packet capture and reading the firewall need, and a read-only system.

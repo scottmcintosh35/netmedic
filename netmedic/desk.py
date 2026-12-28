@@ -22,7 +22,7 @@ from .connections import Refused, Service, Unsure, patience, request, without
 from .core import UserError
 from .devices import CATEGORIES
 from .incidents import AGAIN
-from .privacy import safe_note
+from .privacy import Redactor, safe_note
 
 SERVER = "NETMEDIC_DESK_SERVER"                        # another address for tests, in the environment
 REGIONS = [("com", "United States and others (zoho.com)", "accounts.zoho.com", "desk.zoho.com"), ("eu", "Europe (zoho.eu)", "accounts.zoho.eu", "desk.zoho.eu"), ("in", "India (zoho.in)", "accounts.zoho.in", "desk.zoho.in"),
@@ -435,13 +435,10 @@ class Desk(Service):
         self.ready()
         diagnostic = None
         if isinstance(body, dict) and "terminal" in body:
-            from html import escape
-            from .privacy import Redactor
             body = body.copy()
-            value = body.pop("terminal")
-            if body.get("kind") != "device" or not isinstance(value, str) or not 0 < len(value) <= 16000:
+            diagnostic = self.diagnostics(body.pop("terminal"))
+            if body.get("kind") != "device":
                 raise UserError("Invalid diagnostic attachment.")
-            diagnostic = escape(Redactor(self.names(), internal=True)(safe_note(value)))
         if not isinstance(body, dict) or set(body) != {"kind", "ref", "mark", "subject", "text", "agent", "priority", "category", "email", "attach"} or not isinstance(body["attach"], bool) or any(not isinstance(v, str) for k, v in body.items() if k != "attach") or not re.match(r"^NM-[0-9A-F]{6}$", body["mark"]):
             raise UserError("bad request")
         subject, text = " ".join(safe_note(body["subject"]).split()), safe_note(body["text"]).strip()
@@ -461,7 +458,7 @@ class Desk(Service):
                 raise UserError("there is a ticket about this already: %s" % ("#" + there[0]["number"] if there[0]["number"] else there[0]["subject"]))
             data = {"org": self.set["org"], "main": [[f["kind"], f["ref"]]], "names": {"%s:%s" % (f["kind"], f["ref"]): f["title"]}, "body": self.body(subject, body["mark"], text, body["agent"], body["priority"].strip(), body["category"].strip(), body["email"].strip()), "text": text}
             if diagnostic:
-                data["report"] = ("guided-terminal.html", "<meta charset=utf-8><h1>Guided diagnostics</h1><pre>" + diagnostic + "</pre>")
+                data["report"] = ("guided-terminal.html", diagnostic)
             elif body["attach"]:
                 data["report"] = tickettext.report_of(self.links, f["kind"], f["ref"], now, run, self.names())
             tid = self.links.db.write(("INSERT INTO ticket (mark, subject, state, auto, created, who, data) VALUES (?, ?, 'waiting', 0, ?, ?, ?)", (body["mark"], subject, now, who, json.dumps(data))))
@@ -583,6 +580,26 @@ class Desk(Service):
             self.wrote(t, now, who, "Private note", text, False, ("It is not known whether this arrived. " if isinstance(e, Unsure) else "") + str(e))
             raise
         self.wrote(t, now, who, "Private note", text)
+
+    def diagnostics(self, value):
+        """Results of the guided terminal as a page: without passwords and internal addresses, and with nothing in it that acts."""
+        if not isinstance(value, str) or not 0 < len(value) <= 16000:
+            raise UserError("Invalid diagnostic attachment.")
+        return "<meta charset=utf-8><h1>Guided diagnostics</h1><pre>" + html.escape(Redactor(self.names(), internal=True)(safe_note(value))) + "</pre>"
+
+    def attach(self, who, tid, value, now):
+        """Results of the guided terminal for a ticket that is there already; the contact does not see them."""
+        self.ready()
+        t, page = self.one(tid), self.diagnostics(value)
+        if t["state"] != "there":
+            raise UserError("this ticket is not in Zoho Desk")
+        name = "guided-terminal-%s.html" % time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
+        try:
+            self.upload(t, name, page)
+        except UserError as e:
+            self.wrote(t, now, who, "Diagnostics attached", name, False, ("It is not known whether this arrived. " if isinstance(e, Unsure) else "") + str(e))
+            raise
+        self.wrote(t, now, who, "Diagnostics attached", name)
 
     def comment(self, t, text):
         self.call("POST", "/tickets/%s/comments" % t["ref"], data={"content": text[:30000], "isPublic": False, "contentType": "plainText"})

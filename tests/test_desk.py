@@ -254,6 +254,19 @@ class ByHand(Desk):
         for value in (b"172.16.64.5", b"<script>", b"hunter2"):
             self.assertNotIn(value, body)
 
+    def test_terminal_results_for_a_ticket_that_is_there(self):
+        tid = self.make("device", self.file)
+        self.sim.files.clear()
+        self.d.attach("Toni", tid, "Reply from 192.168.50.5 <img src=x> password: hunter2", self.now)
+        (ref, public, _, body), = self.sim.files
+        self.assertEqual((ref, public), (self.sent()[0]["id"], "false"))
+        for value in (b"192.168.50.5", b"<img", b"hunter2"):
+            self.assertNotIn(value, body)
+        self.assertEqual([(x["who"], x["action"]) for x in self.ticket(tid)["log"]][0], ("Toni", "Diagnostics attached"))
+        for wrong in ("", "x" * 16001, None):
+            self.assertRaises(UserError, self.d.attach, "Toni", tid, wrong, self.now)
+        self.assertRaises(UserError, self.d.attach, "Toni", 99, "x", self.now)
+
     def test_the_report(self):
         cid = self.case(device=self.file)
         tid = self.make("case", cid, attach=True)

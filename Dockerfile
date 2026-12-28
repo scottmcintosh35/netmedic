@@ -9,10 +9,11 @@ LABEL org.opencontainers.image.source="https://github.com/scottmcintosh35/netmed
       org.opencontainers.image.licenses="MIT"
 # nft and iptables let `netmedic firewall` read the host's rules; ip provides --netns.
 RUN apk add --no-cache openssh-client openssh-keygen nftables iptables iproute2-minimal
-# Only for encrypted backups. Everything else is the Python standard library.
+# Only for encrypted backups and the stored logins of the Live Terminal. Everything else is the Python standard library.
 RUN pip install --no-cache-dir --only-binary :all: --root-user-action ignore "cryptography>=46"
 COPY --from=build /src/dist/netmedic /usr/local/bin/netmedic
 COPY LICENSE /usr/share/licenses/netmedic/LICENSE
+COPY netmedic/webui/xterm-license.txt /usr/share/licenses/netmedic/xterm-license.txt
 ENV NETMEDIC_DATA=/data XDG_STATE_HOME=/data NETMEDIC_BIND=0.0.0.0 NETMEDIC_PORT=8787 PYTHONUNBUFFERED=1 LANG=C.UTF-8
 VOLUME /data
 EXPOSE 8787

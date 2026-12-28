@@ -28,7 +28,7 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import accesslog, boards, branding, dns, early, endpoints, glpi_oauth, guide, journal, kernel, lookroutes, permissions, profiles, reports, results, settings, signin, sso, summaries, wallboards, workflows
+from . import accesslog, boards, branding, dns, early, endpoints, glpi_oauth, guide, journal, kernel, lookroutes, permissions, profiles, reports, results, settings, signin, sso, summaries, terminal, wallboards, workflows
 from .access import Access
 from .backup import Backups
 from .connections import installed
@@ -42,10 +42,12 @@ from .profile import Recorder
 from .privacy import HIDDEN, display_target, safe_text, safe_values
 from .wizard import Wizard
 
-SCRIPTS = ["terminal", "app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "reporting", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "glpiimport", "importpreview", "columns", "importer", "tickets", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "known", "techhome", "statusview", "statuspage", "status", "map", "mapdraw", "mapmany", "mapside", "maplayout"]
-STYLES = ["style", "frame", "boards", "wall", "map", "device", "status", "reports"]
+SCRIPTS = ["terminal", "app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "reporting", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "glpiimport", "importpreview", "columns", "importer", "tickets", "termview", "termlink", "termpanes", "termguide", "termssh", "pdf", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "known", "techhome", "statusview", "statuspage", "status", "map", "mapdraw", "mapmany", "mapside", "maplayout"]
+STYLES = ["style", "frame", "boards", "wall", "map", "device", "status", "reports", "terminal"]
+VENDOR = {"xterm.mjs": "text/javascript; charset=utf-8", "xterm-fit.mjs": "text/javascript; charset=utf-8", "xterm-search.mjs": "text/javascript; charset=utf-8", "xterm-links.mjs": "text/javascript; charset=utf-8", "xterm.css": "text/css; charset=utf-8", "xterm-license.txt": "text/plain; charset=utf-8"}          # xterm.js, unchanged; only the Live Terminal loads it
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/wall": ("wall.html", "text/html; charset=utf-8"), "/status": ("status.html", "text/html; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
 ASSETS.update({"/%s.js" % n: (n + ".js", "text/javascript; charset=utf-8") for n in SCRIPTS})
+ASSETS.update({"/" + n: (n, kind) for n, kind in VENDOR.items()})
 ASSETS.update({"/%s.css" % n: (n + ".css", "text/css; charset=utf-8") for n in STYLES})
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
@@ -351,6 +353,7 @@ class App:
         self.links, self.look = installed(self.monitor, data, self.log), Look(data)
         self.links.notes = lambda device: self.look.usable() and self.look.db.one("SELECT 1 AS x FROM remark WHERE device = ?", device)
         self.links.ports.told, self.monitor.alerts.letterhead = Recorder(self.look), self.letterhead
+        self.terminal = terminal.Terminal(self)
         self.backups = Backups(self)
         self.monitor.chores += [self.backups.tick, self.signin.look_again, lambda s, now: self.log.clean(self.access.rules["log_days"], now), self.links.tick]
 
@@ -950,7 +953,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return endpoints.site_report(self, app)        # another NetMedic: its signature is checked there
         if path.startswith("/api/wall/"):
             return wallboards.screen(self, app, path)      # a screen: it has a cookie of its own, which opens nothing else
-        who = app.who(self._token(), touch=path != "/api/terminal")
+        who = app.who(self._token(), touch=not path.startswith("/api/terminal"))
         if get and path == "/api/public/status":
             return lookroutes.status(self, app, who)       # the status page, if an administrator has opened it
         if get and path == "/api/session":                 # the only thing told to strangers: is a name needed to sign in?
@@ -968,10 +971,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise Reply(403, {"error": "Your account may not do this."})
         post = self.command == "POST"
         if post and path == "/api/terminal":
-            from . import terminal
-            payload = self._request_json(32768)
-            self.sent = {}
-            return self._json(terminal.handle(self, who, payload))
+            payload = self._request_json()
+            self.sent = {}                                 # what somebody types into a terminal is not for the access log
+            return self._json(app.terminal.handle(self, who, payload))
+        if self.command == "GET" and path == "/api/terminal/stream":
+            place = app.terminal.attach(self, who, query)
+            self._head(200, "text/event-stream", extra=(("X-Accel-Buffering", "no"),))
+            return app.terminal.stream(self, who, *place)
         if post and path == "/api/logout":
             self._request_json()
             app.signin.logout(self._token())
@@ -1181,6 +1187,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 app.monitor.refresh()
             else:
                 app.accounts.delete(name)
+                if app.terminal.store:
+                    app.terminal.store.forget_person(name)
                 if app.look.usable():
                     boards.gone(app.look.db, name)
                 app.signin.end_all(name)
@@ -1373,6 +1381,7 @@ def cmd_web(args):
         server.serve_forever(0.2)
     except KeyboardInterrupt:
         pass
+    Handler.app.terminal.stop()
     Handler.app.monitor.stop()
     Handler.app.links.stop()
     for j in Handler.app.jobs.values():

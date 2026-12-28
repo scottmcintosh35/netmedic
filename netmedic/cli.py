@@ -195,6 +195,9 @@ def run_command(argv):
 
 
 def main(argv=None):
+    if argv is None and "NETMEDIC_ASKPASS" in os.environ:          # started by ssh, for a login of the Live Terminal
+        from .sshclient import askpass
+        return askpass(sys.argv)
     argv = normalise(sys.argv[1:] if argv is None else argv)
     parser, commands = build_parser()
     try:

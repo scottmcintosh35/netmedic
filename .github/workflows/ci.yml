@@ -34,6 +34,17 @@ jobs:
       - name: Break private test networks and require the right diagnosis
         if: matrix.part
         run: sudo env PYTHONDONTWRITEBYTECODE=1 PART=${{ matrix.part }} python3 tests/run.py
+  ssh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sign in to a pretended device with the real SSH client
+        run: |
+          sh build.sh
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q asyncssh cryptography
+          sudo env PYTHONDONTWRITEBYTECODE=1 NETMEDIC_PROGRAM="$PWD/dist/netmedic" PATH="/tmp/venv/bin:$PATH" /tmp/venv/bin/python tests/test_ssh.py -v 2>&1 | tee /tmp/ssh.log
+          grep -q "^OK$" /tmp/ssh.log
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -65,7 +76,7 @@ jobs:
           path: ${{ runner.temp }}/pages
           retention-days: 7
   image:
-    needs: [test, browser]
+    needs: [test, ssh, browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

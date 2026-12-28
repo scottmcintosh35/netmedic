@@ -37,7 +37,7 @@ export {preferences};
 let ticket = "";                                    // the password was right, the second step is missing
 const only = id => { for (const x of ["login", "second", "must", "shell"]) $(x).hidden = x !== id; };
 async function showLogin(expired) {
-  state.leave(); state.leave = () => {}; closeTip(); closeAccount(); bell(false); state.me = null; if ($("finder").open) $("finder").close();
+  state.leave(); state.leave = () => {}; closeTerminals(); closeTip(); closeAccount(); bell(false); state.me = null; if ($("finder").open) $("finder").close();
   only("login"); $("main").replaceChildren(); $("password").value = ""; ticket = "";
   $("login-error").textContent = expired ? "Your session has ended. Sign in again to continue where you were." : "";
   titled("Sign in");
@@ -81,7 +81,7 @@ onChange(() => route());
 // --- pages ------------------------------------------------------------------------------------------------
 /** Home, or the dashboard that somebody has chosen instead of it. */
 const firstPage = (main, id, query) => state.me.board ? boardPage(main, state.me.board, query, true) : homePage(main);
-import {terminalPage} from "/terminal.js";
+import {closeTerminals, terminalPage} from "/terminal.js";
 export const PAGES = {terminal: ["Live Terminal", terminalPage, "solve"], "": ["Home", firstPage], start: ["Home", homePage], boards: ["Dashboards", boardsPage], walls: ["Wallboards", wallsPage, "wallboards"], solve: ["Guided tests", solvePage], known: ["Known outages", knownPage], contact: ["Contact IT support", contactPage], status: ["Service status", statusPage], job: ["Result", jobPage], report: ["Report", reportPage], reports: ["Reports", reportsPage], runs: ["Runs", runsPage], help: ["Help", helpPage], settings: ["Settings", settingsPage], monitor: ["Monitoring", monitorPage], changes: ["What Changed?", changesPage], health: ["Health report", healthPage],
   incidents: ["Incidents", incidentsPage], warnings: ["Early warnings", warningsPage], calendar: ["Health calendar", calendarPage], notices: ["Notifications", noticesPage], sites: ["Locations", sitesPage], devices: ["Devices", devicesPage, "devices"], map: ["Network map", mapPage, "devices"], traps: ["Traps", trapsPage, "devices"], zabbix: ["Zabbix", zabbixPage, "technical details"], netbox: ["NetBox", netboxPage, "devices"], glpi: ["GLPI", glpiPage, "devices"], tickets: ["Tickets", ticketsPage, "technical details"], setup: ["Setup", setupPage, "setup"], about: ["About NetMedic", aboutPage],
   tools: ["All tools", toolsPage, "tools"], run: ["Tool", runPage, "tools"], files: ["Files", filesPage, "files"]};
@@ -97,7 +97,7 @@ function route() {
   // Each page gets an element of its own, so that a slow answer for the page before cannot write into this one.
   const box = h("div", {class: "page", "data-page": page || "home"});
   main.replaceChildren(box); scrollTo(0, 0);
-  titled(page === "run" ? id : title); trail(page, title, names, box, id && page !== "settings" && page !== "map");
+  titled(page === "run" ? id : title); trail(page, title, names, box, id && page !== "settings" && page !== "map" && !(page === "terminal" && id > 0));
   if (need && !can(need)) box.append(h("h1", null, "Your account may not open this page"), h("p", null, h("a", {href: "#/"}, "Return Home")));
   else Promise.resolve(show(box, id, new URLSearchParams(query || ""), part)).catch(e => { if (e.status !== 401) box.append(failure(e, route)); });
   if (!first && !box.contains(document.activeElement)) main.focus({preventScroll: true});

@@ -177,6 +177,8 @@ def _devices(c, rest):
         elif c.method == "DELETE" and not what:
             devices.delete(store, key)
             profile.forget(c.app, key)
+            if c.app.terminal.store:
+                c.app.terminal.store.forget_device(key)
             c.monitor.refresh()
             return {"ok": True}
         elif c.method == "POST" and what == "state" and not entry:
