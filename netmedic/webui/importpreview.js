@@ -82,7 +82,7 @@ export function previewer(box, changed, alive) {
   }
 
   // --- the import itself
-  const numbers = x => h("ul", {class: "row plainlist", "data-counts": ""}, OUTCOMES.map(([k, t, sign]) => h("li", {class: "row nowrap start", "data-count": k}, statusIcon(x[k] ? sign : "untested", 18), h("span", null, h("b", null, String(x[k])), " " + t))));
+  const numbers = x => h("ul", {class: "row outcomes", "data-counts": ""}, OUTCOMES.map(([k, t, sign]) => h("li", {class: "row nowrap start", "data-count": k}, statusIcon(x[k] ? sign : "untested", 18), h("span", null, h("b", null, String(x[k])), " " + t))));
   /** Show how far an import is, until it is done. */
   async function follow(x) {
     wish = null;

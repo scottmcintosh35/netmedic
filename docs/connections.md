@@ -225,17 +225,24 @@ press the button below it. **Leave it as it is** ends a difference until one of 
 
 At the top are the numbers for each category. Every asset is counted once, as imported, matched, or missing. Of the missing ones, some can be imported, some need a decision, and some are skipped; the reasons are below the table.
 
-1. Leave the categories ticked that you want, and press **Preview the import**. It shows what would be entered. Nothing has been changed yet.
-2. Press **Import**. If GLPI or your list has changed since the preview, NetMedic asks you to look again.
-3. **Undo the import** removes the devices again, also later at **Changes**. A device stays if it was seen in the network since then, or if somebody has changed it, written about it or uses it elsewhere. NetMedic names those.
+1. Leave the categories ticked that you want, and press **Preview the import**. With **Only devices with network information**, assets are left out if GLPI knows neither a hardware address nor an IP address of them. Nothing has been changed yet.
+2. The preview lists every device. Take the tick away where you do not want it. **Refresh preview** looks again and keeps your choice: what can no longer be imported is named with the reason, and what is new can be added with one click.
+3. Press **Confirm import**, at the top, at the bottom, or in the bar that stays in sight. You see how far it is, and may leave the page; it goes on.
+4. At the end you see how many were imported, matched already, skipped, duplicates, or failed, and why.
+5. **Undo the import** removes the devices again, also later at **Changes**. A device stays if it was seen in the network since then, or if somebody has changed it, written about it or uses it elsewhere. NetMedic names those.
 
-**Import marked assets** is for single ones, also for those that NetMedic would leave alone:
+![The preview, with the bar for confirming](glpi-preview.jpg)
+
+**Synchronizations and scans may go on meanwhile.** Each asset is compared with what the preview has shown of it, right before it is entered, and nothing else matters. It is skipped if its name, serial number, category or hardware address has changed, if it is no longer in GLPI, or if it needs a decision now. If a scan has found it since then, or the same
+machine is a device already, there is no second entry. All others are imported.
+
+**Preview marked assets**, above the list of assets, is for single ones, also for those that NetMedic would leave alone:
 
 | | |
 |---|---|
 | To review | Something fits a device here, but it is not certain. **Compare** shows both. |
-| Twice in GLPI | Two assets have the same serial number, hardware address or name. |
-| Skipped | The category is not chosen, nothing says that it has a network connection, it has neither a name nor a number, it was removed or undone here before, or somebody has said that it belongs to no device. |
+| Twice in GLPI | Two assets have the same serial number, hardware address or name. Only one of them can become a device. |
+| Skipped | The category is not chosen, nothing says that it has a network connection, it has neither a name nor a number, it was removed or undone here before, its device is ignored here, or somebody has said that it belongs to no device. |
 
 **What an import does, and what not.** The device gets its name, its kind and what is chosen at **What is taken over**. An IP address of GLPI is shown as *from GLPI* and never entered as the address, because it may be an old one. The device is **not watched and not looked for**, and GLPI is not changed.
 
@@ -247,9 +254,10 @@ What happens **by itself** is set at **Settings → Connections → GLPI**, *Dev
 
 | | |
 |---|---|
-| Which devices get into the list | *Update existing devices only* (at first), *Import missing GLPI devices, as soon as a scan has found them*, or *even if never discovered* |
+| Which devices get into the list | *Update existing devices only* (at first), *Import missing GLPI devices, as soon as a scan has found them*, or *even if never discovered*. With the second or third, a device under **New** that clearly belongs to an asset becomes a known one at the next synchronization, with its name. That can be undone at **Changes**. It does not happen if **After each synchronization** says *Change nothing by itself* |
 | Asset categories to import | All but mobile phones and equipment without a sign of a network connection |
-| Preview changes before importing | On at first: nothing is imported until somebody has seen it. Without it, each synchronization imports what is clear, and never what needs a decision |
+| Preview changes before importing | On at first: no device is added until somebody has seen it. Without it, each synchronization adds what is clear, and never what needs a decision |
+| Import only devices with network information | Off at first |
 | Automatically associate future network discoveries | On at first |
 
 **Why GLPI says other numbers.** *Test Connection* shows the totals of GLPI. With the new API they include the **trash** and the **templates**, and NetMedic uses neither. Entities and locations in the settings leave out more. *Why GLPI says other numbers* shows each of them for each kind.

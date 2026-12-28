@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.8.3
+
+Importing from GLPI works while everything else goes on. The files keep their format, and you can go back to 1.8.2.
+
+### Corrected
+
+* **The import from GLPI** stopped again and again with "Something has changed in the meantime. Look at the numbers again." One sign was made of all assets together, and any change made it worthless: a scan that found a device, an address that changed, or a synchronization.
+  Now each asset has a sign of its own. It is compared right before the asset is entered; what has changed is skipped, with the reason, and all others are imported.
+* **An import and a synchronization** can no longer decide about the same asset at the same time. A machine that a scan has found since the last synchronization does not get a second entry.
+* **Twice in GLPI**: when several assets are the same machine, only one of them becomes a device, also if somebody has marked all of them.
+* An asset whose device is ignored in NetMedic is no longer offered.
+
+### Added
+
+* **[The preview](docs/connections.md#import-assets)** lists all devices, and each can be left out. **Refresh preview** keeps the choice. The button for confirming is at the top, at the bottom, and in a bar that stays in sight and says how many are selected.
+* **Progress** of an import, which goes on when somebody leaves the page, and a **summary**: imported, matched already, skipped, duplicates and failed, with the reasons.
+* **Only devices with network information**, for one import or as a setting.
+
+### Changed
+
+* **A device under New that clearly belongs to an asset becomes a known one by itself**, if the settings say that missing GLPI devices are imported. Until now this waited as well if *Preview changes before importing* was on, which is the default. It can be undone, and what was undone stays so.
+
 ## 1.8.2
 
 Assets of GLPI become devices without a scan. The files keep their format, and you can go back to 1.8.1, see [Upgrading](docs/administrator-guide.md#upgrading).

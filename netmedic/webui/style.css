@@ -336,6 +336,7 @@ tr:last-child td { border-bottom: 0; }
 .plainlist { list-style: none; padding: 0; display: grid; }
 .plainlist li { padding: 9px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .plainlist li:last-child { border-bottom: 0; }
+.outcomes { list-style: none; padding: 0; gap: 8px 24px; }
 .changelist { list-style: none; padding: 0; display: grid; gap: 16px; }
 .changeitem { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 12px; }
 .changeitem > div { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
@@ -467,6 +468,7 @@ p.onlysmall { display: none; }
 .tabs a { padding: 10px 16px; color: var(--dim); text-decoration: none; border-bottom: 3px solid transparent; margin-bottom: -1px; }
 .tabs a[aria-current] { color: var(--accent); border-color: var(--accent); font-weight: 600; }
 .savebar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: var(--page); border-top: 1px solid var(--line); padding: 12px 0; z-index: 2; }
+.panel > .savebar { background: var(--surface); }
 .paper { max-width: 880px; gap: 22px; padding: 28px; }
 .paper > section { display: grid; gap: 8px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .paper header { border-bottom: 2px solid var(--accent); padding-bottom: 12px; }
