@@ -4,7 +4,7 @@
     python3 tests/seed_links.py DATA [SECONDS]
 
 It stays running, because NetMedic really talks to what is simulated here. "ready" means that NetMedic can be started with
-the folder, and with the lines before it in the environment. A line in the file DATA/sim-commands changes something: "plug 3 0", "errors 5 400", "battery", "power", "wait 60".
+the folder, and with the lines before it in the environment. A line in the file DATA/sim-commands changes something: "plug 3 0", "errors 5 400", "battery", "power", "wait 60", "asset Computer NB-1 EX1".
 """
 import json
 import os
@@ -219,6 +219,8 @@ def main():
                 d.wait = int(words[1]) or None
             elif words[0] == "glpi":                       # the access of an hour is over
                 g.expire()
+            elif words[0] == "asset":                      # GLPI has a new one: the kind, the name, the serial number
+                g.asset(words[1], words[2], maker="Example Networks", serial=words[3], location="Warehouse", type="Switch" if words[1] == "NetworkEquipment" else "Laptop")
             elif words[0] == "over":                       # every problem in Zabbix is over
                 for k in [k for k, e in z.events.items() if e.get("r_eventid") == "0"]:
                     z.recover(k)

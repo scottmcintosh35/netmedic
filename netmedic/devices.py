@@ -296,16 +296,17 @@ class Devices:
         store, new = self.monitor.store, []
         first = not store.one("SELECT 1 AS x FROM device WHERE source = 'found'")
         for ip, mac, name in sorted(found, key=lambda f: ipaddress.ip_address(f[0])):
-            d = mac and store.one("SELECT * FROM device WHERE mac = ?", mac) or store.one("SELECT * FROM device WHERE mac IS NULL AND (address = ? OR ip = ?)" if mac else "SELECT * FROM device WHERE address = ? OR ip = ?", ip, ip)
-            if d:
-                store.write(seen(store, d, ip, now))
-                continue
-            if store.one("SELECT count(*) AS n FROM device")["n"] >= MAX_DEVICES:
-                break
-            maker = kernel.vendor(mac)
-            title = (name or "").split(".")[0][:60] or ("Device %s" % ip)
-            text = "Uses a made-up hardware address, as phones and laptops do for privacy" if maker == "(locally administered)" else "Made by %s" % maker if maker else ""
-            store.write(("INSERT INTO device (name, text, category, address, mac, ip, state, source, created, first, last, checked) VALUES (?, ?, 'other', '', ?, ?, 'new', 'found', ?, ?, ?, ?)", (title, text, mac, ip, now, now, now, now)))
+            with store.lock:                               # an import may enter the same machine at this moment
+                d = mac and store.one("SELECT * FROM device WHERE mac = ?", mac) or store.one("SELECT * FROM device WHERE mac IS NULL AND (address = ? OR ip = ?)" if mac else "SELECT * FROM device WHERE address = ? OR ip = ?", ip, ip)
+                if d:
+                    store.write(seen(store, d, ip, now))
+                    continue
+                if store.one("SELECT count(*) AS n FROM device")["n"] >= MAX_DEVICES:
+                    break
+                maker = kernel.vendor(mac)
+                title = (name or "").split(".")[0][:60] or ("Device %s" % ip)
+                text = "Uses a made-up hardware address, as phones and laptops do for privacy" if maker == "(locally administered)" else "Made by %s" % maker if maker else ""
+                store.write(("INSERT INTO device (name, text, category, address, mac, ip, state, source, created, first, last, checked) VALUES (?, ?, 'other', '', ?, ?, 'new', 'found', ?, ?, ?, ?)", (title, text, mac, ip, now, now, now, now)))
             new.append((title, ip, mac))
         if new and (first or s["device_unknown"]):
             title = "%d device%s found" % (len(new), " was" if len(new) == 1 else "s were") if first else "An unknown device is in the network" if len(new) == 1 else "%d unknown devices are in the network" % len(new)

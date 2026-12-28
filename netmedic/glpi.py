@@ -6,6 +6,7 @@ older ones with the API token of a user. A password of GLPI is never asked for.
 """
 import json
 import re
+import threading
 from urllib.parse import urlsplit
 
 from . import glpi_api, glpi_import, glpi_net, glpi_oauth, inventory, matching, settings, unify
@@ -43,7 +44,8 @@ FIELDS = [
     ("use", "silent", "choice", 30, "An asset was not seen lately after", "", [(7, "7 days"), (14, "14 days"), (30, "30 days"), (60, "60 days"), (90, "90 days"), (180, "180 days")]),
     ("bring", "bring", "choice", "update", "Which devices get into the list", "This is about what happens by itself. In doubt, NetMedic never does it: such assets wait until somebody has looked at them. By hand, Devices > GLPI > Import works in any case.", BRING),
     ("bring", "groups", "many", glpi_import.USUAL, "Asset categories to import", "", glpi_import.GROUPS),
-    ("bring", "preview", "flag", True, "Preview changes before importing", "Nothing is imported until somebody has seen it at Devices > GLPI > Import. Without it, each synchronization imports what is clear.", None),
+    ("bring", "preview", "flag", True, "Preview changes before importing", "No device is added until somebody has seen it at Devices > GLPI > Import. Without it, each synchronization adds what is clear. A device that a scan has found needs no preview.", None),
+    ("bring", "network", "flag", False, "Import only devices with network information", "An asset is skipped if GLPI knows neither a hardware address nor an IP address of it.", None),
     ("bring", "associate", "flag", True, "Automatically associate future network discoveries", "When a scan finds a device that clearly is an imported one, both become one device. Otherwise somebody decides.", None),
 ] + [("first", "first_" + k, "choice", "kind", dict(inventory.LABELS)[k], "", FIRST) for k in inventory.SHARED]
 GROUPS = [("read", "Reading", "Works with GLPI 9.5 and newer. Make a user of its own for NetMedic in GLPI. Its profile needs the right to read computers, network equipment, printers, phones and devices, and nothing else."),
@@ -72,6 +74,8 @@ class Glpi(Service):
 
     def __init__(self, links):
         self.scanned = None                                # the scan of the network after which GLPI was read
+        self.deciding = threading.RLock()                  # which device is which asset is decided by one at a time. Take it before the lock of the list of devices
+        self.importing = None                              # the last import that somebody has started, see glpi_import.begin()
         super().__init__(links)
         self.access = glpi_oauth.Access(self)
 
@@ -253,16 +257,17 @@ class Glpi(Service):
         self.unwanted(mine, s["fields"], now)
         chosen = {a["ref"] for a in mine}
         keep = [("record", a["ref"], a["name"], a) for a in mine] + [("other", a["ref"], a["host"], {}) for a in assets if a["ref"] not in chosen]
-        db.write(("DELETE FROM remote WHERE service = 'glpi'", ()), *[("INSERT OR REPLACE INTO remote VALUES ('glpi', ?, ?, ?, ?, ?)", (kind, ref, name[:300], json.dumps(data), now)) for kind, ref, name, data in keep])
-        if not c.cut:                                      # an asset that GLPI no longer has. The device keeps what it got from it
-            seen = tuple(k + ":" for k in s["kinds"] if k not in c.denied)
-            there = {a["ref"] for a in assets}
-            gone = [r["ref"] for r in db.all("SELECT ref FROM link WHERE service = 'glpi'") if r["ref"].startswith(seen) and r["ref"] not in there]
-            db.write(*[("DELETE FROM link WHERE service = 'glpi' AND ref = ?", (ref,)) for ref in gone])
-        self.again = self.again or bool(c.left)            # the new API is asked for each asset; what did not fit into this round comes next
-        matching.join(self.links, now)
-        glpi_import.automatic(self.links, now)
-        filled = inventory.automatic(self.links, now)
+        with self.deciding:                                # an import goes on before or after this, not in the middle
+            db.write(("DELETE FROM remote WHERE service = 'glpi'", ()), *[("INSERT OR REPLACE INTO remote VALUES ('glpi', ?, ?, ?, ?, ?)", (kind, ref, name[:300], json.dumps(data), now)) for kind, ref, name, data in keep])
+            if not c.cut:                                  # an asset that GLPI no longer has. The device keeps what it got from it
+                seen = tuple(k + ":" for k in s["kinds"] if k not in c.denied)
+                there = {a["ref"] for a in assets}
+                gone = [r["ref"] for r in db.all("SELECT ref FROM link WHERE service = 'glpi'") if r["ref"].startswith(seen) and r["ref"] not in there]
+                db.write(*[("DELETE FROM link WHERE service = 'glpi' AND ref = ?", (ref,)) for ref in gone])
+            self.again = self.again or bool(c.left)        # the new API is asked for each asset; what did not fit into this round comes next
+            matching.join(self.links, now)
+            glpi_import.automatic(self.links, now)
+            filled = inventory.automatic(self.links, now)
         found = inventory.Book(self.links, now).counts()
         kinds = {}
         for a in assets:

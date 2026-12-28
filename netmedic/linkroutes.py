@@ -161,9 +161,15 @@ def _glpi(c, rest):
         return dict(inventory.pair(links, c.number("device"), c.get("ref"), people, c.now), may=may, people=people)
     if c.method == "GET" and rest == "/import":
         return dict(glpi_import.page(links, people, c.now, c.get("q"), c.get("group"), c.get("do"), c.number("page", 0, 0, 100000)), may=may, people=people)
+    if c.method == "GET" and rest == "/import/run":
+        c.need("glpi")
+        return dict(run=glpi_import.shown(g.importing), now=c.now)
+    if c.method == "POST" and rest == "/import/preview":
+        c.need("glpi")
+        return glpi_import.preview(links, people, c.body(2 << 20), c.now)
     if c.method == "POST" and rest == "/import":
         c.need("glpi")
-        return glpi_import.apply(links, who, c.body(1 << 20), c.now)
+        return glpi_import.launch(links, who, c.body(2 << 20), c.now)
     if c.method == "POST" and rest in ("/preview", "/apply", "/ignore", "/link", "/now"):
         c.need("glpi")
         body = c.body(1 << 20)
