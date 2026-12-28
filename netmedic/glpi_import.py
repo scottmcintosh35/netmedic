@@ -312,14 +312,15 @@ def part(links, marks, batch, who, now):
         enter(links, book, rows, fresh, batch, who, now)
         out += [(ref, called(book.assets[ref]), "imported", "") for ref in fresh]
         for ref in adopt:
-            out.append((ref, called(book.assets[ref])) + (("imported", "") if known(book, ref, batch, who, now) else ("skipped", "Somebody has changed its device just now")))
+            out.append((ref, called(book.assets[ref])) + (("imported", "") if known(book, ref, batch, who, now, True) else ("skipped", "Somebody has changed its device just now")))
     return out
 
 
-def known(book, ref, batch, who, now):
-    """A device that a scan has found, and that clearly is this asset, gets its name and what is missing, and leaves New."""
+def known(book, ref, batch, who, now, asked=False):
+    """A device that a scan has found, and that clearly is this asset, gets its name and what is missing, and leaves New.
+    What somebody has undone stays so, unless somebody has asked for exactly this asset again."""
     device, s = book.joined[ref], book.s
-    rows = [dict(r) for r in book.compare(book.rows[device], book.assets[ref]) if r["field"] == "state" and r["state"] != "ignored" or r["state"] == "missing" and r["field"] in s["fields"]]
+    rows = [dict(r) for r in book.compare(book.rows[device], book.assets[ref]) if r["field"] == "state" and (asked or r["state"] != "ignored") or r["field"] in s["fields"] and (r["state"] == "missing" or asked and r["state"] == "ignored" and not r["ours"])]
     return any(r["field"] == "state" for r in inventory.put(book, device, rows, batch, who, now))
 
 

@@ -259,6 +259,28 @@ class Importing(Import):
         self.round()
         self.assertEqual(self.row(key)["state"], "new", "what was undone stays so")
 
+    def test_what_was_undone_can_be_confirmed_again(self, bring="found"):
+        self.on(bring="update")
+        sim.example(self.sim)
+        key = self.found("Device 192.0.2.140", "192.0.2.140", "00:00:5e:00:53:40")
+        now = lambda: (self.row(key)["state"], self.row(key)["name"])
+        self.round()
+        ref = next(r["ref"] for r in self.page()["rows"] if r["name"] == "PRN-F2")
+        self.assertEqual(self.bring([ref])["imported"], 1)
+        for b in inventory.history(self.links, True)["batches"]:          # the import, and the name that the synchronization has filled in
+            self.undo(batch=b["batch"])
+        self.on(bring=bring)
+        self.round()
+        self.assertEqual(now(), ("new", "Device 192.0.2.140"), "nothing does it by itself again")
+        r = self.bring([ref])
+        self.assertEqual((r["imported"], r["reasons"]), (1, []), "but somebody may")
+        self.assertEqual(now(), ("known", "PRN-F2"))
+        self.undo(batch=r["batch"])
+        self.assertEqual(now(), ("new", "Device 192.0.2.140"))
+
+    def test_what_was_undone_can_be_confirmed_again_if_nothing_is_imported_by_itself(self):
+        self.test_what_was_undone_can_be_confirmed_again("update")
+
     def test_what_a_scan_found_waits_for_somebody(self):
         self.on(bring="update")
         sim.example(self.sim)
