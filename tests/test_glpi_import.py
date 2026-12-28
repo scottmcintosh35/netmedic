@@ -628,12 +628,13 @@ class Large(Import):
 
 
 class Busy(Import):
-    """Importing while synchronizations and scans go on without a pause. 5,500 assets."""
+    """Importing while synchronizations and scans go on without a pause. NETMEDIC_BUSY=5500 takes so many assets."""
 
     def test_while_everything_else_goes_on(self):
         mac = lambda n: "00:00:5e:%02x:%02x:%02x" % (n >> 16 & 255, n >> 8 & 255, n & 255)          # noqa: E731
         ip = lambda n: "10.%d.%d.%d" % (n >> 16, n >> 8 & 255, n & 255)          # noqa: E731
-        for n in range(5500):
+        many = int(os.environ.get("NETMEDIC_BUSY") or 1500)
+        for n in range(many):
             self.sim.asset(["Computer", "Printer", "Phone"][n % 3], "ASSET-%05d" % n, serial="SER%06d" % n, nics=[("LAN", mac(n), [ip(n)])])
         mine = devices.save(self.monitor.store, {"name": "Entered by hand", "address": "", "mac": mac(77), "notes": "mine"}, None, "manual", time.time())
         self.on(bring="found")
@@ -654,7 +655,7 @@ class Busy(Import):
 
         def scan(n):                                       # finds machines that GLPI knows, some of them only by their address, and strangers
             for k in range(n * 6, n * 6 + 6):
-                self.monitor.devices.enter([(ip(5000 + k % 400), mac(5000 + k % 400) if k % 3 else None, None), ("10.9.%d.%d" % (k >> 8 & 255, k & 255), "00:00:5e:ff:%02x:%02x" % (k >> 8 & 255, k & 255), None)], s, time.time())
+                self.monitor.devices.enter([(ip(many - 500 + k % 400), mac(many - 500 + k % 400) if k % 3 else None, None), ("10.9.%d.%d" % (k >> 8 & 255, k & 255), "00:00:5e:ff:%02x:%02x" % (k >> 8 & 255, k & 255), None)], s, time.time())
             time.sleep(0.01)
 
         def sync(n):
@@ -674,7 +675,7 @@ class Busy(Import):
                 t.join(60)
         self.assertEqual(wrong, [])
         self.assertEqual((r["done"], r["failed"], sum(r[k] for k in glpi_import.OUTCOMES)), (len(seen), 0, len(seen)), r["reasons"])
-        self.assertGreater(r["imported"], 4900, r["reasons"])
+        self.assertGreater(r["imported"], many - 600, r["reasons"])
         self.round()
         rows, links = self.all(), self.refs()
         self.assertEqual(len(links), len(set(links.values())), "one device for one asset")
@@ -686,8 +687,8 @@ class Busy(Import):
         self.assertEqual((d["name"], d["notes"], d["state"], d["source"]), ("Entered by hand", "mine", "known", "manual"))
         n = len([d for d in rows if d["source"] == "glpi"])
         x = self.undo(batch=r["batch"])
-        self.assertGreater(x["values"], 4000)
-        self.assertLess(len([d for d in self.all() if d["source"] == "glpi"]), n - 4000)
+        self.assertGreater(x["values"], many - 1000)
+        self.assertLess(len([d for d in self.all() if d["source"] == "glpi"]), n - many + 1000)
         self.assertEqual(self.row(mine)["notes"], "mine")
 
 

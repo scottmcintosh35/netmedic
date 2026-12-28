@@ -917,7 +917,7 @@ What you may notice, coming from 1.2.0 or earlier:
 * `netmedic check URL` now tests exactly that page. It ends with exit code 1 when the page is missing or the server reports an error.
 * Runs that an older version showed are not taken over, because it kept them only in memory.
 
-**To go back to 1.8.2**, set `NETMEDIC_VERSION` to `1.8.2`. Everything goes on, with the mistakes named in the [changelog](../CHANGELOG.md).
+**To go back to 1.8.2**, set `NETMEDIC_VERSION` to `1.8.2`. Everything goes on, with the mistakes named in the [changelog](../CHANGELOG.md). 1.8.2 cannot restore the connections of a backup made by 1.8.3 while *Import only devices with network information* was turned on.
 
 **To go back to 1.8.1**, set `NETMEDIC_VERSION` to `1.8.1`. Everything goes on, and imported devices stay in the list. 1.8.1 looks for all devices whose hardware address it knows, also for imported ones, and calls those that it has never seen *Not known*. It cannot undo an import; if you want to, do that first. It also cannot restore a backup of 1.8.2 or 1.8.3 that contains imported devices.
 
