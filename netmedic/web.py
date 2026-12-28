@@ -42,7 +42,7 @@ from .profile import Recorder
 from .privacy import HIDDEN, display_target, safe_text, safe_values
 from .wizard import Wizard
 
-SCRIPTS = ["app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "reporting", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "glpiimport", "importpreview", "columns", "importer", "tickets", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "known", "techhome", "statusview", "statuspage", "status", "map", "mapdraw", "mapmany", "mapside", "maplayout"]
+SCRIPTS = ["terminal", "app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "reporting", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "glpiimport", "importpreview", "columns", "importer", "tickets", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "known", "techhome", "statusview", "statuspage", "status", "map", "mapdraw", "mapmany", "mapside", "maplayout"]
 STYLES = ["style", "frame", "boards", "wall", "map", "device", "status", "reports"]
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/wall": ("wall.html", "text/html; charset=utf-8"), "/status": ("status.html", "text/html; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
 ASSETS.update({"/%s.js" % n: (n + ".js", "text/javascript; charset=utf-8") for n in SCRIPTS})
@@ -325,7 +325,7 @@ SSO_PAGE = """<!DOCTYPE html>
 <body><main id="login" class="panel"><div class="brand"><img src="/icon.svg" alt="" width="40" height="40"><h1>NetMedic</h1></div><h2>%s</h2><p>%s</p><p><a class="button primary" href="%s">Continue</a></p></main></body></html>
 """
 SSO_DONE = (SSO_PAGE % ('<meta http-equiv="refresh" content="0; url=/">', "You are signed in", "One moment, NetMedic opens.", "/")).encode()
-ONLY_ASKS = ("/api/widgets", "/api/notices/read", "/api/brand/try", "/api/map/layout")        # sent often, and nothing changes that others see
+ONLY_ASKS = ("/api/terminal", "/api/widgets", "/api/notices/read", "/api/brand/try", "/api/map/layout")        # sent often, and nothing changes that others see
 HERE = tuple("/api/" + x for x in ("solve", "status", "jobs", "commands", "overview", "favorites", "files", "monitor", "changes", "baselines", "warnings", "devices", "device", "map", "services", "system", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "tickets", "about"))       # what is about this installation itself
 
 
@@ -681,7 +681,7 @@ class App:
         """What the page needs to know once after signing in."""
         s, here = settings.current(), who.get("here", True)              # here: may this person see this location, or only others?
         return {"name": who["name"], "label": who.get("label", ""), "role": who["role"], "how": who.get("how", ""), "must": who.get("must", ""), "role_text": who.get("role_text") or dict(r[:2] for r in permissions.ROLES)[who["role"]], "can": [k for k in permissions.NEEDS if allowed(who, k)], "here": here, "version": VERSION,
-                "host": socket.gethostname() if here else "", "site_name": s["site_name"] if here else "", "setup": self.wizard.state if allowed(who, "setup") else None, "locations": len([k for k in self.monitor.names() if k and (who.get("sites") is None or k in who["sites"])]), "sites": who.get("sites"), "links": [x.name for x in self.links.all() if x.on], "widgets": [x.name for x in self.links.services.values() if x.on and x.set.get("widget")] if here and allowed(who, "technical details") else [], "password_min": self.access.rules["password_min"], **lookroutes.about(self, who), "settings": {k: s[k] for k in ("mode", "theme", "timezone", "time_format", "duration", "offline", "website_access", "redact_reports", "score")},
+                "host": socket.gethostname() if here else "", "site_name": s["site_name"] if here else "", "setup": self.wizard.state if allowed(who, "setup") else None, "locations": len([k for k in self.monitor.names() if k and (who.get("sites") is None or k in who["sites"])]), "sites": who.get("sites"), "links": [x.name for x in self.links.all() if x.on], "widgets": [x.name for x in self.links.services.values() if x.on and x.set.get("widget")] if here and allowed(who, "technical details") else [], "password_min": self.access.rules["password_min"], **lookroutes.about(self, who), "settings": {k: s[k] for k in ("terminal", "mode", "theme", "timezone", "time_format", "duration", "offline", "website_access", "redact_reports", "score")},
                 "workflows": workflows.WORKFLOWS, "services": sorted((profiles.public(x) for x in (self.services().values() if here else ())), key=lambda x: (x["category"].lower(), x["name"].lower())), "statuses": results.STATUS}
 
     def report(self, who, job, query):
@@ -950,7 +950,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return endpoints.site_report(self, app)        # another NetMedic: its signature is checked there
         if path.startswith("/api/wall/"):
             return wallboards.screen(self, app, path)      # a screen: it has a cookie of its own, which opens nothing else
-        who = app.who(self._token())
+        who = app.who(self._token(), touch=path != "/api/terminal")
         if get and path == "/api/public/status":
             return lookroutes.status(self, app, who)       # the status page, if an administrator has opened it
         if get and path == "/api/session":                 # the only thing told to strangers: is a name needed to sign in?
@@ -967,6 +967,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not allowed(who, what):
                 raise Reply(403, {"error": "Your account may not do this."})
         post = self.command == "POST"
+        if post and path == "/api/terminal":
+            from . import terminal
+            payload = self._request_json(32768)
+            self.sent = {}
+            return self._json(terminal.handle(self, who, payload))
         if post and path == "/api/logout":
             self._request_json()
             app.signin.logout(self._token())

@@ -1,5 +1,8 @@
 # netmedic
 
+**1.9.0** • [Live Terminal setup and Windows build instructions](LIVE-TERMINAL.md)
+
+
 Network troubleshooting for a Linux server, in the browser or on the command line. Choose a problem, run the test, and read
 in plain English what is wrong and what to do. If you want, NetMedic also watches the network all the time, at one location or several, tells you when
 something fails, and warns before some of it does. Network engineers get 34 tools behind the same page.

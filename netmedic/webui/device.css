@@ -17,3 +17,15 @@
 .tabchoice { display: none; }
 @media (max-width: 700px) { .devicetabs { display: none; } .tabchoice { display: flex; gap: 10px; align-items: center; font-weight: 600; } .tabchoice select { flex: 1; } }
 @media (max-width: 560px) { .quick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .quick > .button, .quick > button { padding-inline: 10px; } .aboutrows, .aboutrows tbody, .aboutrows tr { display: block; } .aboutrows tr { padding: 8px 0; border-bottom: 1px solid var(--line); } .aboutrows th, .aboutrows td { display: block; width: auto; border: 0; padding: 0; } }
+
+.termwork {display:grid;grid-template-columns:minmax(230px,28%) minmax(0,1fr);gap:16px;align-items:start}
+.termwork:fullscreen {background:#0b1422;padding:22px;overflow:auto}
+.termwork .termmain,.termwork aside {min-width:0;overflow-wrap:anywhere}
+.termwork [hidden] {display:none!important}
+.termwork button[aria-pressed=true] {background:#274d7d;color:white;border-color:#70b3ff}
+.termwork pre.termout {box-sizing:border-box;resize:vertical;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;width:100%;height:48vh;min-height:180px;max-height:85vh;background:#06101b;color:#dbe9fa;border:1px solid #344860;padding:16px;border-radius:8px;font:14px/1.65 ui-monospace,Consolas,monospace;margin:0}
+.termwork:fullscreen pre.termout {height:65vh}
+.termout:focus {outline:2px solid #60a5fa}
+.termout:empty:before {content:"›  Ready";color:#90accc}
+.term-ok {color:#83e7bc}.term-warn {color:#ffd080}.term-error {color:#ff9393}.term-cmd {color:#80c3ff}
+@media(max-width:850px){.termwork {grid-template-columns:minmax(0,1fr)}.termmain{grid-row:1}}

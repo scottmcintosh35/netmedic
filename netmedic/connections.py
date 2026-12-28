@@ -54,6 +54,7 @@ CREATE INDEX trap_last ON trap (last);
 # Came with the connection to GLPI. The number of the schema stays, so that version 1.7 can still open the file; it does not look at these tables.
 PEOPLE = ("user", "text")                              # what GLPI says about a device and may name a person
 MORE = """
+CREATE TABLE IF NOT EXISTS phone_rule (id INTEGER PRIMARY KEY, url TEXT NOT NULL, subnet TEXT NOT NULL, since REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS fact (device INTEGER NOT NULL, born REAL NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, source TEXT NOT NULL, ref TEXT NOT NULL, time REAL NOT NULL, synced REAL NOT NULL, who TEXT NOT NULL, chosen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (device, field)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS enrich (id INTEGER PRIMARY KEY, batch TEXT NOT NULL, time REAL NOT NULL, who TEXT NOT NULL, device INTEGER NOT NULL, born REAL NOT NULL, name TEXT NOT NULL, field TEXT NOT NULL, before TEXT NOT NULL, fact TEXT, after TEXT NOT NULL, source TEXT NOT NULL, ref TEXT NOT NULL, undone REAL, undone_by TEXT);
 CREATE INDEX IF NOT EXISTS enrich_batch ON enrich (batch);

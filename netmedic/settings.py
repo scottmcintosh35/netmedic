@@ -32,6 +32,7 @@ SCHEMA = [
     ("general", "time_format", "choice", "local", "Date and time format", "", [("local", "Same as the device"), ("24", "2026-12-31 18:30:00"), ("12", "12/31/2026 6:30:00 PM")]),
     ("general", "timeout", "number", 5, "Time limit of one connection test (seconds)", "Used by guided tests and saved services without their own limit.", (1, 30)),
     ("general", "duration", "choice", 60, "Connection stability test", "The length that is suggested first.", [(60, "1 minute"), (300, "5 minutes"), (900, "15 minutes"), (1800, "30 minutes")]),
+    ("diagnostics", "terminal", "flag", False, "Enable Live Terminal", "Read-only checks. Remote SSH also requires HTTPS and an approved administrator profile.", None),
     ("diagnostics", "offline", "flag", False, "Offline mode", "Test only the local network. Health checks and guided tests contact nothing on the internet, and no public DNS server is asked.", None),
     ("diagnostics", "dns_policy", "choice", "ask", "Which DNS servers may be asked", "Applies to every tool. Names are never sent to public servers automatically unless you choose \"Allow public DNS comparison\".",
      [("ask", "Public servers only when a technician asks for them"), ("internal", "Internal DNS only"), ("approved", "Approved DNS servers only"), ("public", "Allow public DNS comparison"), ("offline", "Offline: no public servers at all")]),

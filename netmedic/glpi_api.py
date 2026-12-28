@@ -307,11 +307,22 @@ class Legacy(Client):
             for p in rows.values() if isinstance(rows, dict) else rows if isinstance(rows, list) else ():
                 if not isinstance(p, dict) or kind == "NetworkPortLocal":
                     continue
-                named = p.get("NetworkName") or {}
-                named = (named[0] if named else {}) if isinstance(named, list) else named
-                ips, far = named.get("IPAddress") or [], named.get("FQDN") if isinstance(named.get("FQDN"), dict) else {}
-                ips = [i for i in (ips.values() if isinstance(ips, dict) and "name" not in ips else [ips] if isinstance(ips, dict) else ips) if isinstance(i, dict)]
-                out.append(nic(p.get("name"), p.get("mac"), [i.get("name") for i in ips], ".".join(str(v) for v in (named.get("name"), far.get("fqdn")) if v), str(kind).replace("NetworkPort", "").lower()))
+                if number(p.get("is_deleted")):
+                    continue
+                names = p.get("NetworkName") or []
+                if isinstance(names, dict):
+                    names = [names] if "IPAddress" in names or "name" in names else list(names.values())
+                names = [v for v in names if isinstance(v, dict) and not number(v.get("is_deleted"))] if isinstance(names, list) else []
+                addresses = []
+                for named in names:
+                    ips = named.get("IPAddress") or []
+                    if isinstance(ips, dict):
+                        ips = [ips] if "name" in ips else list(ips.values())
+                    if isinstance(ips, list):
+                        addresses.extend(i.get("name") for i in ips if isinstance(i, dict) and not number(i.get("is_deleted")))
+                named = names[0] if names else {}
+                far = named.get("FQDN") if isinstance(named.get("FQDN"), dict) else {}
+                out.append(nic(p.get("name"), p.get("mac"), addresses, ".".join(str(v) for v in (named.get("name"), far.get("fqdn")) if v), str(kind).replace("NetworkPort", "").lower()))
         return out[:600]
 
     def _parts(self, out):
@@ -544,6 +555,8 @@ class Modern(Client):
 
 def ways(s):
     """Which of the two APIs these settings allow, the better one first: "v1", "v2"."""
+    if s.get("phone_ips") and s["api"] == "auto" and s["client_id"]:
+        return ["v2"] if s["client_secret"] and s["refresh"] else []
     return ["v1"] * bool(s["user_token"] and s["api"] != "v2") + ["v2"] * bool(s["client_id"] and s["client_secret"] and s["refresh"] and s["api"] != "v1")
 
 

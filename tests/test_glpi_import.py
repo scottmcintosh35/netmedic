@@ -736,6 +736,16 @@ class Busy(Import):
 
 
 class ImportPages(Accounts):
+    def test_static_permissions(self):
+        self.ask("POST", "/api/connections/glpi", self.settings(user_token=sim.TOKEN, api="v1"))
+        path = "/api/glpi/phones"
+        self.assertIsNone(self.ask("GET", path)["subnet"])
+        body = {"subnet": "172.16.64.0/24"}
+        self.assertEqual(self.ask("POST", path + "/preview", body)["rows"], [])
+        self.ask("POST", path + "/apply", body, status=400)
+        for action in ("preview", "apply", "disable"):
+            self.ask("POST", path + "/" + action, body, self.toni, 403)
+
     """Over HTTP: who may do what, and the list with its columns."""
 
     def test_from_the_preview_to_the_undo(self):

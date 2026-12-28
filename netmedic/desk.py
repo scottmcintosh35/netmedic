@@ -433,6 +433,15 @@ class Desk(Service):
     def create(self, who, body, now, run=None):
         """Somebody has read a ticket and wants it sent. Returns its number here."""
         self.ready()
+        diagnostic = None
+        if isinstance(body, dict) and "terminal" in body:
+            from html import escape
+            from .privacy import Redactor
+            body = body.copy()
+            value = body.pop("terminal")
+            if body.get("kind") != "device" or not isinstance(value, str) or not 0 < len(value) <= 16000:
+                raise UserError("Invalid diagnostic attachment.")
+            diagnostic = escape(Redactor(self.names(), internal=True)(safe_note(value)))
         if not isinstance(body, dict) or set(body) != {"kind", "ref", "mark", "subject", "text", "agent", "priority", "category", "email", "attach"} or not isinstance(body["attach"], bool) or any(not isinstance(v, str) for k, v in body.items() if k != "attach") or not re.match(r"^NM-[0-9A-F]{6}$", body["mark"]):
             raise UserError("bad request")
         subject, text = " ".join(safe_note(body["subject"]).split()), safe_note(body["text"]).strip()
@@ -451,7 +460,9 @@ class Desk(Service):
             if there:
                 raise UserError("there is a ticket about this already: %s" % ("#" + there[0]["number"] if there[0]["number"] else there[0]["subject"]))
             data = {"org": self.set["org"], "main": [[f["kind"], f["ref"]]], "names": {"%s:%s" % (f["kind"], f["ref"]): f["title"]}, "body": self.body(subject, body["mark"], text, body["agent"], body["priority"].strip(), body["category"].strip(), body["email"].strip()), "text": text}
-            if body["attach"]:
+            if diagnostic:
+                data["report"] = ("guided-terminal.html", "<meta charset=utf-8><h1>Guided diagnostics</h1><pre>" + diagnostic + "</pre>")
+            elif body["attach"]:
                 data["report"] = tickettext.report_of(self.links, f["kind"], f["ref"], now, run, self.names())
             tid = self.links.db.write(("INSERT INTO ticket (mark, subject, state, auto, created, who, data) VALUES (?, ?, 'waiting', 0, ?, ?, ?)", (body["mark"], subject, now, who, json.dumps(data))))
             self.about(tid, [f], now)

@@ -134,9 +134,9 @@ def tried(c, kinds):
         if not c.at_least(2, 3):
             raise Refused("", 404)
         c.call("Inventory/Agent", [("start", 0), ("limit", 1)])
-        out.append((True, "IP addresses: of the assets with a GLPI agent, as the new API does not tell them of others. The older API does"))
+        out.append((True, "IP addresses of assets with a GLPI agent are available here. In this mode the new API does not tell them of others."))
     except Refused as e:
         if e.status not in (400, 403, 404):
             raise
-        out.append((None, "No IP addresses: the new API tells them only through the agents of GLPI%s. Devices are found by hardware address, serial number and host name" % (", which this user may not read (right: Agent)" if c.at_least(2, 3) else ", from version 2.3 on")))
+        out.append((None, "The new API only provides IP addresses through GLPI agents%s. Devices are found by hardware address, serial number and host name" % (", which this user may not read (right: Agent)" if c.at_least(2, 3) else ", from version 2.3 on")))
     return out

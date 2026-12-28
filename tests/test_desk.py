@@ -246,6 +246,14 @@ class ByHand(Desk):
         self.d.work(self.now + 200)
         self.assertEqual((self.ticket(tid)["state"], len(self.sent())), ("there", 1))
 
+    def test_terminal_report(self):
+        self.make("device", self.file, terminal="Probe 172.16.64.5 <script> password: hunter2")
+        (_, public, _, body), = self.sim.files
+        self.assertEqual(public, "false")
+        self.assertIn(b"guided-terminal.html", body)
+        for value in (b"172.16.64.5", b"<script>", b"hunter2"):
+            self.assertNotIn(value, body)
+
     def test_the_report(self):
         cid = self.case(device=self.file)
         tid = self.make("case", cid, attach=True)

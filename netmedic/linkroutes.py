@@ -155,6 +155,14 @@ def _glpi(c, rest):
         c.need("glpi")
         return inventory.undo(links, who, c.body(), c.now)
     _sure(g.on, "the connection to GLPI is turned off")
+    if rest.startswith("/phones"):
+        from . import phone_match
+        c.need("glpi")
+        c.need("connections")
+        if c.method == "GET" and rest == "/phones":
+            return phone_match.status(links)
+        if c.method == "POST" and rest in ("/phones/preview", "/phones/apply", "/phones/disable"):
+            return phone_match.process(links, who, rest.split("/")[-1], c.body(2 << 20), people, c.now)
     if c.method == "GET" and not rest:
         return dict(inventory.search(links, c.get("kind", "confirmed"), c.get("q"), c.number("page", 0, 0, 100000), people, c.now), may=may, people=people)
     if c.method == "GET" and rest == "/pair":

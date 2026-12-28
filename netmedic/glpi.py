@@ -7,6 +7,7 @@ older ones with the API token of a user. A password of GLPI is never asked for.
 import json
 import re
 import threading
+import time
 from urllib.parse import urlsplit
 
 from . import glpi_api, glpi_import, glpi_net, glpi_oauth, inventory, matching, settings, unify
@@ -30,6 +31,7 @@ FIELDS = [
     ("oauth", "client_id", "pick", "", "Client ID", "GLPI shows it after you have saved the OAuth client.", "free"),
     ("oauth", "client_secret", "secret", "", "Client secret", "GLPI shows it only once.", None),
     ("oauth", "refresh", "kept", "", "Access to GLPI", "", None),
+    ("token", "phone_ips", "flag", False, "Read phone IP addresses from GLPI network ports", "With OAuth, also use the older API at the same GLPI address. Enter the read-only integration user's API token below. Review IP matches under Devices → GLPI → Static phones. Future automatic matching is optional.", None),
     ("token", "user_token", "secret", "", "API token of the user", "In GLPI in the settings of that user, at Remote access keys > API token.", None),
     ("token", "app_token", "secret", "", "Application token", "Only if GLPI wants one: Setup > General > API, in the entry of the API client.", None),
     ("sync", "every", "choice", 360, "Synchronize every", "", EVERY),
@@ -50,7 +52,7 @@ FIELDS = [
 ] + [("first", "first_" + k, "choice", "kind", dict(inventory.LABELS)[k], "", FIRST) for k in inventory.SHARED]
 GROUPS = [("read", "Reading", "Works with GLPI 9.5 and newer. Make a user of its own for NetMedic in GLPI. Its profile needs the right to read computers, network equipment, printers, phones and devices, and nothing else."),
           ("oauth", "Connect to GLPI (GLPI 11 and newer)", "Make an OAuth client in GLPI at Setup > OAuth Clients, with the grant \"Authorization Code\" and the scopes \"api\" and \"graphql\" (it tells the hardware addresses of network ports; without it, NetMedic knows only those of computers), and enter the redirect address below there. Then press Connect to GLPI, and sign in there as the user made for NetMedic. NetMedic never sees a password."),
-          ("token", "API token (GLPI 9.5 and newer)", "The other way in, for a GLPI without OAuth. Turn the older API on in GLPI at Setup > General > API. Leave this empty if you use Connect to GLPI."),
+          ("token", "API token (GLPI 9.5 and newer)", "The other way in, for a GLPI without OAuth. Turn the older API on in GLPI at Setup > General > API. With OAuth, leave this empty unless you enable phone address lookup."),
           ("sync", "When", ""), ("what", "What is read", ""), ("use", "What NetMedic does with it", "Every change is noted at Devices > GLPI, and can be undone there."),
           ("bring", "Devices that are only in GLPI", "An imported device is only entered in the list. NetMedic neither watches nor scans it because of that, and never calls it offline before it has seen it."),
           ("first", "Which source counts more", "When several systems know something about the same device. What was entered in NetMedic by hand always counts most. Who uses a device, its processor, memory, storage and entity come only from GLPI.")]
@@ -213,6 +215,9 @@ class Glpi(Service):
                 step(n is not None, "%s: %s" % (words, "%d" % n if n is not None else "this user may not read them"))
             step(None, "These are the numbers of GLPI. With the new API they include the trash and the templates, which NetMedic does not use. Devices > GLPI > Import shows after a synchronization what was left out, and why")
             if c.word == "v2":
+                if s.get("phone_ips") and "Phone" in s["kinds"]:
+                    self.phone_addresses(c)
+                    step(bool(c.network.get("phone_count")), c.network["phones"])
                 for ok, words in glpi_net.tried(c, s["kinds"]):
                     step(ok, words)
         except UserError as e:
@@ -242,6 +247,46 @@ class Glpi(Service):
             if self.set["after_scan"]:
                 self.links.db.write(("UPDATE service SET next = NULL WHERE name = ?", (self.name,)))
 
+    def phone_addresses(self, c, assets=None):
+        """Supplement OAuth with IP hints only. Never import additional assets or identifiers."""
+        if not c.s.get("user_token"):
+            c.network["phones"] = "Phone lookup needs the read-only GLPI user's API token."
+            return
+        try:
+            with glpi_api.Legacy(c.s) as legacy:
+                self.guard(legacy, c.s)
+                rows = legacy.pages("Phone", more=[("with_networkports", 1)])
+                allowed = None if assets is None else {a["ref"]: a for a in assets if a["kind"] == "Phone"}
+                count = 0
+                deadline = time.monotonic() + (10 if assets is None else glpi_api.BUDGET)
+                for key, row in rows.items():
+                    ref = "Phone:%d" % key
+                    if (allowed is not None and ref not in allowed) or any(glpi_api.number(row.get(k)) for k in ("is_deleted", "is_template")):
+                        continue
+                    if "_networkports" not in row:
+                        if time.monotonic() > deadline:
+                            c.network["phones"] = "Phone lookup timed out after finding %d phones with addresses." % count
+                            return
+                        row, _ = legacy.call("GET", "Phone/%d" % key, [("with_networkports", 1), ("get_hateoas", 0)])
+                        if not isinstance(row, dict) or row.get("id") != key or any(glpi_api.number(row.get(k)) for k in ("is_deleted", "is_template")):
+                            continue
+                    ports = legacy._ports(row.get("_networkports")) or []
+                    ips = [ip for port in ports if not port["virtual"] for ip in port["ips"]]
+                    if ips:
+                        count += 1
+                        if allowed is not None:
+                            a = allowed[ref]
+                            a["nics"] = glpi_net.merged(a["nics"], [glpi_api.nic("GLPI phone port", "", ips)])
+                c.network["phone_count"] = count
+                c.network["phones"] = ("Phones with port IP addresses: %d" % count if count else
+                                       "No phone IP addresses returned. Check network port access and phone records in GLPI.")
+        except UserError as error:
+            c.network["phones"] = "Phone IP lookup failed. " + without(error, *c.secrets())
+
+    def moved(self):
+        super().moved()
+        self.links.db.write(("DELETE FROM phone_rule", ()))
+
     def round(self, now):
         s, db = self.set, self.links.db
         c = glpi_api.connect(s, self.access.token)
@@ -254,6 +299,10 @@ class Glpi(Service):
         mine = [a for a in assets if (not entities or below(a["entity"], entities)) and (not places or below(a["location"], places))]
         if assets and not mine:
             raise UserError("none of the %d assets belongs to the chosen entities and locations; are their names right?" % len(assets))
+        if c.word == "v2" and s.get("phone_ips") and "Phone" in s["kinds"] and "Phone" not in c.denied:
+            self.phone_addresses(c, mine)
+            if not c.network.get("phone_count"):
+                c.hide("phone IP addresses")
         self.unwanted(mine, s["fields"], now)
         chosen = {a["ref"] for a in mine}
         keep = [("record", a["ref"], a["name"], a) for a in mine] + [("other", a["ref"], a["host"], {}) for a in assets if a["ref"] not in chosen]
@@ -267,6 +316,9 @@ class Glpi(Service):
             self.again = self.again or bool(c.left)        # the new API is asked for each asset; what did not fit into this round comes next
             matching.join(self.links, now)
             glpi_import.automatic(self.links, now)
+            if s["associate"] and not c.cut and not c.left and "Phone" not in c.denied:
+                from . import phone_match
+                phone_match.automatic(self.links, now)
             filled = inventory.automatic(self.links, now)
         found = inventory.Book(self.links, now).counts()
         kinds = {}

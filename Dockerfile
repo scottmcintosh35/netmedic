@@ -8,7 +8,7 @@ LABEL org.opencontainers.image.source="https://github.com/scottmcintosh35/netmed
       org.opencontainers.image.description="Linux network troubleshooting toolkit with a browser interface" \
       org.opencontainers.image.licenses="MIT"
 # nft and iptables let `netmedic firewall` read the host's rules; ip provides --netns.
-RUN apk add --no-cache nftables iptables iproute2-minimal
+RUN apk add --no-cache openssh-client openssh-keygen nftables iptables iproute2-minimal
 # Only for encrypted backups. Everything else is the Python standard library.
 RUN pip install --no-cache-dir --only-binary :all: --root-user-action ignore "cryptography>=46"
 COPY --from=build /src/dist/netmedic /usr/local/bin/netmedic
