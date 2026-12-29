@@ -56,6 +56,8 @@ With the permission **Edit the network map**, which administrators have:
 
 What you enter is marked as written down by you. If the device is deleted later, its lines go too, and never to another device that gets the same number.
 
+From an [outage](outages.md) or a device, **Show on the map** marks the cause and the connections that are cut. **Dependencies** in the details of a device shows what would stop with it.
+
 ## Save and print
 
 **Save as a picture (PNG)**, **Save as a drawing (SVG)** and **Print** take the whole map as it is now, with its groups and filters, also what is outside of the window. A file has the colors of the theme that you use; for paper, choose the light one. Such a file shows how your network is built. Think about who gets it.

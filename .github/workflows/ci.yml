@@ -13,7 +13,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -57,6 +57,8 @@ jobs:
           - {name: pages-2, set: "", tests: "every page", part: 2/2}
           - {name: links-flows, set: --links, tests: "!every page", part: 1/1}
           - {name: links-pages, set: --links, tests: "every page", part: 1/1}
+          - {name: outage-flows, set: --outage, tests: "!every page", part: 1/1}
+          - {name: outage-pages, set: --outage, tests: "every page", part: 1/1}
           - {name: look-flows, set: --look, tests: "!every page", part: 1/1}
           - {name: look-pages-1, set: --look, tests: "every page", part: 1/2}
           - {name: look-pages-2, set: --look, tests: "every page", part: 2/2}

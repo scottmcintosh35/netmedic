@@ -1,6 +1,6 @@
 # netmedic
 
-**1.9.2** • [Live Terminal: setup, SSH connections and building on Windows](LIVE-TERMINAL.md)
+**1.11.0** • [Live Terminal: setup, SSH connections and building on Windows](LIVE-TERMINAL.md)
 
 
 Network troubleshooting for a Linux server, in the browser or on the command line. Choose a problem, run the test, and read
@@ -21,8 +21,9 @@ and the wire directly, so it works on minimal servers where `dig`, `mtr`, `tcpdu
 * **[Quick start](docs/quick-start.md)**: for everybody who has a problem and no networking knowledge.
 * **[Administrator guide](docs/administrator-guide.md)**: accounts, Active Directory, single sign-on, services, monitoring, devices, locations, reports, alerts, backups, settings, upgrading, troubleshooting.
 * **[Dashboards](docs/dashboards.md)**, **[Wallboards](docs/wallboards.md)**, **[Network map](docs/network-map.md)**, **[Service status page](docs/status-page.md)**, **[Branding](docs/branding.md)**.
+* **[Outages](docs/outages.md)**: one outage for one cause, dependencies, and the history of changes.
 * **[Connections](docs/connections.md)**: Zabbix, NetBox, GLPI, Zoho Desk, and switches, UPSs and servers over SNMP.
-* **[Changelog](CHANGELOG.md)**: what is new in 1.9.2.
+* **[Changelog](CHANGELOG.md)**: what is new in 1.11.0.
 
 ## Install with Portainer
 
@@ -62,7 +63,7 @@ the source can stay.
 | `NETMEDIC_PASSWORD` | made up | Left empty, a password is made up at the first start and printed in the container log. |
 | `NETMEDIC_PORT` | `8787` | Choose another one if this port is taken. |
 | `NETMEDIC_BIND` | `0.0.0.0` | One address of the server, to listen only there. |
-| `NETMEDIC_VERSION` | `latest` | For example `1.9.2`, to stay on one version. |
+| `NETMEDIC_VERSION` | `latest` | For example `1.11.0`, to stay on one version. |
 | `TZ` | `UTC` | Time zone of the times in the output, for example `America/Chicago`. |
 
 To update, open the stack, choose **Pull and redeploy**, turn on **Re-pull image and redeploy**, then **Update**. Without
