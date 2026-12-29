@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Every page in a real browser: what people click on, six screen widths in all three modes, both themes, and nothing loaded from outside.
-//   node tests/browser.mjs [--links | --look] [WORD in the test name, or !WORD that is not in it]
+//   node tests/browser.mjs [--links | --look | --outage] [WORD in the test name, or !WORD that is not in it]
 // --links: the pages of Zabbix, NetBox, Zoho Desk, SNMP and traps instead, against simulated ones (browser_links.mjs).
 // --look: dashboards, wallboards, the network map, the page of a device and the status page (browser_look.mjs), with the same simulated systems.
+// --outage: outages, the history of changes and dependencies (browser_outage.mjs), with a switch that has failed.
 // Needs Node 22 and Chrome, Chromium or Edge; no packages. It starts a NetMedic of its own with made-up history on this
 // computer. NETMEDIC_URL uses a running one instead (password in NETMEDIC_PASSWORD), CHROME another browser, and
 // SCREENSHOTS a folder for pictures of the pages, and PART=2/3 runs only the second third of the tests. NETMEDIC_SIM is the folder of the data of a running one with --links.
@@ -24,14 +25,14 @@ const found = [process.env.CHROME, "google-chrome", "chromium", "chromium-browse
 if (!found) { console.error("no Chrome, Chromium or Edge was found; set CHROME to its path"); process.exit(2); }
 
 // --- the server and the browser -----------------------------------------------------------------------------
-const linked = ["--links", "--look"].includes(process.argv[2]), data = process.env.NETMEDIC_SIM || join(work, "data");
+const linked = ["--links", "--look", "--outage"].includes(process.argv[2]), data = process.env.NETMEDIC_SIM || join(work, "data");
 let server, others, received = [];
 const hook = createServer((q, r) => { let b = ""; q.on("data", x => { b += x; }); q.on("end", () => { received.push(b); r.end(); }); });
 if (own) {
   const env = {...process.env, NETMEDIC_PASSWORD: PASSWORD, PYTHONDONTWRITEBYTECODE: "1"}, seeded = spawnSync("python3", [join(ROOT, "tests/seed_history.py"), join(work, "data")], {env, encoding: "utf8"});
   if (seeded.status) { console.error(seeded.stderr); process.exit(2); }
   if (linked) {                                              // the simulated systems; they say where Zoho Desk is
-    others = spawn("python3", [join(ROOT, "tests/seed_links.py"), data, "900"], {env, stdio: ["ignore", "pipe", "inherit"]});
+    others = spawn("python3", [join(ROOT, process.argv[2] === "--outage" ? "tests/seed_outage.py" : "tests/seed_links.py"), data, "900"], {env, stdio: ["ignore", "pipe", "inherit"]});
     await new Promise((ok, no) => { let text = ""; others.stdout.on("data", x => { text += x; if (!/^ready$/m.test(text)) return; for (const [, k, v] of text.matchAll(/^(NETMEDIC_\w+)=(.*)$/gm)) env[k] = v; ok(); }); others.on("exit", () => no(new Error("the simulated systems did not start"))); });
   }
   server = spawn("python3", ["-m", "netmedic", "web", "-p", String(port), "--data", join(work, "data")], {cwd: ROOT, env, stdio: ["ignore", "ignore", "inherit"]});
@@ -117,7 +118,7 @@ const ids = $$("[id]").map(e => e.id), twice = ids.filter((x, i) => ids.indexOf(
 /** Let something happen in the simulated systems. */
 const sim = async (...lines) => { const file = join(data, "sim-commands"); writeFileSync(file + ".new", lines.join("\n")); renameSync(file + ".new", file); for (let i = 0; existsSync(file); i++) { if (i > 80) throw new Error("the simulated systems do not answer"); await sleep(100); } };
 let jobs = [], worst = "";
-const links = linked && await import(process.argv[2] === "--look" ? "./browser_look.mjs" : "./browser_links.mjs"), TESTS = {
+const links = linked && await import({"--look": "./browser_look.mjs", "--outage": "./browser_outage.mjs"}[process.argv[2]] || "./browser_links.mjs"), TESTS = {
   async "a wrong password is refused, the right one opens Home"() {
     const p = await open({session: false});
     await p.fill("#password", "not the password"); await p.click("#login button");

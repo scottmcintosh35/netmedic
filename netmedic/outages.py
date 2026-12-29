@@ -405,6 +405,9 @@ class Outages:
         if c["end"] is None and root in failed and not port:          # its own test has failed: that is measured, whatever is behind it
             j["confirmed"] = True
             j["confidence"] = max(j["confidence"], 90)
+        elif c["end"] is None and o.get("confirmed") and o.get("suspect") == root and not j["confirmed"]:          # that it did not answer stays true, also when it is coming back
+            again = "%s itself answers again by now." % g.nodes[root]["name"]
+            j.update(confirmed=True, confidence=o["confidence"], reasons=[r for r in old.get("reasons", []) if r["text"] != again] + [{"for": None, "sure": True, "text": again}] * (self.answers(root, begin) is True))
         lost = (g.lost((root,)) if not port else frozenset()) | (failed - {root})
         where = {a["id"]: a for a in old.get("affected", [])}
         for k in lost:

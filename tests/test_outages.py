@@ -304,6 +304,18 @@ class Book(Net):
         self.assertEqual(x["course"][0]["kind"], "began")
         self.assertEqual([e["time"] for e in x["course"]], sorted(e["time"] for e in x["course"]))
         self.assertTrue(x["reasons"] and x["steps"])
+        self.assertEqual(x["address"], "192.0.2.%d" % self.d["a"], "the guided test needs it")
+
+    def test_what_was_confirmed_stays_confirmed_when_it_comes_back(self):
+        self.answer.clear()
+        self.run_for(1, self.down)
+        self.clock += 60
+        self.run_for(1, self.down)
+        x = self.one()["outage"]
+        self.assertEqual((x["confirmed"], self.one()["title"]), (True, "a does not answer"))
+        self.assertIn("a itself answers again by now.", [r["text"] for r in x["reasons"]])
+        self.run_for(5)
+        self.assertEqual((self.one()["state"], self.one()["title"], self.one()["outage"]["confirmed"]), ("recovered", "a does not answer", True))
 
     def test_who_may_only_read_sees_the_plain_facts(self):
         self.assertNotIn("outage", self.one(who=SAM))

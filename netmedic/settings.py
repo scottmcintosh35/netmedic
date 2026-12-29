@@ -24,7 +24,7 @@ GROUPS = [("general", "General"), ("diagnostics", "Diagnostics"), ("limits", "Th
 # What the history of changes can record: (key, label)
 CHANGES = [("address", "IP and hardware addresses"), ("name", "Names of devices"), ("port", "Which switch port a device uses"), ("vlan", "VLANs of ports"), ("wireless", "Which access point a device uses"), ("link", "Speed and duplex of ports, and ports turned on or off"), ("poe", "Power over Ethernet"),
            ("firmware", "Firmware versions"), ("model", "Manufacturer, model and serial number"), ("place", "Location and department"), ("inventory", "Other details of the inventory (GLPI and NetBox)"), ("dns", "Name lookup of saved services"), ("gateway", "Router and way to the internet"),
-           ("device", "Devices added or removed"), ("restart", "Restarts"), ("monitoring", "What is watched, and how"), ("connection", "Connections to other systems"), ("admin", "Other settings and accounts"), ("vm", "Virtual machines that move to another host"), ("backup", "State of backups"), ("storage", "State of storage")]
+           ("device", "Devices added or removed"), ("restart", "Restarts"), ("monitoring", "What is watched, and how"), ("connection", "Connections to other systems"), ("admin", "Other settings of NetMedic"), ("vm", "Virtual machines that move to another host"), ("backup", "State of backups"), ("storage", "State of storage")]
 # (group, key, kind, default, label, help, choices or (lowest, highest))
 SCHEMA = [
     ("general", "site_name", "line", "", "Name of this installation", "For example Main office. It is shown on the pages and in messages.", None),

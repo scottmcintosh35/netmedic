@@ -1,7 +1,7 @@
 """The addresses under /api/ of the connections to other systems, of switch ports and of traps. See endpoints.py for how they are called."""
 import re
 
-from . import about, desk, glpi_import, incidents, inventory, netbox
+from . import about, desk, glpi_import, incidents, inventory, linkhealth, netbox
 from . import ports as portpages
 from .connections import MISSING
 from .core import UserError
@@ -22,6 +22,9 @@ def _connections(c, rest):
     if c.method == "GET" and not rest:
         c.need("technical details")
         return {"now": c.now, "connections": [x.state() for x in links.all()], "may": allowed(c.who, "connections")}
+    if c.method == "GET" and rest == "/health":
+        c.need("technical details")
+        return {"now": c.now, "rows": linkhealth.view(links, c.now), "may": allowed(c.who, "connections")}
     c.need("connections")
     m = re.match(r"^/([a-z]+)(?:/([a-z]+)(?:/([0-9a-f]{8}))?)?$", rest)
     x = m and links.named(m.group(1))

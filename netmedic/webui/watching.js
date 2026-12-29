@@ -1,5 +1,5 @@
 // The settings of the monitoring: what is watched, how long it is kept, who gets a message, and planned maintenance.
-import {$, api, button, check, choose, confirmButton, errorLine, h, input, linkButton, redraw, say, size, statusIcon, table, when} from "/api.js";
+import {$, api, button, can, check, choose, confirmButton, errorLine, h, input, linkButton, redraw, say, size, statusIcon, table, when} from "/api.js";
 import {settingsForm} from "/settings.js";
 
 export async function monitoring(box) {
@@ -20,6 +20,15 @@ export async function monitoring(box) {
   }
   box.append(error, form, stored);
   await draw();
+}
+
+/** How failures are put together, who hears about them, and what the history of changes records. What belongs to it but is set elsewhere is named here too. */
+export async function outageSettings(box) {
+  const go = (href, title, text) => h("li", null, h("a", {href}, h("b", null, title)), h("br"), h("span", {class: "dim"}, text));
+  box.append(await settingsForm(["outages", "flapping", "escalation", "changes"]),
+    h("section", {class: "panel"}, h("h2", null, "Set elsewhere"), h("ul", {class: "plainlist"},
+      go("#/settings/monitoring", "When a part counts as failed, and when as working again", "How many tests in a row must fail or succeed."), go("#/settings/alerts", "How long a message waits, quiet hours and maintenance windows", "During maintenance nothing is told, and the time does not count as an outage."),
+      can("connections") && go("#/settings/connections", "Tickets that are created automatically", "In the connection to Zoho Desk. One outage gives one ticket."), go("#/dependencies", "What depends on what", "Look at it, and correct it where it is wrong."))));
 }
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];

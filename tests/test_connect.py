@@ -9,10 +9,11 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from netmedic import connections, devices, monitoring, settings  # noqa: E402
+from netmedic import connections, devices, linkhealth, monitoring, settings  # noqa: E402
 from netmedic.core import UserError  # noqa: E402
 
 TOKEN = "test-token-that-nobody-uses"
@@ -198,6 +199,77 @@ class Schedule(Installation):
         self.links.clean_up(settings.current(), time.time())
         self.assertEqual(self.links.db.one("SELECT count(*) AS n FROM link")["n"], 1)
         self.assertTrue(born)
+
+
+class Health(Installation):
+    """The Integration Health Center: what is said about each connection."""
+
+    def setUp(self):
+        super().setUp()
+        self.x = self.links.services["example"] = Example(self.links)
+        self.x.save({"on": True, "url": "http://127.0.0.1:1", "token": TOKEN})
+
+    def row(self):
+        return next(r for r in linkhealth.view(self.links, time.time()) if r["id"] == "example")
+
+    def put(self, *records):
+        self.links.db.write(("DELETE FROM remote WHERE service = 'example'", ()), *[("INSERT INTO remote VALUES ('example', 'host', ?, ?, ?, 1)", (ref, name, data)) for ref, name, data in records])
+
+    def test_what_a_round_has_brought(self):
+        r = self.row()
+        self.assertEqual((r["rounds"], r["access"], r["failures"], r["certificate"]["text"]), ([], "Not tested yet", 0, "Not encrypted"))
+        self.x.round = lambda now: self.put(("1", "a", "{}"), ("2", "b", "{}"))
+        self.x.run()
+        self.assertEqual([self.row()[k] for k in ("got", "changed", "access", "cause", "stale")], [2, 2, "Accepted", "", False])
+        self.x.round = lambda now: self.put(("1", "a", "{}"), ("3", "c", "{}"))
+        self.x.run()
+        self.assertEqual([self.row()[k] for k in ("got", "changed")], [2, 2], "one is gone, one is new")
+        self.x.run()
+        self.assertEqual((self.row()["changed"], len(self.row()["rounds"])), (0, 3))
+
+    def test_what_went_wrong_and_what_helps(self):
+        self.x.run()
+
+        def fail(e):
+            def go(now):
+                raise e
+            self.x.round = go
+            self.x.run()
+            return self.row()
+        for e, access, cause in ((connections.Refused("no", 401), "Not accepted", "The access is not accepted"), (connections.Refused("no", 403), "Not enough rights", "The access may not do enough"), (connections.Refused("slow down", 429, 30), "Not known now", "The other system asks to wait"),
+                                 (UserError("one.example.net: it did not answer in time"), "Not known now", "It answers too slowly"), (UserError("one.example.net: its name cannot be found"), "Not known now", "It cannot be reached"),
+                                 (UserError("one.example.net: its certificate has expired"), "Not known now", "The certificate is not accepted"), (connections.Refused("oh", 502), "Not known now", "The other system has an error of its own"), (KeyError("x"), "Not known now", "The last synchronization did not work")):
+            with self.subTest(e=repr(e)):
+                r = fail(e)
+                self.assertEqual((r["access"], r["cause"]), (access, cause))
+                self.assertTrue(r["advice"])
+        self.assertEqual(self.row()["failures"], 8)
+        self.assertNotIn(TOKEN, json.dumps(fail(UserError("the token %s is wrong" % TOKEN))))
+        self.links.db.write(("UPDATE service SET worked = 1", ()))
+        self.assertTrue(self.row()["stale"], "old data is marked")
+
+    def test_only_the_last_rounds_are_kept(self):
+        for _ in range(linkhealth.KEEP + 5):
+            self.x.run()
+        self.assertEqual(self.links.db.one("SELECT count(*) AS n FROM sync_round")["n"], linkhealth.KEEP)
+
+    def test_the_certificate(self):
+        self.x.set["url"] = "https://one.example.net"
+        for got, status in (({"end": time.time() + 90 * 86400, "issuer": "CA", "error": ""}, "healthy"), ({"end": time.time() + 86400, "issuer": "CA", "error": ""}, "attention"), ({"end": None, "issuer": "", "error": "its certificate has expired", "bad": True}, "problem")):
+            self.links.db.write(("DELETE FROM certificate", ()))
+            with mock.patch.object(linkhealth, "certificate", return_value=got) as ask:
+                self.x.run()
+                self.x.run()
+                self.assertEqual(self.row()["certificate"]["status"], status)
+                self.assertEqual(ask.call_count, 2 if got["error"] else 1, "a good one is not looked at every time")
+        self.links.db.write(("DELETE FROM certificate", ()))
+        with mock.patch.object(linkhealth, "certificate", side_effect=ValueError("broken")):
+            self.x.run()
+        self.assertEqual((self.row()["access"], self.row()["certificate"]["status"]), ("Accepted", "untested"), "the synchronization does not depend on it")
+
+    def test_an_address_that_nobody_answers_at(self):
+        got = linkhealth.certificate("https://127.0.0.1:1", "")
+        self.assertEqual((got["end"], got["bad"]), (None, False))
 
 
 class Talking(Installation):

@@ -126,6 +126,25 @@ def _trail(c, rest):
     return MISSING
 
 
+def _mailings(c, rest):
+    """Reports that are sent regularly."""
+    _here(c, "alerts")
+    c.store()
+    m, app = re.match(r"^/(\d{1,12})(/send)?$", rest), c.app
+    if c.method == "GET" and not rest:
+        return app.mailing.view(c.now)
+    if c.method == "POST" and m and m.group(2):
+        c.body()
+        app.mailing.now(int(m.group(1)), c.now)
+    elif c.method == "POST" and (m or not rest):
+        app.mailing.save(c.body(), c.now, int(m.group(1)) if m else None)
+    elif c.method == "DELETE" and m and not m.group(2):
+        app.mailing.remove(int(m.group(1)))
+    else:
+        return MISSING
+    return app.mailing.view(c.now)
+
+
 def _dependencies(c, rest):
     """What depends on what."""
     _here(c, "devices")
@@ -508,7 +527,7 @@ def _setup(c, rest):
     return c.app.wizard.view()
 
 
-ROUTES = {"incidents": _incidents, "outages": _outages, "trail": _trail, "dependencies": _dependencies, "notices": _notices, "warnings": _warnings, "devices": _devices, "calendar": _calendar, "sites": _sites, "backup": _backup, "system": _system, "setup": _setup, "access": _access, "me": _me}
+ROUTES = {"incidents": _incidents, "outages": _outages, "trail": _trail, "dependencies": _dependencies, "mailings": _mailings, "notices": _notices, "warnings": _warnings, "devices": _devices, "calendar": _calendar, "sites": _sites, "backup": _backup, "system": _system, "setup": _setup, "access": _access, "me": _me}
 ROUTES.update(linkroutes.ROUTES)
 ROUTES.update(lookroutes.ROUTES)
 

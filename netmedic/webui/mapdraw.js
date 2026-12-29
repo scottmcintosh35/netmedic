@@ -113,12 +113,12 @@ export function mapView(box, {chosen, moved, fold}) {
   }
 
   // --- selecting ------------------------------------------------------------------------------------------------------------------
-  let lit = null;
+  let lit = null, source = null;                   // what an incident touches, and what is probably behind it
   function light() {
     const near = new Set();
     if (picked && picked.node) for (const e of links.values()) if (e.l.from === picked.node || e.l.to === picked.node) { near.add(e.l.from); near.add(e.l.to); }
-    for (const [id, e] of nodes) { const on = !!picked && picked.node === id; e.g.classList.toggle("picked", on); e.g.classList.toggle("dim", !!lit && !lit.has(id)); e.g.setAttribute("aria-pressed", on); }
-    for (const e of links.values()) { const x = e.l; e.g.classList.toggle("picked", !!picked && (picked.link ? x.from === picked.link.from && x.to === picked.link.to : x.from === picked.node || x.to === picked.node)); e.g.classList.toggle("dim", !!lit && !(lit.has(x.from) && lit.has(x.to))); }
+    for (const [id, e] of nodes) { const on = !!picked && picked.node === id; e.g.classList.toggle("picked", on); e.g.classList.toggle("dim", !!lit && !lit.has(id)); e.g.classList.toggle("source", source === id); e.g.setAttribute("aria-pressed", on); }
+    for (const e of links.values()) { const x = e.l; e.g.classList.toggle("picked", !!picked && (picked.link ? x.from === picked.link.from && x.to === picked.link.to : x.from === picked.node || x.to === picked.node)); e.g.classList.toggle("dim", !!lit && !(lit.has(x.from) && lit.has(x.to))); e.g.classList.toggle("struck", !!source && lit.has(x.from) && lit.has(x.to)); }
     for (const e of groups.values()) for (const g of [e.g, e.top]) g.classList.toggle("dim", !!lit && !e.b.nodes.some(n => lit.has(n.id)));
   }
   function pick(what, quiet) { picked = what; light(); if (!quiet) chosen(what); }
@@ -219,6 +219,6 @@ export function mapView(box, {chosen, moved, fold}) {
     } finally { holder.remove(); }
   }
   place();
-  return {svg, draw, zoom, fit: fitAll, goTo, focus, asSvg, asPng, select: what => pick(what, true), highlight: set => { lit = set; stamp = {}; if (many()) { part = null; look(); } else light(); }, print: () => { complete(true); const b = bounds(plan), keep = [k, ox, oy]; svg.setAttribute("viewBox", `${b.x - 20} ${b.y - 20} ${b.w + 40} ${b.h + 40}`); k = 1; ox = oy = 0; place(); return () => { svg.removeAttribute("viewBox"); [k, ox, oy] = keep; complete(false); place(); }; },
+  return {svg, draw, zoom, fit: fitAll, goTo, focus, asSvg, asPng, select: what => pick(what, true), highlight: (set, from) => { lit = set; source = from || null; stamp = {}; if (many()) { part = null; look(); } else light(); }, print: () => { complete(true); const b = bounds(plan), keep = [k, ox, oy]; svg.setAttribute("viewBox", `${b.x - 20} ${b.y - 20} ${b.w + 40} ${b.h + 40}`); k = 1; ox = oy = 0; place(); return () => { svg.removeAttribute("viewBox"); [k, ox, oy] = keep; complete(false); place(); }; },
     end: () => { cancelAnimationFrame(due); removeEventListener("pointermove", move); removeEventListener("pointerup", lift); removeEventListener("pointercancel", lift); }};
 }

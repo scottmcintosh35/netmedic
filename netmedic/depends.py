@@ -369,7 +369,8 @@ def look(app, key, most=200):
     if key not in g.nodes:
         raise UserError("that is not on the map any more")
     lost = g.lost((key,))
-    ups = [dict(r, **{"about": brief(g, r["parent"]), "way_text": next(w[1] for w in WAYS if w[0] == r["way"]), "basis_text": BASIS[r["basis"]], "id": r["id"]}) for r in g.parents(key)]
+    notes = {r["id"]: r["note"] for r in entries(app, g)}
+    ups = [dict(r, **{"note": notes.get(r["id"], ""), "about": brief(g, r["parent"]), "way_text": next(w[1] for w in WAYS if w[0] == r["way"]), "basis_text": BASIS[r["basis"]], "id": r["id"]}) for r in g.parents(key)]
     offs = [dict(id=r["id"], about=brief(g, r["parent"]), way=r["way"], who=r["who"]) for r in entries(app, g) if r["off"] and r["child"] == key]
     return {"node": brief(g, key), "parents": ups, "off": offs, "single": [brief(g, k) for k in g.single(key)], "children": sorted((brief(g, k) for k in g.children(key)), key=lambda n: n["name"].lower())[:most],
             "lost": sorted((brief(g, k) for k in lost), key=lambda n: (n["kind"] not in ("business", "service"), n["name"].lower()))[:most], "lost_total": len(lost), "ways": WAYS, "needs": NEEDS, "time": g.time}
@@ -379,10 +380,11 @@ def listing(app, text="", page=0, size=50, by_hand=False):
     """The dependencies as a table."""
     g, rows, words = app.depends.now(), [], text.lower().split()[:8]
     if by_hand:
-        rows = [{"child": brief(g, r["child"]), "parent": brief(g, r["parent"]), "way": r["way"], "need": r["need"], "basis": "manual", "off": bool(r["off"]), "id": r["id"], "why": [r["note"]] if r["note"] else [], "who": r["who"], "time": r["time"]} for r in entries(app, g)]
+        rows = [{"child": brief(g, r["child"]), "parent": brief(g, r["parent"]), "way": r["way"], "need": r["need"], "basis": "manual", "off": bool(r["off"]), "id": r["id"], "note": r["note"], "why": [r["note"]] if r["note"] else [], "who": r["who"], "time": r["time"]} for r in entries(app, g)]
     else:
+        notes = {r["id"]: r["note"] for r in entries(app, g)}
         for k in g.nodes:
-            rows += [{"child": brief(g, k), "parent": brief(g, r["parent"]), "way": r["way"], "need": r["need"], "basis": r["basis"], "off": False, "id": r["id"], "why": r["why"]} for r in g.parents(k)]
+            rows += [{"child": brief(g, k), "parent": brief(g, r["parent"]), "way": r["way"], "need": r["need"], "basis": r["basis"], "off": False, "id": r["id"], "why": r["why"], "note": notes.get(r["id"], "")} for r in g.parents(k)]
     if words:
         rows = [r for r in rows if all(w in " ".join((r["child"]["name"], r["parent"]["name"], r["child"]["location"], r["child"]["department"])).lower() for w in words)]
     rows.sort(key=lambda r: (r["child"]["name"].lower(), r["parent"]["name"].lower()))

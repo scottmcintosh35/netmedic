@@ -1,5 +1,5 @@
 // Settings > Connections: other systems, how NetMedic signs in there, and what it may do. A stored password never comes back to this page.
-import {ago, api, button, check, choose, confirmButton, errorLine, h, input, linkButton, loading, plural, say, state, statusIcon, table, when} from "/api.js";
+import {ago, api, button, check, choose, confirmButton, duration, errorLine, h, input, linkButton, loading, plural, say, state, statusIcon, table, when} from "/api.js";
 import {preferences} from "/frame.js";
 import {icon} from "/icons.js";
 
@@ -89,9 +89,30 @@ export async function connections(box, query) {
   try { await (here ? one(body, here) : overview(body)); } catch (e) { if (e.status !== 401) { error.textContent = e.message; body.replaceChildren(); } }
 }
 async function overview(box) {
-  const d = await api("/api/connections"), known = Object.fromEntries(d.connections.map(x => [x.id, x]));
+  const d = await api("/api/connections/health"), known = Object.fromEntries(d.rows.map(x => [x.id, x])), used = d.rows.filter(x => x.on && x.syncs);
   box.replaceChildren(h("p", null, "Everything here is optional and turned off until you set it up. NetMedic only reads from other systems until you allow it to write as well."),
+    used.length ? h("section", {class: "panel", id: "linkhealth"}, h("h2", null, "Integration Health Center"), h("p", {class: "dim"}, "How each connection works right now, and what helps if it does not."), h("div", {class: "stack"}, used.map(x => healthOf(x, d, () => overview(box))))) : null,
     h("ul", {class: "linkcards"}, Object.entries(PARTS).filter(([id]) => known[id]).map(([id, [name, pic, text]]) => h("li", {class: "panel"}, h("div", {class: "row nowrap start"}, icon(pic, 26), h("div", {class: "stack tight grow"}, h("h2", null, name), h("p", {class: "dim"}, text), stateLine(known[id], d.now), h("div", {class: "row"}, linkButton(known[id].on ? "Settings" : "Set up", "settings", "#/settings/connections?show=" + id, {"aria-label": `${known[id].on ? "Settings" : "Set up"}: ${name}`}))))))));
+}
+/** One connection in the Integration Health Center. */
+function healthOf(x, d, again) {
+  const error = errorLine(), out = h("div"), n = v => v === null || v === undefined ? "–" : String(v), certificate = x.certificate;
+  const facts = [["Last successful synchronization", x.worked ? when(x.worked) : "Never"], ["Next one", x.busy ? "Running now" : x.next ? when(x.next) : "Soon"], ["It took", x.seconds === null || x.seconds === undefined ? "–" : duration(Math.max(1, x.seconds))],
+    ["Records read", n(x.got)], ["Changed by it", n(x.changed)], ["Access", h("span", null, x.access, h("span", {class: "dim small"}, x.writes ? " (reads and writes)" : " (reads only)"))],
+    ["Certificate", certificate ? h("span", {class: "row nowrap"}, statusIcon(certificate.status, 18), h("span", null, certificate.text, certificate.end && h("span", {class: "dim small"}, h("br"), "until " + when(certificate.end) + (certificate.issuer ? ", from " + certificate.issuer : "")))) : "–"], ["Failures in a row", n(x.failures)]];
+  const test = x.testable && button("Test Connection", "pulse", async ev => {
+    const b = ev.currentTarget; b.disabled = true; error.textContent = ""; out.replaceChildren(h("p", {class: "row", role: "status"}, statusIcon("running", 18), "Trying…"));
+    try { out.replaceChildren(stepList((await api(`/api/connections/${x.id}/test`, {body: {}})).steps)); } catch (e) { out.replaceChildren(); error.textContent = e.message; }
+    b.disabled = false;
+  }), sync = button("Synchronize Now", "again", async ev => {
+    const b = ev.currentTarget; b.disabled = true; error.textContent = "";
+    try { await api(`/api/connections/${x.id}/now`, {body: {}}); say("Asked for new data"); await new Promise(ok => { setTimeout(ok, 1500); }); if (b.isConnected) await again(); } catch (e) { error.textContent = e.message; b.disabled = false; }
+  });
+  return h("article", {class: "linkhealth stack", "data-link": x.id, "aria-label": x.title}, h("div", {class: "row spread"}, h("h3", null, x.title), h("span", {class: "row"}, x.stale && h("span", {class: "badge attention"}, "Out of date"), stateLine(x, d.now))),
+    x.cause ? h("div", {class: "notebox attention"}, h("p", null, h("b", null, x.cause + ". "), x.error), h("ul", null, x.advice.map(a => h("li", null, a)))) : x.advice.length ? h("p", null, x.advice.join(" ")) : null,
+    h("dl", {class: "facts"}, facts.map(([k, v]) => h("div", null, h("dt", null, k), h("dd", null, v)))),
+    d.may ? h("div", {class: "row"}, sync, test) : null, error, out,
+    x.rounds.length ? h("details", null, h("summary", null, "The last synchronizations"), table(["When", {text: "Took", num: true}, {text: "Records", num: true}, {text: "Changed", num: true}, "Result"], x.rounds.map(r => [when(r.time), duration(Math.max(1, r.seconds)), n(r.got), n(r.changed), r.error ? h("span", {class: "error"}, r.error) : "It worked"]))) : null);
 }
 async function one(box, name) {
   let d = await api("/api/connections/" + name);

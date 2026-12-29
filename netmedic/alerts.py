@@ -226,7 +226,7 @@ def _context(verify):
     return ctx
 
 
-def send_email(c, title, body, report=None):
+def send_email(c, title, body, report=None, files=()):
     """report: (file name, html) of an attached page."""
     m = EmailMessage()
     m["Subject"], m["From"], m["To"] = re.sub(r"\s+", " ", title)[:200], c["sender"], ", ".join(c["to"])
@@ -234,6 +234,8 @@ def send_email(c, title, body, report=None):
     m.set_content(body)
     if report:
         m.add_attachment(report[1].encode(), maintype="text", subtype="html", filename=report[0])
+    for name, kind, text in files:
+        m.add_attachment(text.encode(), maintype=kind.split("/")[0], subtype=kind.split("/")[1], filename=name)
     name = socket.gethostname() or "netmedic"
     if c["security"] == "tls":
         server = smtplib.SMTP_SSL(c["host"], c["port"], local_hostname=name, timeout=TIMEOUT, context=_context(c["verify"]))
@@ -555,7 +557,7 @@ class Alerts:
             d = json.loads(text)
             body = ("This message is late, because it could not be sent earlier.\n\n" if late else "") + d["body"]
             if channel == "email":
-                send_email(dict(c, to=d["to"]) if d.get("to") else c, title, body, d.get("report"))
+                send_email(dict(c, to=d["to"]) if d.get("to") else c, title, body, d.get("report"), d.get("files") or ())
             else:
                 send_webhook(c, title, body, d["facts"], socket.gethostname())
             return None

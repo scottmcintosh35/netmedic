@@ -276,6 +276,19 @@ class Widgets(Look):
         self.assertEqual(self.ask("incidents", bea, filter={"site": 2})["data"]["shape"], "off")
         self.assertNotIn(ADDRESS, json.dumps([self.ask(k["id"], stan) for k in widgets.KINDS.values()]))
 
+    def test_outages_and_changes(self):
+        self.add("Stan")
+        self.add("Bea", "administrator", sites=[1])
+        stan, bea = self.enter("Stan"), self.enter("Bea")
+        for kind in ("causes", "reaction", "trail"):
+            self.assertEqual(self.ask(kind, stan)["data"]["shape"], "off", kind)
+            self.assertNotEqual(self.ask(kind)["data"]["shape"], "failed", kind)
+        self.assertEqual(self.ask("trail", bea)["data"]["shape"], "off", "the changes are those of this installation")
+        d = self.ask("causes")["data"]
+        self.assertEqual((d["count"], len(d["rows"])), (3, 3))
+        self.assertEqual([r["link"] for r in self.ask("causes", bea)["data"]["rows"]], ["#/incidents/2"])
+        self.assertEqual([r["link"] for r in self.ask("causes", filter={"site": 1})["data"]["rows"]], ["#/incidents/2"])
+
     def test_filters(self):
         rows = lambda **f: sorted(r.get("link") for r in self.ask("incidents", filter=f)["data"]["rows"])
         self.assertEqual((len(rows()), rows(site=1), rows(department="Support")), (3, ["#/incidents/2"], ["#/incidents/4"]))
