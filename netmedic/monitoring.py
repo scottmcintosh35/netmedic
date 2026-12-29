@@ -137,6 +137,7 @@ class Monitor:
         self.beat, self.tested, self.told = None, None, 0.0       # when the loop last went round, and when a test last ended
         self.on, self.alerts, self.early = False, Alerts(data), Early(self)          # on: the network of this installation is watched
         self.mind = None                                   # finds out what belongs together, see outages.py; set by the program around it
+        self.trail = None                                  # writes down what has changed, see trail.py; set there as well
         self.awaited = frozenset                           # gives the numbers of imported devices that a scan may still find; set by the connections
         self.devices, self.sites = devices.Devices(self), Sites(self)
         self.open_store()
@@ -344,6 +345,8 @@ class Monitor:
             s, mono = settings.current(), time.monotonic()
             if t.kind == "gateway" and r["ip"] and (r["ms"] is not None or r["ip"] != t.ip):
                 t.pinged = r["ip"] if r["ms"] is not None else None        # another router may be one that ignores ping
+            if self.trail and t.kind in ("gateway", "service") and r["ip"] and r["ip"] != t.ip:
+                self.trail.safely(self.trail.tested, t, r, now)
             t.last, t.time, t.ip = r, now, r["ip"] or t.ip
             if t.kind == "device":
                 self.devices.noticed(t, r, now, s)

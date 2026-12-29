@@ -42,6 +42,7 @@ from .outages import Outages
 from .permissions import MAIN, allowed
 from .profile import Recorder
 from .privacy import HIDDEN, display_target, safe_text, safe_values
+from .trail import Trail
 from .wizard import Wizard
 
 SCRIPTS = ["terminal", "app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "reporting", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "glpiimport", "importpreview", "columns", "importer", "tickets", "termview", "termlink", "termpanes", "termguide", "termready", "termssh", "pdf", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "known", "techhome", "statusview", "statuspage", "status", "map", "mapdraw", "mapmany", "mapside", "maplayout"]
@@ -357,9 +358,10 @@ class App:
         self.links.ports.told, self.monitor.alerts.letterhead = Recorder(self.look), self.letterhead
         self.depends = Depends(self)
         self.monitor.mind = Outages(self)
+        self.monitor.trail = self.links.trail = self.trail = Trail(self)
         self.terminal = terminal.Terminal(self)
         self.backups = Backups(self)
-        self.monitor.chores += [self.backups.tick, self.signin.look_again, lambda s, now: self.log.clean(self.access.rules["log_days"], now), self.links.tick, self.depends.tick]
+        self.monitor.chores += [self.backups.tick, self.signin.look_again, lambda s, now: self.log.clean(self.access.rules["log_days"], now), self.links.tick, self.depends.tick, self.trail.tick]
 
     def _load_runs(self):
         for d in self.history.load():
@@ -378,6 +380,8 @@ class App:
         self._load_runs()
         self.compared, self.monitor.cleaned = (None, 0.0, None), 0.0
         self.look.shelf.clear()
+        self.depends.dirty()
+        self.trail.settings = dict(settings.current())
         self.links.reload()
         self.monitor.refresh()
 
@@ -757,6 +761,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         change = who and self.command in ("POST", "DELETE") and accesslog.change_of(self.command, urlsplit(self.path).path, self.sent)
         if change:
             self.note(who, *change)
+        if who and self.command in ("POST", "DELETE") and not self.path.startswith(ONLY_ASKS):
+            self.app.trail.safely(self.app.trail.done, who, self.command, urlsplit(self.path).path, change)
 
     def _head(self, code, kind, length=None, extra=()):
         if self.actor and self.command not in ("GET", "HEAD") and not self.path.startswith(ONLY_ASKS):

@@ -468,6 +468,7 @@ class Ports(Service):
         soon = x.time is not None and not again and seconds < LEAST          # then the next reading measures from the one before
         old = db.one("SELECT * FROM agent WHERE device = ?", device)
         state = json.loads(old["state"] or "{}")
+        earlier = json.loads(old["state"] or "{}")
         if not again and x.time is None and state.get("read") and who["uptime"] is not None and old["worked"]:
             again = who["uptime"] + 60 < now - state["read"] and who["uptime"] + 60 < (state["who"].get("uptime") or 0) + now - state["read"]          # it started again while NetMedic was away
         full = full or not x.names or again or now - x.full >= FULL or now < x.full or set(rows) - set(x.names)
@@ -495,13 +496,14 @@ class Ports(Service):
             if p["name"] not in known:
                 key = db.write(("INSERT INTO nic (device, name, ifindex, seen) VALUES (?, ?, ?, ?)", (device, p["name"], i, now)))
                 known[p["name"]] = db.one("SELECT * FROM nic WHERE id = ?", key)
-        judged, changed = [], False
+        judged, changed, history = [], False, []
         for i, c in rows.items():
             p = x.names.get(i)
             r = p and known.get(p["name"])
             if not r:
                 continue
             st, up = json.loads(r["state"] or "{}"), c["oper"] == 1
+            history.append((r, dict(st), st))
             prev = x.last.get(i) if not again else None
             before = st.get("oper")
             if full:
@@ -547,6 +549,11 @@ class Ports(Service):
         steps += [("INSERT INTO nic_event (device, nic, time, kind, text) VALUES (?, ?, ?, ?, ?)", (device, nic, now, kind, text)) for nic, kind, text in events]
         steps.append(("UPDATE agent SET tried = ?, worked = ?, error = NULL, kind = NULL, fails = 0, up = ?, state = ? WHERE device = ?", (now, now, who["uptime"], json.dumps(state), device)))
         db.write(*steps)
+        if self.links.trail:
+            trail = self.links.trail
+            trail.safely(trail.switch, device, earlier, state, history, now)
+            if again:
+                trail.safely(trail.restarted, device, now, now - who["uptime"] if who["uptime"] is not None else None)
         if not soon:
             x.last, x.time, x.ticks = rows, mono, who["ticks"]
         if full or changed:

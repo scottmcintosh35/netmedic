@@ -374,6 +374,8 @@ class Service:
         try:
             info = self.round(now) or {}
             self.links.db.write(("INSERT OR REPLACE INTO service (name, tried, worked, error, fails, next, info) VALUES (?, ?, ?, NULL, 0, ?, ?)", (self.name, now, time.time(), now + self.every(), json.dumps(info))))
+            if self.links.trail:
+                self.links.trail.safely(self.links.trail.read, self.name, now, info)
         except UserError as e:
             self.failed(e, now)
         except Exception as e:
@@ -412,7 +414,7 @@ class Connections:
     def __init__(self, monitor, data, log=None):
         self.monitor, self.data, self.log, self._db, self.lock, self.pool, self.cleaned = monitor, data, log, None, threading.RLock(), None, 0.0
         self.services, self.parts = {}, []                 # parts: what else has a tick(settings, now)
-        self.ports = self.traps = None
+        self.ports = self.traps = self.trail = None        # trail: writes down what has changed, see trail.py; set by web.py
         self.notes = None                                  # tells if somebody has written a note about a device; set by web.py
         self._awaited = (0.0, frozenset())
 
