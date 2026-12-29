@@ -83,33 +83,43 @@ class Graph:
                         after.append(b)
             start = after
 
+    def _starve(self, bad, power):
+        """Add to bad what needs something of it, for power or for everything else. Was there anything?"""
+        new = set()
+        for child, rows in self.needs.items():
+            if child not in bad and child not in new:
+                groups = {}
+                for r in rows:
+                    if (r["way"] == "power") != power:
+                        continue
+                    if r["need"] == "one":
+                        groups.setdefault(r["way"], []).append(r["parent"])
+                    elif r["parent"] in bad or r["parent"] in new:
+                        new.add(child)
+                        break
+                else:
+                    if any(all(p in bad or p in new for p in ps) for ps in groups.values()):
+                        new.add(child)
+        bad |= new
+        return bool(new)
+
     def lost(self, failed, cut=()):
         """Everything that stops when these fail, without the failed ones. cut: numbers of ports without a link."""
         key = (frozenset(failed), frozenset(cut))
         if key not in self._lost:
             if len(self._lost) > 3000:
                 self._lost = {}
-            bad, reach = {k for k in failed if k in self.nodes}, {}
-            first = set(bad)
+            first = {k for k in failed if k in self.nodes}
+            bad = set(first)
+            while self._starve(bad, True):                 # first those without power: a UPS that only cannot be reached any more still feeds what hangs on it
+                pass
             while True:
                 reach = {}
                 self._walk([r for r in self.roots if r not in bad], bad, key[1], reach)
                 new = {k for k in self.level if k not in reach and k not in self.roots and k not in bad}
-                for child, rows in self.needs.items():
-                    if child not in bad and child not in new:
-                        groups = {}
-                        for r in rows:
-                            if r["need"] == "one":
-                                groups.setdefault(r["way"], []).append(r["parent"])
-                            elif r["parent"] in bad or r["parent"] in new:
-                                new.add(child)
-                                break
-                        else:
-                            if any(all(p in bad or p in new for p in ps) for ps in groups.values()):
-                                new.add(child)
-                if not new:
-                    break
                 bad |= new
+                if not self._starve(bad, False) and not new:
+                    break
             self._lost[key] = frozenset(bad - first)
         return self._lost[key]
 
@@ -153,17 +163,32 @@ class Graph:
                     rows.append(r["parent"])
         return found
 
-    def circle(self, child, parent):
-        """Would it be a circle if child needed parent? Only what has a direction counts; the network is looked at in check()."""
-        seen, rows = {parent}, [parent]
+    def feeders(self, key, network=False):
+        """What it needs in order to run, such as its UPS and what feeds that, nearest first. network: what was entered as its way instead."""
+        seen, rows = {key}, [key]
         for k in rows:
-            if k == child:
-                return True
             for r in self.needs.get(k, ()):
-                if r["parent"] not in seen:
+                if (r["way"] == "network") == network and r["parent"] not in seen:
                     seen.add(r["parent"])
                     rows.append(r["parent"])
-        return False
+        return rows[1:]
+
+    def circle(self, child, parent, way="network"):
+        """Would it be a circle if child needed parent in this way? A switch may get its power from a UPS that is reached
+        through this switch: to run and to be reached are two things, and only a circle within one of them is a mistake."""
+        if child == parent or child in self.feeders(parent, way == "network"):
+            return True
+        if way != "network" or parent not in self.level or parent in self.roots:
+            return False
+        reach = {}                                         # is the parent only reached through the child?
+        self._walk([r for r in self.roots if r != child], {child}, set(), reach)
+        return parent not in reach
+
+    def fed(self, a, b):
+        """Two parts that need each other: (the one that keeps the other running, the one through which that is reached), or None."""
+        if b not in self.lost((a,)) or a not in self.lost((b,)):
+            return None
+        return (a, b) if a in self.feeders(b) else (b, a) if b in self.feeders(a) else None
 
 
 # --- from the map to the graph --------------------------------------------------------------------------------------
@@ -337,10 +362,10 @@ def save(app, who, body, now, key=None):
     if key is None and db.one("SELECT count(*) AS n FROM dependency")["n"] >= MOST:
         raise UserError("there can be at most %d entries" % MOST)
     if not r["off"]:
-        if g.circle(child, parent) or parent in g.lost((child,)):
+        if g.circle(child, parent, way):
             raise UserError("That would be a circle: %s already depends on %s. If that is wrong, turn it off first." % (g.nodes[parent]["name"], g.nodes[child]["name"]))
         h, before = build(app, now, r), g.lost(())
-        if h.lost(()) - before or any(h.circle(k, x["parent"]) for k in (child,) for x in h.needs.get(k, ()) if x["parent"] != k):
+        if h.lost(()) - before or any(child in h.feeders(x["parent"], x["way"] == "network") for x in h.needs.get(child, ())):
             raise UserError("That would be a circle, or it would leave %s without any way." % g.nodes[child]["name"])
     steps = [("DELETE FROM dependency WHERE id = ? OR child = ? AND parent = ? AND way = ?", (key or 0, child, parent, way)), ("INSERT INTO dependency (%s) VALUES (%s)" % (", ".join(r), ", ".join("?" * len(r))), list(r.values()))]
     new = db.write(*steps)

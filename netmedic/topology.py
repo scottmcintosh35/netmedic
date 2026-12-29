@@ -96,9 +96,10 @@ def _settle(e):
 
 def _measured(r, rows, found, extra):
     """What the switches that are read with SNMP say about their neighbours."""
-    ports, db = r.links.ports, r.links.db
-    if not ports or not ports.on or not r.links.used():
+    ports = r.links.ports
+    if not ports or not ports.on or not r.links.used():    # asking for the database would make the file
         return
+    db = r.links.db
     by_mac = {d["mac"]: d["id"] for d in rows if d.get("mac")}
     by_ip = {}
     for d in rows:

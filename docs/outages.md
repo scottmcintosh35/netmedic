@@ -39,7 +39,8 @@ Administrators (permission *Edit the network map*) can add a dependency, change 
 
 * **How**: network, power, host, service and so on. A UPS and a switch can both be entered for the same device.
 * **If there are several**: *all* means that it stops when this one fails. *One of several is enough* is for redundant ways.
-* A circle is refused, with the way that would close it.
+* A circle is refused. A UPS that is reached through the switch it feeds is none: to have power and to be reached are two things.
+* If such a UPS and its switch are both silent, NetMedic looks at what else the UPS feeds. Only if that is silent too does it suspect the UPS, and it says why it cannot be certain.
 * The page of a single part shows what it depends on, what would stop with it, and its single points of failure.
 
 ## The page Outages

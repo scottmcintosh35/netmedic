@@ -2,12 +2,13 @@
 """What depends on what: ways through the network, second ways, entries by hand, and no circles."""
 import os
 import sys
+import tempfile
 import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from netmedic import depends  # noqa: E402
+from netmedic import depends, web  # noqa: E402
 from netmedic.core import UserError  # noqa: E402
 from test_map import ADMIN, Map  # noqa: E402
 
@@ -66,8 +67,17 @@ class Ways(unittest.TestCase):
         g = graph("sw:switch u1:ups u2:ups srv:server app:service", "sw-srv sw-u1 sw-u2", [("srv", "u1", "power", "manual", [], "one"), ("srv", "u2", "power", "manual", [], "one"), ("app", "srv", "service", "manual", [])])
         self.assertEqual((g.lost(("u1",)), g.lost(("u1", "u2"))), (set(), {"srv", "app"}))
         self.assertEqual(g.lost(("srv",)), {"app"})
-        self.assertTrue(g.circle("srv", "app"))
-        self.assertFalse(g.circle("app", "u1"))
+        self.assertTrue(g.circle("srv", "app", "service"))
+        self.assertFalse(g.circle("app", "u1", "service"))
+
+    def test_a_ups_that_is_reached_through_its_switch(self):
+        g = graph("fw:firewall sw:switch b:switch ups:ups pdu:ups", "fw-sw fw-b sw-ups")
+        self.assertFalse(g.circle("sw", "ups", "power"))
+        self.assertTrue(g.circle("sw", "ups", "network"))
+        g = graph("fw:firewall sw:switch b:switch ups:ups", "fw-sw fw-b sw-ups", [("sw", "ups", "power", "manual", []), ("b", "ups", "power", "manual", [])])
+        self.assertTrue(g.circle("ups", "sw", "power"))
+        self.assertEqual((g.lost(("ups",)), g.lost(("sw",))), ({"sw", "b"}, {"ups"}))
+        self.assertEqual((g.fed("sw", "ups"), g.fed("ups", "sw"), g.fed("ups", "b")), (("ups", "sw"), ("ups", "sw"), None))
 
     def test_the_weakest_basis(self):
         g = depends.Graph()
@@ -130,7 +140,7 @@ class FromTheMap(Map):
         d = depends.look(self.app, self.d(self.core))
         self.assertEqual([(p["about"]["name"], p["way"], p["basis"], p["id"]) for p in d["parents"] if p["way"] == "power"], [("UPS", "power", "manual", n)])
         self.assertRaises(UserError, self.enter, self.d(ups), self.d(self.core), way="power")
-        self.assertRaises(UserError, self.enter, self.d(ups), self.d(self.pc), way="service")
+        self.assertRaises(UserError, self.enter, self.d(ups), self.d(self.core), way="service")
         self.assertRaises(UserError, self.enter, self.d(ups), self.d(ups))
         self.assertRaises(UserError, self.enter, self.d(ups), "device:99999")
         depends.remove(self.app, n, self.now)
@@ -152,6 +162,18 @@ class FromTheMap(Map):
         g = self.app.depends.now()
         self.assertNotIn(self.d(self.pc), g.lost((self.d(self.core),)))
         self.assertIn(self.d(self.pc), g.lost((self.d(self.core), self.d(two))))
+
+    def test_a_ups_that_is_reached_through_its_switch(self):
+        self.enter(self.d(self.core), "here")
+        self.enter(self.d(self.core), self.d(self.pc), way="power")
+        self.assertRaises(UserError, self.enter, self.d(self.pc), self.d(self.core), way="power")
+
+    def test_the_map_makes_no_file_of_the_connections(self):
+        app = web.App("a long password", tempfile.mkdtemp(dir=self.app.data))
+        self.addCleanup(app.look.close)
+        self.addCleanup(app.links.stop)
+        app.depends.now()
+        self.assertFalse(app.links.used())
 
     def test_a_circle_in_the_network(self):
         self.enter(self.d(self.core), "here")

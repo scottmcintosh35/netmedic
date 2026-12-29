@@ -202,6 +202,13 @@ class Watched(Net):
         self.assertEqual([m[1] for m in self.mails()], ["NetMedic: a does not answer"])
         self.assertEqual({r["cause"] for r in self.m.store.all("SELECT cause FROM incident")}, {None, self.key("a")})
 
+    def test_a_device_behind_it_is_noticed_first(self):
+        self.run_for(5)
+        self.run_for(1, ("pc1",))
+        self.run_for(8, ("a", "pc1", "pc2"))
+        self.assertEqual({c["root_name"] for c in self.cases()}, {"a"})
+        self.assertIn("NetMedic: a does not answer", [m[1] for m in self.mails()])
+
     def test_a_restart_sends_nothing_twice(self):
         self.run_for(5)
         self.run_for(6, ("a", "pc1", "pc2"))
@@ -232,6 +239,41 @@ class Second(Net):
         self.run_for(6, ("core", "b", "a", "pc1"))
         self.assertEqual({c["name"] for c in self.cases()}, {"core", "b"})
         self.assertEqual({p["name"] for p in self.m.store.parts(self.cases()[1]["cid"])}, {"b", "a", "pc1"})
+
+
+class Power(Net):
+    """pc5 is a UPS behind switch a, and feeds a and b."""
+    watch = ("a", "b", "pc5", "pc1")
+
+    def graph(self, kinds):
+        g = super().graph(kinds)
+        for sw in "ab":
+            g.need(self.key(sw), self.key("pc5"), "power", "manual", [])
+        return g
+
+    def test_only_its_switch_has_failed(self):
+        self.run_for(5)
+        self.run_for(8, ("a", "pc5", "pc1"))
+        c, = self.cases()
+        self.assertEqual((c["root_name"], c["confirmed"]), ("a", 1))
+
+    def test_the_ups_has_failed(self):
+        self.run_for(5)
+        self.run_for(8, ("a", "b", "pc5", "pc1"))
+        c, = self.cases()
+        self.assertEqual((c["root_name"], c["confirmed"]), ("pc5", 0))
+        self.assertIn("is reached through a", c["data"])
+        self.assertEqual(len(self.mails()), 1)
+        self.run_for(20)
+        self.assertEqual(self.cases(), [])
+
+    def test_it_becomes_clear_later(self):
+        self.run_for(5)
+        self.run_for(3, ("a", "pc5", "pc1"))
+        self.run_for(8, ("a", "b", "pc5", "pc1"))
+        self.assertEqual({c["root_name"] for c in self.cases()}, {"pc5"})
+        self.run_for(20, ("b",))                           # power is back, and one switch is not
+        self.assertEqual([c["root_name"] for c in self.cases()], ["b"])
 
 
 class Unstable(Net):

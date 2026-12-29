@@ -70,6 +70,22 @@ class Outages:
     def target(self, node):
         return self.monitor.targets.get(node) or (self.monitor.targets.get("gateway") if self.graph and self.node(self.graph, "gateway") == node else None)
 
+    def feeds(self, g, p, q):
+        """p keeps q running, and p is only reached through q, such as a UPS and its switch. Both are silent: is it p that has failed?
+        Only what else hangs on p can tell: something of it has failed, and nothing of it answers."""
+        since = max([t.down["start"] for t in (self.target(p), self.target(q)) if t and t.down] or [time.time() - 600])
+        seen = {self.answers(k, since) for k in g.lost((p,)) - g.lost((q,)) - {p, q}}
+        return False in seen and True not in seen
+
+    def ways(self, g, node):
+        """What alone can take this part down, the nearest first. Of two parts that need each other, only one can be the cause of the other."""
+        out = []
+        for up in g.single(node):
+            two = g.fed(up, node)
+            if not two or self.feeds(g, *two) == (two[0] == up):
+                out.append(up)
+        return out
+
     def above(self, t, keys, s):
         """The watched parts that t depends on, the nearest first. keys: those that the monitoring knows by itself."""
         g = self.graph
@@ -79,7 +95,7 @@ class Outages:
         node, out = self.node(g, start), [k for k in keys if k.startswith("port:")]
         if not node:
             return keys
-        for up in g.single(node):
+        for up in self.ways(g, node):
             x = self.target(up)
             if x and x is not t and x.key not in out and SURE[g.edge_basis(node, up) or "unknown"] >= s["outage_confidence"]:
                 out.append(x.key)
@@ -111,7 +127,7 @@ class Outages:
         """The part that stands for this incident: the one that failed first of those that are still down. None: it is this one."""
         if not i.get("cid") or i["kind"] != "down":
             return None
-        rows = [x for x in self.monitor.targets.values() if x.down and x.down.get("cid") == i["cid"]]
+        rows = [x for x in self.monitor.targets.values() if x.down and x.down.get("cid") == i["cid"] and (x is t or not x.down.get("cause"))]          # what waits for another part stands for nobody, or both would wait for each other
         first = min(rows, key=lambda x: (x.down["start"], x.down["id"])) if rows else t
         return first if first is not t else None
 
@@ -130,7 +146,7 @@ class Outages:
         if not g:
             return time.monotonic() - self.begun < 120
         node = self.node(g, t.key)
-        near = [c for c in (g.single(node) if node else ()) if c in g.nodes and not self.target(c)][:1]
+        near = [c for c in (self.ways(g, node) if node else ()) if c in g.nodes and not self.target(c)][:1]
         for c in near:
             lost = g.lost((c,))
             if any(x.misses and not x.down and self.node(g, x.key) in lost for x in self.monitor.targets.values()):
@@ -264,7 +280,7 @@ class Outages:
                 free.append((t, i, node))
         by = {}
         for t, i, node in free:
-            for n, c in enumerate(g.single(node)):
+            for n, c in enumerate(self.ways(g, node)):
                 if c in ("here", "internet") or self.target(c):
                     continue                               # what is watched has its say already
                 by.setdefault(c, []).append((t, i, node))
@@ -366,7 +382,9 @@ class Outages:
             if c["cause"] == c["root"] or t and self.graph and self.node(self.graph, c["root"]) == c["cause"]:
                 since = ended if t and not t.down and not t.misses else None
             else:
-                tried = self.tried.get(c["cause"])
+                tried, x = self.tried.get(c["cause"]), self.target(c["cause"])
+                if x:                                      # it is watched, but was not the first that failed
+                    tried = (now, not x.down and not x.misses, store.one("SELECT max(end) AS t FROM incident WHERE cid = ? AND target = ?", c["id"], x.id)["t"])
                 since = tried[2] if tried and tried[1] and now - tried[0] < 600 else None
             left = [x for x in left if not x.goods]        # it is just coming back
             if since and now - since >= s["outage_grace"] * 60 and left:
@@ -398,6 +416,8 @@ class Outages:
         failed = {n for n in (self.node(g, "device:" + p["key"].split(":")[1] if p["part"] == "port" else p["key"]) for p in parts) if n}
         root = o.get("suspect") if o.get("suspect") in g.nodes and o.get("suspect") != self.node(g, c["root"]) else self.node(g, c["root"])
         port = c["part"] == "port"
+        if root and c["end"] is None and not port:         # by now it can be clear that not the switch has failed, but its UPS
+            root = next((k for k in self.ways(g, root) if k in failed and g.fed(k, root)), root)
         if not root:                                       # such as the name lookup: it is on no map
             self.note(c["id"], now, updated=now, total=max(len(parts), o.get("total") or 0), confirmed=1, confidence=90, suspect=c["root"], root_name=c["name"], root_kind="service", **({} if o.get("severity_by") else {"severity": "high"}))
             return
@@ -405,6 +425,9 @@ class Outages:
         if c["end"] is None and root in failed and not port:          # its own test has failed: that is measured, whatever is behind it
             j["confirmed"] = True
             j["confidence"] = max(j["confidence"], 90)
+            through = next((k for k in g.single(root) if k in failed and (g.fed(root, k) or ("",))[0] == root), None)
+            if through:
+                j.update(confirmed=False, confidence=min(j["confidence"], 80), reasons=j["reasons"] + [{"for": None, "sure": True, "text": "%s is reached through %s, which does not answer either. So its silence alone does not prove that it has failed." % (g.nodes[root]["name"], g.nodes[through]["name"])}])
         elif c["end"] is None and o.get("confirmed") and o.get("suspect") == root and not j["confirmed"]:          # that it did not answer stays true, also when it is coming back
             again = "%s itself answers again by now." % g.nodes[root]["name"]
             j.update(confirmed=True, confidence=o["confidence"], reasons=[r for r in old.get("reasons", []) if r["text"] != again] + [{"for": None, "sure": True, "text": again}] * (self.answers(root, begin) is True))

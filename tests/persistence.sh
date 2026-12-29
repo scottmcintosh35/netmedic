@@ -189,7 +189,7 @@ offer = call("/api/page/offers", {"name": "Bookkeeping", "text": "", "icon": "ap
 call("/api/page/news", {"kind": "incident", "impact": "slow", "title": "Slow today", "text": "", "offers": [offer], "start": int(time.time()), "end": None, "expected": None, "incident": None})
 call("/api/page", {"audience": "everyone", "title": "Service status", "intro": "", "days": 30, "uptime": True, "history": True, "planned": True})
 looks()
-call("/api/dependencies", {"child": box, "parent": "device:%d" % device, "way": "power", "need": "all", "off": False, "note": "By hand"})
+call("/api/dependencies", {"child": "device:%d" % device, "parent": box, "way": "power", "need": "all", "off": False, "note": "By hand"})
 call("/api/mailings", {"kind": "outages", "every": "month", "at": "07:00", "forms": ["html"], "to": "", "site": None, "on": True})
 wait(lambda: any(x["severity"] for x in call("/api/outages?view=all")["rows"]))
 call("/api/incidents/%d" % case["id"], {"assign": "administrator"})
