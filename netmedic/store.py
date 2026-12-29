@@ -229,6 +229,8 @@ class Database:
 # Came with version 1.11. The number of the schema stays, so an older version can still open the file; it does not look at these tables.
 # outage: what is known about an incident of this installation besides the plain facts. outage_hand: failures that somebody has put into another incident (into), or into one of their own.
 # trail: what has changed in the network. basis: observed, or administrative if somebody has done it here.
+# Came with version 1.12.1. device_net: the address that GLPI has supplied for a device (given), which stays a hint until the device was seen there, and the address of its web page if somebody has entered one.
+# address_log: every address that a device had, and why it changed. It stays when the device is deleted, so that an old address can still be found.
 MORE = """
 CREATE TABLE IF NOT EXISTS outage (cid INTEGER PRIMARY KEY, detected REAL, updated REAL NOT NULL, suspect TEXT, said TEXT, root_name TEXT, root_kind TEXT, confirmed INTEGER NOT NULL DEFAULT 0, confidence INTEGER NOT NULL DEFAULT 0, severity TEXT, severity_by TEXT,
     assignee TEXT, assigned REAL, flaps INTEGER NOT NULL DEFAULT 0, level INTEGER NOT NULL DEFAULT 0, after INTEGER, total INTEGER NOT NULL DEFAULT 0, places TEXT NOT NULL DEFAULT '', departments TEXT NOT NULL DEFAULT '', kinds TEXT NOT NULL DEFAULT '', data TEXT NOT NULL DEFAULT '');
@@ -241,6 +243,13 @@ CREATE INDEX IF NOT EXISTS trail_time ON trail (time);
 CREATE INDEX IF NOT EXISTS trail_device ON trail (device, time);
 CREATE TABLE IF NOT EXISTS mailing (id INTEGER PRIMARY KEY, data TEXT NOT NULL, last REAL, sent REAL, error TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS trail_state (source TEXT NOT NULL, ref TEXT NOT NULL, data TEXT NOT NULL, seen REAL NOT NULL, missing INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (source, ref)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS device_net (device INTEGER PRIMARY KEY, born REAL NOT NULL, given TEXT NOT NULL DEFAULT '', time REAL, url TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS address_log (id INTEGER PRIMARY KEY, time REAL NOT NULL, device INTEGER NOT NULL, born REAL NOT NULL, name TEXT NOT NULL, ip_before TEXT NOT NULL DEFAULT '', ip_after TEXT NOT NULL DEFAULT '', mac_before TEXT NOT NULL DEFAULT '', mac_after TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL, who TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', batch TEXT NOT NULL DEFAULT '', verified INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS address_log_device ON address_log (device, time);
+CREATE INDEX IF NOT EXISTS address_log_ip ON address_log (ip_after);
+CREATE INDEX IF NOT EXISTS device_ip ON device (ip);
+CREATE INDEX IF NOT EXISTS device_address ON device (address);
 """
 
 

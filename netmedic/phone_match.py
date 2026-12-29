@@ -41,18 +41,18 @@ def candidates(links, net, now, since=0):
         a, old = book.assets[ref], book.rows[key]
         if not ref.startswith("Phone:") or glpi_import.group_of(a) != "phone" or ref in duplicates:
             continue
-        if not glpi_import.waiting(old) or old["ip"] or old["address"] or old["category"] != "phone":
+        if not glpi_import.fresh(book, old) or old["address"] or old["category"] != "phone":
             continue
         ips = {ip for n in a["nics"] for ip in n["ips"] if "." in ip and unify.plain_ip(ip) == ip and ":" not in ip}
-        if len(ips) != 1:
+        if len(ips) != 1 or old["ip"] not in (None, "", *ips):          # the synchronization may have entered the address already
             continue
         ip = ips.pop()
         addr = ipaddress.IPv4Address(ip)
         if addr not in net or addr in (net.network_address, net.broadcast_address):
             continue
-        if book.found.ips.get(ip) != {ref} or len(owners.get(ip, ())) != 1:
+        if book.found.ips.get(ip) != {ref} or len(owners.get(ip, set()) - {key}) != 1:
             continue
-        device = next(iter(owners[ip]))
+        device = next(iter(owners[ip] - {key}))
         new = book.rows.get(device)
         if not new or new["ip"] != ip or new["address"] or new["category"] not in ("other", "phone"):
             continue

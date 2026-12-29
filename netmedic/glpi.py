@@ -10,7 +10,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from . import glpi_api, glpi_import, glpi_net, glpi_oauth, inventory, matching, settings, unify
+from . import addresses, glpi_api, glpi_import, glpi_net, glpi_oauth, glpi_ports, inventory, matching, repair, settings, unify
 from .connections import MISSING, Refused, Service, host_of, without
 from .core import UserError
 
@@ -19,6 +19,12 @@ AUTO = [("missing", "Fill in what is missing"), ("all", "Also replace what comes
 BRING = [("update", "Update existing devices only"), ("found", "Import missing GLPI devices, as soon as a scan has found them"), ("all", "Import missing GLPI devices, even if never discovered")]
 VERSION = [("auto", "Choose by itself: 2, or 3 where there is no 2"), ("2", "Version 2"), ("3", "Version 3 (GLPI 12 and newer)")]
 FIRST = [("kind", "By kind: NetBox for switches, routers, access points and UPSs, GLPI for all others"), ("glpi", "GLPI"), ("netbox", "NetBox"), ("netmedic", "NetMedic: what the device itself reports with SNMP"), ("zabbix", "Zabbix")]
+NET = [("name", "Device name", ("glpi", "netbox", "zabbix"), "As usual: a name is never replaced by itself"), ("ip", "Primary IP address", ("scan", "glpi", "netbox", "proxmox", "zabbix"), "As usual: where NetMedic sees the device, then GLPI"), ("ips", "Secondary IP addresses", ("glpi", "netbox", "proxmox", "zabbix"), "As usual: all of them, GLPI first"),
+       ("mac", "Hardware address", ("scan", "glpi", "netbox", "proxmox", "zabbix"), "As usual: what NetMedic sees, then GLPI"), ("host", "Hostname", ("glpi", "netbox", "netmedic", "proxmox", "zabbix"), "As usual: GLPI, then what the device itself reports"),
+       ("vlan", "VLAN", ("netmedic", "glpi", "proxmox"), "As usual: the switch, then Proxmox VE, then GLPI"), ("switch", "Connected switch and its port", ("netmedic", "glpi"), "As usual: the switch, then GLPI")]
+SAYS = {"scan": "What NetMedic sees in the network", "glpi": "GLPI", "netbox": "NetBox", "netmedic": "NetMedic: read with SNMP", "proxmox": "Proxmox VE", "zabbix": "Zabbix"}
+NET_EVERY = [(0, "Each synchronization"), (360, "6 hours"), (720, "12 hours"), (1440, "Day"), (10080, "Week")]
+TIMEOUTS = [(10, "10 seconds"), (20, "20 seconds"), (40, "40 seconds"), (60, "60 seconds"), (120, "2 minutes")]
 FIELDS = [
     ("read", "on", "flag", False, "Use GLPI", "NetMedic reads your assets. It cannot change anything there.", None),
     ("read", "url", "address", "", "Address of GLPI", "As in the browser, for example https://glpi.example.com.", None),
@@ -31,11 +37,26 @@ FIELDS = [
     ("oauth", "client_id", "pick", "", "Client ID", "GLPI shows it after you have saved the OAuth client.", "free"),
     ("oauth", "client_secret", "secret", "", "Client secret", "GLPI shows it only once.", None),
     ("oauth", "refresh", "kept", "", "Access to GLPI", "", None),
-    ("token", "phone_ips", "flag", False, "Read phone IP addresses from GLPI network ports", "With OAuth, also use the older API at the same GLPI address. Enter the read-only integration user's API token below. Review IP matches under Devices → GLPI → Static phones. Future automatic matching is optional.", None),
     ("token", "user_token", "secret", "", "API token of the user", "In GLPI in the settings of that user, at Remote access keys > API token.", None),
     ("token", "app_token", "secret", "", "Application token", "Only if GLPI wants one: Setup > General > API, in the entry of the API client.", None),
     ("sync", "every", "choice", 360, "Synchronize every", "", EVERY),
     ("sync", "after_scan", "flag", True, "Also after each scan of the network", "So that a device that was just found gets its details at once.", None),
+    ("net", "net_on", "flag", False, "Read the addresses at the network ports in GLPI", "For all categories below, in long lists, and without a GLPI agent. GLPI tells these addresses only with its older API. If you use Connect to GLPI, also enter the API token of the read-only user above; both ways are then used side by side.", None),
+    ("net", "net_kinds", "many", [k for k, _ in addresses.GROUPS], "For these categories", "NetMedic looks at the type and model in GLPI to tell them apart. Turned off: the ports of this category are not read, and its devices are not filled in.", addresses.GROUPS),
+    ("net", "net_ip", "flag", True, "Read IP addresses", "The IP addresses at the network names of the ports.", None),
+    ("net", "net_mac", "flag", True, "Read hardware addresses", "The MAC addresses of the ports. By them, a device is recognized when a scan finds it.", None),
+    ("net", "net_fill_ip", "flag", True, "Fill in missing IP addresses by itself", "Only where a device clearly belongs to its asset, and no other device has the address. Turned off: Devices > GLPI > Network Repair shows what is missing, and you decide.", None),
+    ("net", "net_fill_mac", "flag", True, "Fill in missing hardware addresses by itself", "Under the same conditions.", None),
+    ("net", "net_existing", "flag", True, "Also for devices that were imported before", "Each synchronization completes them. They keep their number, history, notes and everything else. Turned off: only at the moment of an import.", None),
+    ("net", "associate", "flag", True, "Reconcile matching network discoveries by itself", "When a scan finds a device that clearly is an imported one, both become one device. Otherwise somebody decides. It can be undone.", None),
+    ("net", "net_review", "flag", True, "Show conflicting addresses for review", "When GLPI and NetMedic contradict each other, the device waits at Network Repair. Turned off: the present address stays, and nobody is asked.", None),
+    ("net", "net_prefer", "flag", True, "Prefer the interface whose hardware address is verified", "If a device has several addresses in GLPI, the one of the interface that NetMedic knows becomes the primary one.", None),
+    ("net", "net_manual", "flag", True, "Preserve addresses that were entered by hand", "They are never replaced by themselves in any case. Turned off: Network Repair also offers to replace them, one by one.", None),
+    ("net", "net_v6", "flag", False, "Include IPv6 addresses", "Link-local ones are always left out.", None),
+    ("net", "net_second", "flag", True, "Include secondary interfaces", "The page of a device then shows all its addresses with their interfaces, and not only the primary one.", None),
+    ("net", "net_novirtual", "flag", True, "Leave out interfaces that do not lead to the device", "Such as Docker bridges, loopback, tunnels and VPN adapters. Other virtual interfaces stay, for example those of virtual machines and of management networks.", None),
+    ("net", "net_every", "choice", 0, "Read the ports again after", "Between that, NetMedic uses what it has read before. The ports take the most time with thousands of assets.", NET_EVERY),
+    ("net", "net_timeout", "choice", 20, "Wait for an answer of GLPI for", "A question without an answer is asked up to three times. Choose more if GLPI is slow.", TIMEOUTS),
     ("what", "kinds", "many", [k for k, _ in glpi_api.KINDS if k != "Monitor"], "Kinds of assets", "", glpi_api.KINDS),
     ("what", "files", "flag", False, "Also read the IP addresses in the inventories of the GLPI agents", "Only with the new API. GLPI gives the whole last inventory of a computer, also with names of users and programs. NetMedic keeps nothing of it but the network cards.", None),
     ("what", "entities", "text", "", "Only these entities", "One in each line, by name, with everything below it. Empty: all that the user may see.", None),
@@ -48,14 +69,14 @@ FIELDS = [
     ("bring", "groups", "many", glpi_import.USUAL, "Asset categories to import", "", glpi_import.GROUPS),
     ("bring", "preview", "flag", True, "Preview changes before importing", "No device is added until somebody has seen it at Devices > GLPI > Import. Without it, each synchronization adds what is clear. A device that a scan has found needs no preview.", None),
     ("bring", "network", "flag", False, "Import only devices with network information", "An asset is skipped if GLPI knows neither a hardware address nor an IP address of it.", None),
-    ("bring", "associate", "flag", True, "Automatically associate future network discoveries", "When a scan finds a device that clearly is an imported one, both become one device. Otherwise somebody decides.", None),
-] + [("first", "first_" + k, "choice", "kind", dict(inventory.LABELS)[k], "", FIRST) for k in inventory.SHARED]
+] + [("first", "first_" + k, "choice", "kind", label, "", [("kind", usual)] + [(x, SAYS[x]) for x in some]) for k, label, some, usual in NET] + [("first", "first_" + k, "choice", "kind", dict(inventory.LABELS)[k], "", FIRST) for k in inventory.SHARED]
 GROUPS = [("read", "Reading", "Works with GLPI 9.5 and newer. Make a user of its own for NetMedic in GLPI. Its profile needs the right to read computers, network equipment, printers, phones and devices, and nothing else."),
           ("oauth", "Connect to GLPI (GLPI 11 and newer)", "Make an OAuth client in GLPI at Setup > OAuth Clients, with the grant \"Authorization Code\" and the scopes \"api\" and \"graphql\" (it tells the hardware addresses of network ports; without it, NetMedic knows only those of computers), and enter the redirect address below there. Then press Connect to GLPI, and sign in there as the user made for NetMedic. NetMedic never sees a password."),
-          ("token", "API token (GLPI 9.5 and newer)", "The other way in, for a GLPI without OAuth. Turn the older API on in GLPI at Setup > General > API. With OAuth, leave this empty unless you enable phone address lookup."),
+          ("token", "API token (GLPI 9.5 and newer)", "The other way in, for a GLPI without OAuth. Turn the older API on in GLPI at Setup > General > API. With OAuth, this is only needed for the addresses of network ports, below."),
+          ("net", "Network Address Synchronization", "Which IP and hardware addresses NetMedic takes from the network ports in GLPI. An address from GLPI never makes a device online: that takes an answer from the network. Trusted networks with fixed addresses are entered at Devices > GLPI > Static networks."),
           ("sync", "When", ""), ("what", "What is read", ""), ("use", "What NetMedic does with it", "Every change is noted at Devices > GLPI, and can be undone there."),
           ("bring", "Devices that are only in GLPI", "An imported device is only entered in the list. NetMedic neither watches nor scans it because of that, and never calls it offline before it has seen it."),
-          ("first", "Which source counts more", "When several systems know something about the same device. What was entered in NetMedic by hand always counts most. Who uses a device, its processor, memory, storage and entity come only from GLPI.")]
+          ("first", "Which source counts more", "When several systems know something about the same device. What was entered in NetMedic by hand always counts most. Who uses a device, its processor, memory, storage and entity come only from GLPI. An address that somebody has entered, and one where NetMedic sees the device now, are not replaced by this.")]
 RIGHT = {"computer": "computers", "networking": "network equipment", "printer": "printers", "phone": "phones", "peripheral": "devices", "monitor": "monitors"}
 FOREVER = 10 * 365 * 86400
 
@@ -77,6 +98,8 @@ class Glpi(Service):
     def __init__(self, links):
         self.scanned = None                                # the scan of the network after which GLPI was read
         self.deciding = threading.RLock()                  # which device is which asset is decided by one at a time. Take it before the lock of the list of devices
+        self.repairing, self.planned = None, None          # the last repair that somebody has started, and the last plan of the page, see repair.py
+        self.progress, self.stopped = None, False          # how far the synchronization is; somebody wants it to end
         self.importing = None                              # the last import that somebody has started, see glpi_import.begin()
         super().__init__(links)
         self.access = glpi_oauth.Access(self)
@@ -109,8 +132,24 @@ class Glpi(Service):
         """Up to version 1.8.1 there was one switch for what is a choice now. It worked without a preview, so it still does."""
         if stored.get("adopt") is True and "bring" not in stored:
             (self.set if into is None else into).update(bring="found", preview=False)
+        out = self.set if into is None else into           # up to version 1.12.0 only the addresses of phones were read, or, with the older API alone, all of them
+        if "net_on" not in stored and (stored.get("phone_ips") is True or self.reads_all(out)):
+            out["net_on"] = True
+
+    @staticmethod
+    def reads_all(s):
+        return bool(s.get("url") and not s.get("client_id") and glpi_api.ways(s) == ["v1"])
+
+    def outward(self, values):
+        """If somebody has turned the ports off, that is written down where an update would turn them on."""
+        return dict(values, net_on=False) if not values.get("net_on") and self.reads_all({f[1]: values.get(f[1], f[3]) for f in self.fields}) else values
+
+    def for_backup(self, private):
+        return dict(super().for_backup(private), **({} if self.set["net_on"] or not self.reads_all(self.set) else {"net_on": False}))
 
     def cleaned(self, data):
+        if isinstance(data, dict) and "phone_ips" in data:          # the name of this setting up to version 1.12.0
+            data = dict({k: v for k, v in data.items() if k != "phone_ips"}, **({} if "net_on" in data else {"net_on": data["phone_ips"]}))
         out, old = super().cleaned(data), self.set
         if out["client_id"] != old["client_id"]:           # another client: its secret and its access are other ones too
             out["refresh"] = ""
@@ -121,7 +160,7 @@ class Glpi(Service):
         return out
 
     def fitting(self, stored):
-        out, missing = super().fitting({k: v for k, v in stored.items() if k != "adopt"})
+        out, missing = super().fitting({k: v for k, v in stored.items() if k not in ("adopt", "phone_ips")})
         self.older(stored, out)
         if self.set["refresh"] and (out["url"], out["client_id"]) == (self.set["url"], self.set["client_id"]):
             out["refresh"] = self.set["refresh"]           # GLPI replaces it each time, so the one in a backup is worth nothing any more
@@ -160,7 +199,7 @@ class Glpi(Service):
         with self.lock:
             if self.set["refresh"] == old:                 # not with keep(): that would ask for the next round at once
                 out, first = dict(self.set, refresh=new), {f[1]: f[3] for f in self.fields}
-                settings.write_json(self.path, {k: v for k, v in out.items() if v != first[k]})
+                settings.write_json(self.path, self.outward({k: v for k, v in out.items() if v != first[k]}))
                 self.set = out
 
     def disconnect(self, who):
@@ -215,10 +254,10 @@ class Glpi(Service):
                 step(n is not None, "%s: %s" % (words, "%d" % n if n is not None else "this user may not read them"))
             step(None, "These are the numbers of GLPI. With the new API they include the trash and the templates, which NetMedic does not use. Devices > GLPI > Import shows after a synchronization what was left out, and why")
             if c.word == "v2":
-                if s.get("phone_ips") and "Phone" in s["kinds"]:
-                    self.phone_addresses(c)
-                    step(bool(c.network.get("phone_count")), c.network["phones"])
                 for ok, words in glpi_net.tried(c, s["kinds"]):
+                    step(ok, "New API: " + words)
+            if glpi_ports.wanted(s):
+                for ok, words in glpi_ports.tried(s, self.guard):
                     step(ok, words)
         except UserError as e:
             step(False, without(e, *self.access.hidden(s)))
@@ -247,62 +286,60 @@ class Glpi(Service):
             if self.set["after_scan"]:
                 self.links.db.write(("UPDATE service SET next = NULL WHERE name = ?", (self.name,)))
 
-    def phone_addresses(self, c, assets=None):
-        """Supplement OAuth with IP hints only. Never import additional assets or identifiers."""
-        if not c.s.get("user_token"):
-            c.network["phones"] = "Phone lookup needs the read-only GLPI user's API token."
-            return
+    # --- how far it is, and stopping it
+
+    def tell(self, text, n=0, of=0):
+        self.progress = {"text": text, "n": n, "of": of, "since": (self.progress or {}).get("since") or time.time()}
+
+    def cancelled(self):
+        return self.stopped or self.links.monitor.stopping
+
+    def cancel(self, who):
+        if not self.busy:
+            raise UserError("nothing is being synchronized now")
+        self.stopped = True
+        self.links.audit("data", "Synchronization with GLPI cancelled", who, "")
+
+    def run(self):
+        self.stopped = False
         try:
-            with glpi_api.Legacy(c.s) as legacy:
-                self.guard(legacy, c.s)
-                rows = legacy.pages("Phone", more=[("with_networkports", 1)])
-                allowed = None if assets is None else {a["ref"]: a for a in assets if a["kind"] == "Phone"}
-                count = 0
-                deadline = time.monotonic() + (10 if assets is None else glpi_api.BUDGET)
-                for key, row in rows.items():
-                    ref = "Phone:%d" % key
-                    if (allowed is not None and ref not in allowed) or any(glpi_api.number(row.get(k)) for k in ("is_deleted", "is_template")):
-                        continue
-                    if "_networkports" not in row:
-                        if time.monotonic() > deadline:
-                            c.network["phones"] = "Phone lookup timed out after finding %d phones with addresses." % count
-                            return
-                        row, _ = legacy.call("GET", "Phone/%d" % key, [("with_networkports", 1), ("get_hateoas", 0)])
-                        if not isinstance(row, dict) or row.get("id") != key or any(glpi_api.number(row.get(k)) for k in ("is_deleted", "is_template")):
-                            continue
-                    ports = legacy._ports(row.get("_networkports")) or []
-                    ips = [ip for port in ports if not port["virtual"] for ip in port["ips"]]
-                    if ips:
-                        count += 1
-                        if allowed is not None:
-                            a = allowed[ref]
-                            a["nics"] = glpi_net.merged(a["nics"], [glpi_api.nic("GLPI phone port", "", ips)])
-                c.network["phone_count"] = count
-                c.network["phones"] = ("Phones with port IP addresses: %d" % count if count else
-                                       "No phone IP addresses returned. Check network port access and phone records in GLPI.")
-        except UserError as error:
-            c.network["phones"] = "Phone IP lookup failed. " + without(error, *c.secrets())
+            return super().run()
+        finally:
+            self.progress, self.stopped, self.planned = None, False, None
+
+    def state(self):
+        out = super().state()
+        told = (out.get("info") or {}).get("addresses") or {}
+        if self.on and self.set["net_on"] and out["status"] == "healthy" and told.get("problem"):
+            out.update(status="attention", text="The assets were read, but not all network addresses")
+        return out
 
     def moved(self):
         super().moved()
-        self.links.db.write(("DELETE FROM phone_rule", ()))
+        self.links.db.write(("DELETE FROM phone_rule", ()), ("DELETE FROM net_rule", ()))
 
     def round(self, now):
         s, db = self.set, self.links.db
-        c = glpi_api.connect(s, self.access.token)
+        self.tell("Reading the assets")
+        c, before = glpi_api.connect(s, self.access.token), self.assets()
         try:
             self.guard(c, s)
-            assets = c.read(s["kinds"], self.assets() if c.word == "v2" else None)
+            assets = c.read(s["kinds"], before if c.word == "v2" else None)
         finally:
             c.close()
         entities, places = lines(s["entities"]), lines(s["locations"])
         mine = [a for a in assets if (not entities or below(a["entity"], entities)) and (not places or below(a["location"], places))]
         if assets and not mine:
             raise UserError("none of the %d assets belongs to the chosen entities and locations; are their names right?" % len(assets))
-        if c.word == "v2" and s.get("phone_ips") and "Phone" in s["kinds"] and "Phone" not in c.denied:
-            self.phone_addresses(c, mine)
-            if not c.network.get("phone_count"):
+        told = glpi_ports.supply(self, c, mine, before, now) if glpi_ports.wanted(s) else None
+        if told:
+            phones = [a for a in mine if a["kind"] == "Phone" and any(n["ips"] for n in a["nics"])]
+            c.network.update(phone_count=len(phones), phones="Phones with port IP addresses: %d" % len(phones) if phones else "No phone IP addresses returned. Check network port access and phone records in GLPI.")
+            if told["problem"] and not phones and any(a["kind"] == "Phone" for a in mine):
                 c.hide("phone IP addresses")
+        if self.cancelled():
+            raise UserError("the synchronization was cancelled; what was known before stays")
+        self.tell("Comparing with the list of devices")
         self.unwanted(mine, s["fields"], now)
         chosen = {a["ref"] for a in mine}
         keep = [("record", a["ref"], a["name"], a) for a in mine] + [("other", a["ref"], a["host"], {}) for a in assets if a["ref"] not in chosen]
@@ -317,16 +354,21 @@ class Glpi(Service):
             matching.join(self.links, now)
             glpi_import.automatic(self.links, now)
             if s["associate"] and not c.cut and not c.left and "Phone" not in c.denied:
-                from . import phone_match
+                from . import netrules, phone_match
                 phone_match.automatic(self.links, now)
+                netrules.automatic(self.links, now, repair.fresh_batch())
             filled = inventory.automatic(self.links, now)
+            if told:
+                told["filled"] = repair.automatic(self.links, now)
+        if told:
+            told["groups"] = repair.statistics(self.links, now)
         found = inventory.Book(self.links, now).counts()
         kinds = {}
         for a in assets:
             kinds.setdefault(a["kind"], []).append(a["ref"] in chosen)
         for kind, t in c.totals.items():
             t.update(outside=kinds.get(kind, []).count(False), used=kinds.get(kind, []).count(True))
-        return {"totals": c.totals, "offered": [v for v in c.offered if v.split(".")[0] in glpi_api.MAJOR], "network": c.network, "version": c.version, "api": c.api, "way": c.word, "user": c.user, "profile": c.profile, "reads_only": None if c.may_change is None else not c.may_change, "assets": len(mine), "left_out": len(assets) - len(mine), "linked": found["confirmed"], "possible": found["possible"], "conflicts": found["conflict"],
+        return {"addresses": told, "totals": c.totals, "offered": [v for v in c.offered if v.split(".")[0] in glpi_api.MAJOR], "network": c.network, "version": c.version, "api": c.api, "way": c.word, "user": c.user, "profile": c.profile, "reads_only": None if c.may_change is None else not c.may_change, "assets": len(mine), "left_out": len(assets) - len(mine), "linked": found["confirmed"], "possible": found["possible"], "conflicts": found["conflict"],
                 "filled": filled, "hidden": c.hidden, "waiting": c.left, "cut": c.cut}
 
     def unwanted(self, assets, fields, now):

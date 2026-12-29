@@ -6,7 +6,7 @@ import {reconcile} from "/glpi.js";
 import {icon} from "/icons.js";
 
 export const PIC = {server: "server", workstation: "browser", laptop: "browser", printer: "printer", switch: "local", router: "gateway", access_point: "gateway", phone: "phone", ups: "heart", storage: "archive", camera: "app", other: "cube"};
-const STATE = {online: ["healthy", "healthy", "Online"], offline: ["problem", "problem", "Offline"], resting: ["untested", "stopped", "Off, as expected"], never: ["untested", "untested", "Never seen"], inventory: ["untested", "archive", "Inventory only"], awaiting: ["untested", "waiting", "Awaiting network discovery"], unknown: ["untested", "untested", "Not known"]}, DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const STATE = {online: ["healthy", "healthy", "Online"], offline: ["problem", "problem", "Offline"], resting: ["untested", "stopped", "Off, as expected"], never: ["untested", "untested", "Never seen"], inventory: ["untested", "archive", "Inventory only"], awaiting: ["untested", "waiting", "Awaiting network discovery"], located: ["untested", "archive", "Address known"], first: ["untested", "waiting", "Awaiting first check"], unknown: ["untested", "untested", "Not known"]}, DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 export const badge = d => { const [cls, pic, text] = STATE[d.status]; return h("span", {class: "badge " + cls, title: d.status_text}, icon(pic, 16), text); };
 export const planText = p => p ? `${p.days.length === 7 ? "Every day" : p.days.map(x => DAYS[x]).join(", ")}, ${p.from} to ${p.to}` : "Always";
 export const devicesPage = (main, id, query, part) => id && /^\d+$/.test(id) ? devicePage(main, id, query, part) : list(main, query);

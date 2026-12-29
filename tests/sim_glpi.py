@@ -34,6 +34,8 @@ class Glpi(Site):
         self.rights = {"computer": 1, "networking": 1, "printer": 1, "phone": 1, "peripheral": 1, "monitor": 1}
         self.tells_rights, self.forbidden, self.sessions = True, set(), {}
         self.tables, self.ports, self.next = {"Entity": {0: {"id": 0, "name": "Example Company", "completename": "Example Company"}}}, {}, 100
+        self.nets, self.cables, self.names = {}, {}, {}    # {IP address: (netmask, gateway, name of the network)}; {number of a port: the one at the other end}; {number of a port: (network name, domain)}
+        self.bare_lists, self.no_single, self.trouble = False, False, []          # do lists leave the ports out? may single assets not be read? answers that come before the right one: (part of the path, status, headers)
         self.redirects, self.grants, self.codes, self.tokens, self.refreshes = [], ["authorization_code"], {}, {}, {}
         self.person, self.consent, self.body_kinds = "netmedic", True, ("application/json", "application/x-www-form-urlencoded")
         super().__init__(port, cert)
@@ -79,6 +81,16 @@ class Glpi(Site):
         for where, total in disks:
             part("Item_Disk", mountpoint=where, name=where, totalsize=total, freesize=total // 2)
         return i
+
+    @staticmethod
+    def port(i, n=0):
+        """The number of a network port: of asset i, its card n."""
+        return i * 1000 + n
+
+    def vlan(self, port, tag, name, tagged=False):
+        v = self.named("Vlan", name, tag=tag)
+        n = self.number()
+        self.tables.setdefault("NetworkPort_Vlan", {})[n] = {"id": n, "networkports_id": port, "vlans_id": v, "tagged": int(tagged)}
 
     def agent(self, kind, i, address="", **file):
         """A GLPI agent on this asset, and the address from which it reported. file: networks=[…] and whatever else is in its last inventory."""
@@ -136,6 +148,22 @@ class Glpi(Site):
             return 200, {"cfg_glpi": {"version": self.version, "language": "en_GB"}}, {}
         if path == "getFullSession":
             return 200, {"session": dict({"glpiname": self.person, "glpifriendlyname": "NetMedic", "glpiID": 9}, **({"glpiactiveprofile": dict(self.rights, id=5, name="Read inventory")} if self.tells_rights else {}))}, {}
+        for x in self.trouble:
+            if x[0] in path:
+                self.trouble.remove(x)
+                return x[1], ["ERROR", "busy"], dict(x[2]) if len(x) > 2 else {}
+        if path == "getMultipleItems" and "with_networkports" in query:
+            out = []
+            for n in range(1000):
+                i = query.get("items[%d][items_id]" % n)
+                if not i:
+                    break
+                kind, row = query["items[%d][itemtype]" % n][0], self.tables.get(query["items[%d][itemtype]" % n][0], {}).get(int(i[0]))
+                out += [self._row(kind, row, [], not self.bare_lists)] if row else []
+            return 200, out, {}
+        m = re.match(r"^([A-Za-z]+)/(\d+)$", path)
+        if m and method == "GET" and m.group(1) in NAMES.values() and int(m.group(2)) in self.tables.get(m.group(1), {}) and not self.no_single:
+            return 200, self._row(m.group(1), self.tables[m.group(1)][int(m.group(2))], [], "with_networkports" in query), {}
         if path == "getMultipleItems":
             out = []
             for n in range(1000):
@@ -147,7 +175,7 @@ class Glpi(Site):
             return (200, out, {}) if "User" not in self.forbidden else no(403, "ERROR_RIGHT_MISSING", "You don't have permission to perform this action.")
         if method != "GET":
             return no(400, "ERROR_BAD_ARRAY", "this simulated GLPI is not written to")
-        kind = next((t for t in list(NAMES.values()) + ["Location", "Entity", "Group", "Item_OperatingSystem", "Item_DeviceProcessor", "Item_DeviceMemory", "Item_Disk"] if t.lower() == path.lower()), None)
+        kind = next((t for t in list(NAMES.values()) + ["Location", "Entity", "Group", "Item_OperatingSystem", "Item_DeviceProcessor", "Item_DeviceMemory", "Item_Disk", "NetworkPort_Vlan", "Vlan"] if t.lower() == path.lower()), None)
         if not kind:
             return no(400, "ERROR_ITEMTYPE_NOT_FOUND_NOR_COMMONDBTM", "itemtype not found")
         if kind in self.forbidden:
@@ -159,7 +187,7 @@ class Glpi(Site):
         if a >= len(rows):
             return no(400, "ERROR_RANGE_EXCEED_TOTAL", "Provided range exceed total count of data: %d" % len(rows))
         keys = [v[0] for k, v in query.items() if k.startswith("add_keys_names")]
-        out = [self._row(kind, x, keys, "with_networkports" in query) for x in rows[a:b + 1]]
+        out = [self._row(kind, x, keys, "with_networkports" in query and not self.bare_lists) for x in rows[a:b + 1]]
         return 206 if len(out) < len(rows) else 200, out, {"Content-Range": "%d-%d/%d" % (a, a + len(out) - 1, len(rows)), "Accept-Range": "%s 990" % kind}
 
     def _table(self, kind, key):
@@ -180,8 +208,11 @@ class Glpi(Site):
             else:
                 found = {}
                 for n, (sort, name, mac, ips) in enumerate(self.ports.get((kind, x["id"]), [])):
-                    host = {"id": n + 1, "name": "", "fqdns_id": 0, "FQDN": [], "IPAddress": [{"id": 50 + i, "name": ip, "IPNetwork": []} for i, ip in enumerate(ips)]}
-                    found.setdefault("NetworkPort" + sort, []).append({"netport_id": n + 1, "logical_number": n, "name": name, "mac": mac, "comment": None, "NetworkName": host})
+                    port = self.port(x["id"], n)
+                    called, domain = self.names.get(port, ("", ""))
+                    net = lambda ip: [dict(zip(("netmask", "gateway", "name"), self.nets[ip]), id=7)] if ip in self.nets else []          # noqa: E731
+                    host = {"id": n + 1, "name": called, "fqdns_id": int(bool(domain)), "FQDN": {"id": 1, "name": domain, "fqdn": domain} if domain else [], "IPAddress": [{"id": 50 + i, "name": ip, "IPNetwork": net(ip)} for i, ip in enumerate(ips)]}
+                    found.setdefault("NetworkPort" + sort, []).append({"netport_id": port, "networkports_id_opposite": self.cables.get(port), "logical_number": n, "name": name, "mac": mac, "comment": None, "NetworkName": host})
                 out["_networkports"] = found or []
         return out
 

@@ -10,7 +10,7 @@ from .widgets import GROUPS, RANK, off, widget, worst
 from .widgetsnet import MINUTE_TEXT
 
 DEVICES = ("device", "group", "place", "department")
-STATE = {"online": "healthy", "offline": "problem", "resting": "untested", "unknown": "untested", "never": "untested", "inventory": "untested", "awaiting": "untested"}
+STATE = {"online": "healthy", "offline": "problem", "resting": "untested", "unknown": "untested", "never": "untested", "inventory": "untested", "awaiting": "untested", "located": "untested", "first": "untested"}
 CHOICE = lambda key, label, *choices: {"key": key, "label": label, "kind": "choice", "choices": [list(c) for c in choices], "default": choices[0][0]}          # noqa: E731
 
 

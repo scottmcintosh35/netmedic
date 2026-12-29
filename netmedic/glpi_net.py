@@ -112,6 +112,7 @@ def merged(*lists):
         if old:
             old["ips"] = list(dict.fromkeys(old["ips"] + n["ips"]))[:20]
             old["virtual"], old["name"], old["host"], old["kind"] = old["virtual"] or n["virtual"], old["name"] or n["name"], old["host"] or n["host"], old["kind"] or n["kind"]
+            old.update({k: n[k] for k in ("port", "far", "nets", "vlans", "at") if k in n and k not in old})
         elif n["mac"] or not set(n["ips"]) <= {ip for x in out for ip in x["ips"]}:
             out.append(dict(n))
             by[n["mac"]] = out[-1]

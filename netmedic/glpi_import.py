@@ -13,7 +13,7 @@ import re
 import secrets
 import time
 
-from . import devices, inventory, journal, matching, unify
+from . import addresslog, devices, inventory, journal, matching, unify
 from .core import UserError
 
 GROUPS = [("computer", "Computers"), ("server", "Servers"), ("laptop", "Laptops"), ("printer", "Printers"), ("switch", "Switches"), ("router", "Routers"), ("firewall", "Firewalls"), ("access_point", "Wireless access points"), ("phone", "VoIP phones"),
@@ -65,8 +65,13 @@ def findable(a):
 
 
 def waiting(d):
-    """Is this a device that was imported, and that nobody has looked for or seen since?"""
-    return d["source"] == "glpi" and d["last"] is None and d["checked"] is None
+    """Is this a device that was imported, and that was never seen since? It may have been looked for in vain."""
+    return d["source"] == "glpi" and d["last"] is None
+
+
+def fresh(book, d):
+    """Can this imported device still turn out to be one that a scan has found? Also if something has answered at the address that GLPI has supplied: that does not say who it was."""
+    return waiting(d) or d["source"] == "glpi" and not d["address"] and not d["mac"] and bool(d["ip"]) and book.given.get(d["id"]) == d["ip"]
 
 
 def awaited(links):
@@ -397,6 +402,9 @@ def work(links, x, marks, now):
         if links.db.one("SELECT 1 AS x FROM enrich WHERE batch = ?", x["id"]):
             x["batch"] = x["id"]
         inventory.note(links, x["who"], "Devices imported from GLPI", "%d device%s; %s" % (x["imported"], "" if x["imported"] == 1 else "s", ", ".join("%d %s" % (x[k], k) for k in OUTCOMES[1:])))
+        if x["imported"]:                                  # and their addresses, as after a synchronization
+            from . import repair
+            repair.automatic(links, now, {r["device"] for r in links.db.all("SELECT device FROM enrich WHERE batch = ? AND field IN ('import', 'state')", x["id"])})
     except Exception:
         journal.trouble("GLPI import")
     finally:
@@ -459,7 +467,7 @@ def fold(links, now):
     n, batch = 0, secrets.token_hex(6)
     for ref, found in by.items():
         d = book.rows[book.joined[ref]]
-        if len(found) == 1 and waiting(d) and found[0]["state"] == "new" and found[0]["source"] == "found" and not busy(links, found[0]):
+        if len(found) == 1 and fresh(book, d) and found[0]["state"] == "new" and found[0]["source"] == "found" and not busy(links, found[0]):
             n += one(links, d, found[0], ref, "NetMedic", batch, now)
     if n:
         inventory.note(links, "NetMedic", "Imported devices found in the network", "%d device%s" % (n, "" if n == 1 else "s"))
@@ -470,7 +478,7 @@ def fold(links, now):
 NET = ("mac", "ip", "first", "last", "checked")          # what a scan has learned about a device
 
 
-def one(links, keep, gone, ref, who, batch, now):
+def one(links, keep, gone, ref, who, batch, now, why=""):
     """The device `gone` is the same as `keep`: its row is written down for undoing, and leaves the list. Returns if it was done."""
     store, db = links.monitor.store, links.db
     with store.lock:
@@ -480,9 +488,12 @@ def one(links, keep, gone, ref, who, batch, now):
         new = {k: a[k] if gone["source"] == "glpi" else b[k] if b[k] is not None else a[k] for k in NET}
         if gone["source"] == "glpi" and not a["mac"]:
             new["mac"] = b["mac"]
+        if a["last"] and b["last"]:                        # both were seen: at first by the one, and lately by the other
+            new.update(first=min(a["first"] or a["last"], b["first"] or b["last"]), last=max(a["last"], b["last"]))
         db.write(("INSERT INTO enrich (batch, time, who, device, born, name, field, before, fact, after, source, ref) VALUES (?, ?, ?, ?, ?, ?, 'fold', ?, ?, ?, 'glpi', ?)", (batch, now, who, a["id"], a["created"], a["name"], "Two entries", json.dumps({"gone": dict(b, text="") if b["source"] == "glpi" else b, "had": {k: a[k] for k in NET}, "got": new}), "One, with %s" % b["name"], ref)),
                  ("DELETE FROM fact WHERE device = ?", (b["id"],)), ("DELETE FROM ignored WHERE device = ?", (b["id"],)), ("DELETE FROM link WHERE device = ? AND born = ?", (b["id"], b["created"])))
-        store.write(("DELETE FROM device WHERE id = ?", (b["id"],)), ("UPDATE device SET %s WHERE id = ?" % ", ".join(k + " = ?" for k in NET), [new[k] for k in NET] + [a["id"]]))
+        store.write(("DELETE FROM device WHERE id = ?", (b["id"],)), ("UPDATE device SET %s WHERE id = ?" % ", ".join(k + " = ?" for k in NET), [new[k] for k in NET] + [a["id"]]),
+                    addresslog.entry(a, addresslog.now_is(a), addresslog.now_is(dict(a, **new)), "merge", now, who, why or "%s and %s are the same machine" % (a["name"], b["name"]), batch, bool(new["last"])))
     return True
 
 
@@ -490,7 +501,7 @@ def replaced(links, ref, device, who, now):
     """Somebody has joined an asset with a device. If a device that was only imported had it before, that one is the same machine and leaves the list. Call it before the link is changed."""
     store, old = links.monitor.store, unify.linked(links, "glpi")[0].get(ref)
     a, b = (store.one("SELECT * FROM device WHERE id = ?", k) if k else None for k in (device, old))
-    if not a or not b or old == device or not waiting(b) or busy(links, b):
+    if not a or not b or old == device or not (waiting(b) or b["source"] == "glpi" and not b["mac"] and b["ip"] and devices.given(store, b, b["ip"])) or busy(links, b):
         return False
     if a["state"] == "new" and a["source"] == "found" and not busy(links, a):          # then the one of the list stays, as after a scan
         return one(links, b, a, ref, who, secrets.token_hex(6), now) and "kept"
