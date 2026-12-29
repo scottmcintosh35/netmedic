@@ -4,7 +4,7 @@ import json
 import re
 import time
 
-from . import boards, branding, finder, known, linkroutes, profile, reporting, settings, statuspage, topology, wallboards, widgets
+from . import boards, branding, finder, known, linkroutes, profile, reporting, settings, statuspage, topology, virtroutes, wallboards, widgets
 from .core import UserError
 from .dashstore import only
 from .permissions import allowed
@@ -245,6 +245,7 @@ def status(handler, app, who):
 
 
 ROUTES = {"reports": _reports, "known": _known, "page": _page, "map": _map, "device": _device, "brand": _brand, "search": _search, "boards": _boards, "widgets": _widgets, "walls": _walls}
+ROUTES.update(virtroutes.ROUTES)
 
 
 def public(handler, app, path):
