@@ -99,11 +99,11 @@ class Virt(Database):
     def curve(self, part, metric, start, end):
         """[(time, mean, highest)]: by the hour for up to two weeks, otherwise by the day."""
         span = HOUR if end - start <= 15 * DAY else DAY
-        return [(r["start"], r["total"] / r["n"], r["top"]) for r in self.all("SELECT p.* FROM point p JOIN series s ON s.id = p.series WHERE s.part = ? AND s.metric = ? AND p.span = ? AND p.start >= ? AND p.start < ? ORDER BY p.start", part, metric, span, start - span, end)]
+        return [(r["start"], r["total"] / r["n"], r["top"]) for r in self.all("SELECT p.* FROM series s CROSS JOIN point p ON p.series = s.id WHERE s.part = ? AND s.metric = ? AND p.span = ? AND p.start >= ? AND p.start < ? ORDER BY p.start", part, metric, span, start - span, end)]
 
     def means(self, metric, start, end):
-        """{part: (mean, highest, days with values)} of one metric."""
-        return {r["part"]: (r["m"], r["top"], r["days"]) for r in self.all("SELECT s.part AS part, sum(p.total) / sum(p.n) AS m, max(p.top) AS top, count(*) AS days FROM point p JOIN series s ON s.id = p.series WHERE s.metric = ? AND p.span = ? AND p.start >= ? AND p.start < ? GROUP BY s.part", metric, DAY, start, end)}
+        """{part: (mean, highest, days with values)} of one metric. CROSS JOIN: SQLite shall begin with the few series, not with all values of the time."""
+        return {r["part"]: (r["m"], r["top"], r["days"]) for r in self.all("SELECT s.part AS part, sum(p.total) / sum(p.n) AS m, max(p.top) AS top, count(*) AS days FROM series s CROSS JOIN point p ON p.series = s.id WHERE s.metric = ? AND p.span = ? AND p.start >= ? AND p.start < ? GROUP BY s.part", metric, DAY, start, end)}
 
     # --- events and tasks
 
