@@ -105,7 +105,7 @@ export default ({open, post, must, has, sleep, sim, get, settings, device}) => {
       await p.until("/can be reached/.test($(\"#network form .error\").textContent)", "the refusal");
       await p.fill("#p-other", "192.0.2.211");
       await p.click("#network form button", "Save");
-      await p.until("!$(\"#network form\") && /Manually assigned/.test($(\"#network\").innerText)", "the new address");
+      await p.until("!$(\"#network form\") && /192\\.0\\.2\\.211/.test($(\"#network\").innerText)", "the new address");
       has(await p.text("#network"), "192.0.2.211", "Entered by hand");
       await p.click("#network button", "Web address");
       await p.fill("#p-url", "http://192.0.2.211:8080/");
