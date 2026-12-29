@@ -62,6 +62,9 @@ jobs:
           - {name: virtual-flows, set: --virtual, tests: "!every page", part: 1/1}
           - {name: virtual-pages-1, set: --virtual, tests: "every page", part: 1/2}
           - {name: virtual-pages-2, set: --virtual, tests: "every page", part: 2/2}
+          - {name: meraki-flows, set: --meraki, tests: "!every page", part: 1/1}
+          - {name: meraki-pages-1, set: --meraki, tests: "every page", part: 1/2}
+          - {name: meraki-pages-2, set: --meraki, tests: "every page", part: 2/2}
           - {name: look-flows, set: --look, tests: "!every page", part: 1/1}
           - {name: look-pages-1, set: --look, tests: "every page", part: 1/2}
           - {name: look-pages-2, set: --look, tests: "every page", part: 2/2}
