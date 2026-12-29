@@ -45,6 +45,7 @@ FILES.update(lookbackup.FILES, terminal=r"terminal\.json")
 MAX_JSON, MAX_TOTAL, MAX_FILES, MAX_SEALED = 20 << 20, 6 << 30, 20000, 200 << 20         # MAX_SEALED: Fernet needs the whole file in memory
 WAYS = {"rules": "Rules for signing in", "blocked": "Blocked names", "directory": "Signing in with a directory", "sso": "Single sign-on"}
 KEEP_SAFETY, KEEP_UPLOADS, RETRY = 5, 3, 3600
+NET = ("device", "born", "given", "time", "url")
 DEVICE = ("id",) + devices.FIELDS + ("ip", "state", "source", "created", "first", "last")
 VIRT = "history/" + virtstore.FILE
 DATABASES = ("history/" + FILE, "history/" + connections.FILE, lookbackup.HISTORY, VIRT)
@@ -117,6 +118,9 @@ class Backups:
         out["baselines"] = {"baselines/%s.json" % b["id"]: self.app.baselines._read(b["id"]) for b in self.app.baselines.list()}
         if store:
             out["devices"] = {"devices.json": {"devices": [{k: d[k] for k in DEVICE} for d in store.all("SELECT * FROM device")], "log": store.all("SELECT device, time, author, text FROM device_log ORDER BY id")}}
+            net = store.all("SELECT n.* FROM device_net n JOIN device d ON d.id = n.device AND d.created = n.born WHERE n.given != '' OR n.url != ''")
+            if net:                                        # only when there is any, so that an older version can read the backups of everybody else
+                out["devices"]["devices.json"]["net"] = net
             out["sites"] = {"sites.json": store.all("SELECT id, name, text, department, created" + (", key" if private else "") + " FROM site")}
             if private and self.app.monitor.sites.reporting["on"]:
                 out["sites"]["reporting.json"] = self.app.monitor.sites.reporting
@@ -369,7 +373,7 @@ class Backups:
                     out[part] = {b["id"]: b for b in files.values()}
                 elif part == "devices":
                     x = files["devices.json"]
-                    out[part] = {"devices": [_device(d) for d in x["devices"]][:devices.MAX_DEVICES], "log": [_log(x) for x in x["log"]], "remarks": lookbackup.remarks(files[lookbackup.REMARKS]) if lookbackup.REMARKS in files else None}
+                    out[part] = {"devices": [_device(d) for d in x["devices"]][:devices.MAX_DEVICES], "log": [_log(x) for x in x["log"]], "net": [_net(n) for n in x.get("net", [])], "remarks": lookbackup.remarks(files[lookbackup.REMARKS]) if lookbackup.REMARKS in files else None}
                 elif part in lookbackup.FILES:
                     out[part] = lookbackup.clean(part, first, notes)
                 elif part == "terminal":
@@ -602,7 +606,7 @@ class Backups:
                 raise UserError(monitor.problem or "there is no history file")
             steps = []
             if "devices" in parts:
-                steps += _rows("device", parts["devices"]["devices"], DEVICE) + _rows("device_log", parts["devices"]["log"], ("device", "time", "author", "text"))
+                steps += _rows("device", parts["devices"]["devices"], DEVICE) + _rows("device_log", parts["devices"]["log"], ("device", "time", "author", "text")) + _rows("device_net", parts["devices"]["net"], NET)
             if "sites" in parts:
                 have = {r["id"]: r for r in store.all("SELECT * FROM site")}
                 for key in set(have) - set(parts["sites"]["sites"]):
@@ -657,7 +661,7 @@ class Backups:
         new = files.get("history/" + FILE)
         if new:
             old = monitor.store
-            keep = {t: old.all("SELECT * FROM " + t) for t in ("device", "device_log", "site", "log")} if old else {}
+            keep = {t: old.all("SELECT * FROM " + t) for t in ("device", "device_log", "device_net", "site", "log")} if old else {}
             s = Store(os.path.dirname(new))
             try:
                 steps = [("UPDATE message SET next = NULL WHERE next IS NOT NULL", ()), ("UPDATE incident SET cleared = ifnull(cleared, ?), noticed = ifnull(noticed, ?)", (now, now))]          # old problems are not told again
@@ -847,6 +851,12 @@ def _device(d):
     if isinstance(d["id"], bool) or not isinstance(d["id"], int) or d["state"] not in ("known", "new", "ignored") or d["source"] not in ("manual", "csv", "found", "zabbix", "netbox", "glpi") or any(isinstance(d[k], bool) or not isinstance(d[k], (int, float, type(None))) for k in ("created", "first", "last")) or not isinstance(d["ip"], (str, type(None))):
         raise ValueError
     return {k: out[k] for k in DEVICE}
+
+
+def _net(x):
+    if isinstance(x["device"], bool) or not isinstance(x["device"], int) or any(isinstance(x[k], bool) or not isinstance(x[k], (int, float) + ((type(None),) if k == "time" else ())) for k in ("born", "time")) or not isinstance(x["given"], str) or len(x["given"]) > 60 or not isinstance(x["url"], str) or len(x["url"]) > 300 or x["url"] and not x["url"].startswith(("http://", "https://")):
+        raise ValueError
+    return {k: x[k] for k in NET}
 
 
 def _log(x):

@@ -121,6 +121,11 @@ def view(links, now):
             r["access"] = "Accepted" if good and not bad else {"refused": "Not accepted", "permission": "Not enough rights"}.get(bad, "Not known now" if bad else "Not tested yet")
             if bad:
                 r["cause"], r["advice"] = KINDS[bad]
+        told = (s.get("info") or {}).get("addresses") if x.on and x.name == "glpi" else None
+        if told:
+            r["addresses"] = told
+            if told.get("problem"):
+                r["cause"], r["advice"] = r["cause"] or told["problem"], r["advice"] + [told["help"]] * bool(told.get("help"))
         c = db.one("SELECT * FROM certificate WHERE service = ?", x.name) if db and x.on else None
         if x.on and r["syncs"]:
             url = address(x)

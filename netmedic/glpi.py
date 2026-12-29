@@ -99,6 +99,7 @@ class Glpi(Service):
         self.scanned = None                                # the scan of the network after which GLPI was read
         self.deciding = threading.RLock()                  # which device is which asset is decided by one at a time. Take it before the lock of the list of devices
         self.repairing, self.planned = None, None          # the last repair that somebody has started, and the last plan of the page, see repair.py
+        self.anew = False                                  # the ports are read again, even if they were read a short time ago
         self.progress, self.stopped = None, False          # how far the synchronization is; somebody wants it to end
         self.importing = None                              # the last import that somebody has started, see glpi_import.begin()
         super().__init__(links)
@@ -305,7 +306,7 @@ class Glpi(Service):
         try:
             return super().run()
         finally:
-            self.progress, self.stopped, self.planned = None, False, None
+            self.progress, self.stopped, self.planned, self.anew = None, False, None, False
 
     def state(self):
         out = super().state()

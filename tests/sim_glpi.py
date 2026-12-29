@@ -83,7 +83,7 @@ class Glpi(Site):
         return i
 
     @staticmethod
-    def port(i, n=0):
+    def plug(i, n=0):
         """The number of a network port: of asset i, its card n."""
         return i * 1000 + n
 
@@ -208,7 +208,7 @@ class Glpi(Site):
             else:
                 found = {}
                 for n, (sort, name, mac, ips) in enumerate(self.ports.get((kind, x["id"]), [])):
-                    port = self.port(x["id"], n)
+                    port = self.plug(x["id"], n)
                     called, domain = self.names.get(port, ("", ""))
                     net = lambda ip: [dict(zip(("netmask", "gateway", "name"), self.nets[ip]), id=7)] if ip in self.nets else []          # noqa: E731
                     host = {"id": n + 1, "name": called, "fqdns_id": int(bool(domain)), "FQDN": {"id": 1, "name": domain, "fqdn": domain} if domain else [], "IPAddress": [{"id": 50 + i, "name": ip, "IPNetwork": net(ip)} for i, ip in enumerate(ips)]}

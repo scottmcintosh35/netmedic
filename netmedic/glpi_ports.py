@@ -186,7 +186,7 @@ def supply(g, c, assets, before, now):
         if ports:
             out.update(cause="permission", problem="This user may read the assets, but not their network ports", help=RIGHT)
         places(got)
-    elif fresh(g.state().get("info"), s, now):
+    elif not g.anew and fresh(g.state().get("info"), s, now):
         got = {ref: a["ports"] for ref, a in before.items() if "ports" in a}
         out.update({k: old.get(k) for k in ("time", "worked", "vlans", "version", "user")}, cached=True)
     else:

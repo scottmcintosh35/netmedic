@@ -312,16 +312,15 @@ def leave(links, keys, who, now):
 
 # --- the page ------------------------------------------------------------------------------------------------------------------------
 
-def _plan(links, now):
+def plan(links, now):
     """Working it out takes a moment with thousands of devices, so turning a page does not do it again."""
     g = links.services["glpi"]
     key = (links.monitor.store.one("SELECT total(id) AS a, count(*) AS b, total(ifnull(last, 0)) AS c FROM device"), links.db.one("SELECT max(id) AS a, count(undone) AS b FROM enrich"), links.db.one("SELECT count(*) AS a, max(time) AS b FROM ignored"), links.db.one("SELECT count(*) AS a, max(time) AS b FROM link"), (links.db.one("SELECT worked FROM service WHERE name = 'glpi'") or {}).get("worked"), json.dumps([g.set[k] for k in sorted(g.set) if k not in g.secrets()], default=str), [r["id"] for r in netrules.rules(links)])
     old = getattr(g, "planned", None)
     if old and old[0] == key and now - old[1] < 20:
         return old[2]
-    plan = Plan(links, now)
-    g.planned = (key, now, plan)
-    return plan
+    g.planned = (key, now, Plan(links, now))
+    return g.planned[2]
 
 
 def narrow(rows, f):
@@ -357,12 +356,12 @@ def ordered(rows, by="name", down=False):
 
 def page(links, f, now):
     """What Devices > GLPI > Network Repair shows. Nothing is changed."""
-    g, plan = links.services["glpi"], _plan(links, now)
-    fit = ordered(narrow(plan.rows.values(), f), f.get("sort") or "state", f.get("order") == "down")
+    g, book = links.services["glpi"], plan(links, now)
+    fit = ordered(narrow(book.rows.values(), f), f.get("sort") or "state", f.get("order") == "down")
     n = f.get("page") or 0
     info = g.state().get("info") or {}
-    return {"now": now, "on": g.set["net_on"], "sums": sums(plan), "rows": [shown(r) for r in fit[n * PAGE:(n + 1) * PAGE]], "fit": len(fit), "page": n, "pages": (len(fit) + PAGE - 1) // PAGE, "states": STATES, "groups": [[k, w] for k, w in addresses.GROUPS if any(r["group"] == k for r in plan.rows.values())],
-            "locations": sorted({r["location"] for r in plan.rows.values() if r["location"]}, key=str.lower), "read": info.get("addresses"), "run": progress(g.repairing) if g.repairing else None, "sync": g.progress, "busy": g.busy, "last": last_batch(links), "high": HIGH}
+    return {"now": now, "on": g.set["net_on"], "sums": sums(book), "rows": [shown(r) for r in fit[n * PAGE:(n + 1) * PAGE]], "fit": len(fit), "page": n, "pages": (len(fit) + PAGE - 1) // PAGE, "states": STATES, "groups": [[k, w] for k, w in addresses.GROUPS if any(r["group"] == k for r in book.rows.values())],
+            "locations": sorted({r["location"] for r in book.rows.values() if r["location"]}, key=str.lower), "read": info.get("addresses"), "run": progress(g.repairing) if g.repairing else None, "sync": g.progress, "busy": g.busy, "last": last_batch(links), "high": HIGH}
 
 
 def last_batch(links):
@@ -372,8 +371,7 @@ def last_batch(links):
 
 def pick(links, f, now):
     """{device: mark} of everything that can be repaired and fits, over all pages; for "select all"."""
-    plan = _plan(links, now)
-    rows = [r for r in narrow(plan.rows.values(), f) if r["do"] and r["state"] == "repair"]
+    rows = [r for r in narrow(plan(links, now).rows.values(), f) if r["do"] and r["state"] == "repair"]
     return {"marks": {str(r["device"]): r["mark"] for r in rows}, "count": len(rows)}
 
 
@@ -386,10 +384,10 @@ def _marks(body, more=()):
 
 def preview(links, body, now):
     """What would happen to the chosen devices, before anything does."""
-    marks, plan = _marks(body), Plan(links, now)
+    marks, book = _marks(body), Plan(links, now)
     rows, gone = [], []
     for key, mark in marks.items():
-        r = plan.rows.get(key)
+        r = book.rows.get(key)
         why = judge(r, mark)
         (gone if why else rows).append(dict(shown(r) if r else {"device": key, "name": "Device %d" % key}, why_not=why))
     count = lambda x: sum(x in r["do"] for r in rows)          # noqa: E731
@@ -519,7 +517,7 @@ def ignore(links, who, body, now):
 
 def export(links, f, now):
     from .virtview import table
-    rows = ordered(narrow(_plan(links, now).rows.values(), f), f.get("sort") or "state", f.get("order") == "down")
+    rows = ordered(narrow(plan(links, now).rows.values(), f), f.get("sort") or "state", f.get("order") == "down")
     return table(["Device", "Category", "Manufacturer", "Model", "Location", "Department", "IP address in NetMedic", "IP address in GLPI", "Discovered IP address", "Hardware address in NetMedic", "Hardware address in GLPI", "Confidence %", "State", "Proposed action", "Conflict", "Explanation"],
                  [[r["name"], addresses.NAMES[r["group"]], r["maker"], r["model"], r["location"], r["department"], r["now_ip"], " ".join(r["glpi_ips"]), r["found_ip"], r["now_mac"], r["glpi_mac"], r["confidence"], dict(STATES)[r["state"]], r["text"], r["conflict"], r["why"]] for r in rows])
 

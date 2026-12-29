@@ -505,6 +505,9 @@ class Connections:
                     out[key] = [r for r in rows if private or r["field"] not in PEOPLE]
                     if not private:
                         out["left_out"] = list(PEOPLE)
+            rules = self.db.all("SELECT data, who, since, last, matches FROM net_rule ORDER BY id")
+            if rules:
+                out["net_rules"] = rules
         extra = self.virtual.for_backup() if self.virtual else None
         if extra:
             out["virtual"] = extra
@@ -525,6 +528,11 @@ class Connections:
         out.update({k: [plain(r, kinds) for r in content[k]] for k, kinds in (("facts", facts), ("ignored", ignored)) if k in content})
         if "left_out" in content:
             out["left_out"] = list(PEOPLE) if content["left_out"] == list(PEOPLE) else self._bad()
+        if "net_rules" in content:
+            from . import netrules
+            out["net_rules"] = [plain(r, {"data": text, "who": text, "since": (int, float), "last": (int, float, type(None)), "matches": number}) for r in content["net_rules"]]
+            for r in out["net_rules"]:
+                netrules.clean(json.loads(r["data"]))
         for r in out["agents"]:
             if not isinstance(json.loads(r["setup"]), dict):
                 self._bad()
@@ -554,8 +562,10 @@ class Connections:
                 x.restore(content["services"].get(x.name))
         if self.virtual:
             self.virtual.restore(content)
-        if self.used() or content["links"] or content["agents"] or content.get("facts") or content.get("ignored"):
+        if self.used() or content["links"] or content["agents"] or content.get("facts") or content.get("ignored") or content.get("net_rules"):
             born, db = self.born(), self.db
+            if "net_rules" in content:
+                db.write(("DELETE FROM net_rule", ()), *[("INSERT INTO net_rule (data, who, since, last, matches) VALUES (?, ?, ?, ?, ?)", [r[k] for k in ("data", "who", "since", "last", "matches")]) for r in content["net_rules"]])
             mine = lambda rows: [r for r in rows if born.get(r["device"]) == r["born"]]
             for table, key in (("fact", "facts"), ("ignored", "ignored")):
                 if key in content:

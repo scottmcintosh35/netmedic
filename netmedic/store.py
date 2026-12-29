@@ -388,6 +388,7 @@ class Store(Database):
                        ("DELETE FROM incident WHERE end < ?", (limit,)), (OLD % ("sample", "sample", "sample", "time"), (max(limit, now - RAW_SECONDS),)))
         cut(now - days * 86400)
         months, history = now - report_months * 30.5 * 86400, now - days * 86400
+        self.write(("DELETE FROM address_log WHERE time < ? AND id NOT IN (SELECT max(id) FROM address_log GROUP BY device)", (now - max(days, 730) * 86400,)), ("DELETE FROM device_net WHERE device NOT IN (SELECT id FROM device)", ()))
         self.write(("DELETE FROM message WHERE created < ? AND next IS NULL", (now - 30 * 86400,)), ("DELETE FROM report WHERE end < ?", (months,)), ("DELETE FROM cases WHERE end < ?", (min(months, history),)),
                    ("DELETE FROM case_note WHERE cid NOT IN (SELECT id FROM cases)", ()),
                    ("DELETE FROM case_event WHERE cid NOT IN (SELECT id FROM cases)", ()), ("DELETE FROM outage WHERE cid NOT IN (SELECT id FROM cases)", ()), ("DELETE FROM outage_hand WHERE incident NOT IN (SELECT id FROM incident)", ()), ("DELETE FROM day WHERE date < ?", (time.strftime("%Y-%m-%d", time.gmtime(months)),)), ("DELETE FROM warning WHERE ended < ?", (min(months, history),)),

@@ -3,8 +3,6 @@
 The list of devices knows only the addresses of now. Here, each change is written down: by a scan, by GLPI, or by a person. So one can
 also ask the other way round: which device had this address last month? A failure of a connection changes no address, and so writes nothing.
 """
-import time
-
 from . import unify
 from .core import UserError
 
@@ -80,8 +78,3 @@ def search(store, q, page=0):
     n = store.one("SELECT count(*) AS n FROM address_log WHERE " + cond, *more)["n"]
     rows = store.all("SELECT * FROM address_log WHERE %s ORDER BY id DESC LIMIT ? OFFSET ?" % cond, *(more + [PAGE, page * PAGE]))
     return {"q": q, "rows": [shown(r, _there(store, rows)) for r in rows], "total": n, "page": page, "pages": (n + PAGE - 1) // PAGE}
-
-
-def clean_up(store, days, now=None):
-    """Older than the history is kept: but the newest entry of each device stays."""
-    store.write(("DELETE FROM address_log WHERE time < ? AND id NOT IN (SELECT max(id) FROM address_log GROUP BY device)", ((now or time.time()) - max(days, 730) * 86400,)))
