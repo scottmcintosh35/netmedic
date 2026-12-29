@@ -22,7 +22,7 @@ import threading
 import time
 import zipfile
 
-from . import alerts, connections, devices, journal, localtime, lookbackup, notices, permissions, profiles, settings, sites, termstore, virtstore
+from . import alerts, connections, devices, journal, localtime, lookbackup, merakistore, notices, permissions, profiles, settings, sites, termstore, virtstore
 from .core import VERSION, UserError
 from .dashstore import Dash
 from .settings import write_json
@@ -34,21 +34,21 @@ try:
 except ImportError:                                        # optional; everything else works without it
     Fernet = None
 
-FORMAT, MAGIC = 6, b"NETMEDIC ENCRYPTED BACKUP 1\n"
+FORMAT, MAGIC = 7, b"NETMEDIC ENCRYPTED BACKUP 1\n"
 NAME = re.compile(r"^netmedic-(manual|auto|safety|upload)-\d{8}-\d{6}(?:-\d{1,3})?\.(zip|nmb)$")
 KINDS = {"manual": "Made by hand", "auto": "Made by schedule", "safety": "Made before a restore", "upload": "Uploaded"}
 PARTS = [("settings", "Settings"), ("services", "Saved services"), ("devices", "Devices and their maintenance history"), ("sites", "Locations"), ("alerts", "Email, webhook and maintenance windows"), ("accounts", "Accounts, roles and ways to sign in"), ("connections", "Connections to other systems"), ("baselines", "Known good baselines"),
          ("favorites", "Favorites")] + lookbackup.PARTS + [("terminal", "SSH connections, their logins and the presets of the Live Terminal"), ("history", "Monitoring history, incidents, notifications, stored runs, traffic of ports and tickets")]
 FILES = {"settings": r"settings\.json", "services": r"services\.json", "devices": r"(?:devices|look/remarks)\.json", "sites": r"(?:sites|reporting)\.json", "alerts": r"alerts\.json", "accounts": r"(?:accounts|access)\.json", "baselines": r"baselines/[0-9a-f]{12}\.json", "favorites": r"favorites\.json", "connections": r"connections\.json",
-         "history": r"history/(?:monitor\.db|connect\.db|dash\.db|virt\.db|runs/[0-9a-f]{16}\.json)"}
+         "history": r"history/(?:monitor\.db|connect\.db|dash\.db|virt\.db|meraki\.db|runs/[0-9a-f]{16}\.json)"}
 FILES.update(lookbackup.FILES, terminal=r"terminal\.json")
 MAX_JSON, MAX_TOTAL, MAX_FILES, MAX_SEALED = 20 << 20, 6 << 30, 20000, 200 << 20         # MAX_SEALED: Fernet needs the whole file in memory
 WAYS = {"rules": "Rules for signing in", "blocked": "Blocked names", "directory": "Signing in with a directory", "sso": "Single sign-on"}
 KEEP_SAFETY, KEEP_UPLOADS, RETRY = 5, 3, 3600
 NET = ("device", "born", "given", "time", "url")
 DEVICE = ("id",) + devices.FIELDS + ("ip", "state", "source", "created", "first", "last")
-VIRT = "history/" + virtstore.FILE
-DATABASES = ("history/" + FILE, "history/" + connections.FILE, lookbackup.HISTORY, VIRT)
+VIRT, CLOUD = "history/" + virtstore.FILE, "history/" + merakistore.FILE
+DATABASES = ("history/" + FILE, "history/" + connections.FILE, lookbackup.HISTORY, VIRT, CLOUD)
 _busy = threading.Lock()
 
 
@@ -161,7 +161,7 @@ class Backups:
             _key(password, b"0" * 16)                      # refuse a short password before any work
         with _busy:
             name, where = self._place(kind, "nmb" if password else "zip")
-            part, temp, other, load, virt = where + ".part", None, None, None, None
+            part, temp, other, load, virt, cloud = where + ".part", None, None, None, None, None
             try:
                 files, term = self.collect(history, private), self.app.terminal.store
                 if term and kind == "safety" or term and password and private and "terminal" in files:
@@ -172,8 +172,8 @@ class Backups:
                             files["connections"]["connections.json"]["services"][x.name] = x.for_backup(True, True)
                 store = self.app.monitor.store
                 if history and store:
-                    links, look = self.app.links, self.app.look
-                    if shutil.disk_usage(self.folder).free < 3 * (store.size() + (links.db.size() if links.used() else 0) + (look.db.size() if look.usable() else 0) + (links.virtual.db.size() if links.virtual.used() else 0)) + (50 << 20):
+                    links, look, meraki = self.app.links, self.app.look, self.app.links.services["meraki"]
+                    if shutil.disk_usage(self.folder).free < 3 * (store.size() + (links.db.size() if links.used() else 0) + (look.db.size() if look.usable() else 0) + (links.virtual.db.size() if links.virtual.used() else 0) + (meraki.db.size() if meraki.used() else 0)) + (50 << 20):
                         raise UserError("There is not enough free disk space for a backup with the history.")
                     temp = where + ".db.part"
                     store.copy(temp)
@@ -193,7 +193,13 @@ class Backups:
                         virt = where + ".virt.db.part"
                         links.virtual.db.copy(virt)
                         files["history"][VIRT] = virt
-                manifest = {"format": FORMAT if virt or "virtual" in files.get("connections", {}).get("connections.json", {}) else 5 if "terminal" in files else _format(files.get("connections", {}).get("connections.json"), other, load or lookbackup.REMARKS in files.get("devices", {}) or any(p in files for p, _ in lookbackup.PARTS)), "program": "netmedic", "version": VERSION, "schema": SCHEMA, "links": connections.Links.schema, "look": Dash.schema, "virt": virtstore.Virt.schema, "created": time.time(), "host": socket.gethostname(), "name": settings.current()["site_name"], "kind": kind, "private": private, "files": {}, "parts": [k for k, _ in PARTS if k in files]}
+                    if meraki.used():
+                        cloud = where + ".meraki.db.part"
+                        meraki.db.copy(cloud)
+                        if not private:
+                            _forget_users(cloud)
+                        files["history"][CLOUD] = cloud
+                manifest = {"format": FORMAT if cloud or "meraki" in files.get("connections", {}).get("connections.json", {}).get("services", {}) else 6 if virt or "virtual" in files.get("connections", {}).get("connections.json", {}) else 5 if "terminal" in files else _format(files.get("connections", {}).get("connections.json"), other, load or lookbackup.REMARKS in files.get("devices", {}) or any(p in files for p, _ in lookbackup.PARTS)), "program": "netmedic", "version": VERSION, "schema": SCHEMA, "links": connections.Links.schema, "look": Dash.schema, "virt": virtstore.Virt.schema, "meraki": merakistore.Store.schema, "created": time.time(), "host": socket.gethostname(), "name": settings.current()["site_name"], "kind": kind, "private": private, "files": {}, "parts": [k for k, _ in PARTS if k in files]}
                 with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f, zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
                     for content in files.values():
                         for inner, value in content.items():
@@ -210,7 +216,7 @@ class Backups:
             except OSError as e:
                 raise UserError("the backup could not be written: %s" % (e.strerror or e))
             finally:
-                for x in (part, temp, other, load, virt):
+                for x in (part, temp, other, load, virt, cloud):
                     if x and os.path.exists(x):
                         os.unlink(x)
         self.tidy()
@@ -327,8 +333,8 @@ class Backups:
         if names != ["manifest.json"]:
             raise UserError("The backup contains something that does not belong there: %s" % next(n for n in names if n != "manifest.json")[:60])
         if "history" in parts and "history/" + FILE in parts["history"]:
-            schema, others, look, virt = m.get("schema"), m.get("links", 1), m.get("look", 1), m.get("virt", 1)
-            if any(isinstance(x, bool) or not isinstance(x, int) for x in (schema, others, look, virt)) or schema > SCHEMA or others > connections.Links.schema or look > Dash.schema or virt > virtstore.Virt.schema:
+            schema, others, look, virt, cloud = m.get("schema"), m.get("links", 1), m.get("look", 1), m.get("virt", 1), m.get("meraki", 1)
+            if any(isinstance(x, bool) or not isinstance(x, int) for x in (schema, others, look, virt, cloud)) or schema > SCHEMA or others > connections.Links.schema or look > Dash.schema or virt > virtstore.Virt.schema or cloud > merakistore.Store.schema:
                 raise UserError("The history in this backup was written by a newer NetMedic (%s). Update this one first." % m["version"][:20])
         return m, self._clean(parts, notes), notes
 
@@ -453,6 +459,12 @@ class Backups:
                 load.close()
                 if damaged:
                     raise UserError("The history in the backup is damaged.")
+            if CLOUD in parts["history"]:
+                cloud = merakistore.Store(folder)
+                damaged = cloud.note_text
+                cloud.close()
+                if damaged:
+                    raise UserError("The history in the backup is damaged.")
             if VIRT in parts["history"]:
                 virt = virtstore.Virt(folder)
                 damaged = virt.note_text
@@ -504,6 +516,7 @@ class Backups:
             if new.get("left_out"):                        # these stay as they are
                 now = dict(now, **{k: [r for r in now.get(k, []) if r["field"] not in new["left_out"]] for k in ("facts", "ignored")})
             stay = {x.name for x in links.virtual.all()} if links.virtual and "virtual" not in new else ()          # a backup from before 1.12.0 does not know them
+            stay = set(stay) | ({"meraki"} if "meraki" not in new["services"] else set())          # neither does one from before 1.13.0 know Cisco Meraki
             for x in links.all():
                 stored = new["services"].get(x.name)
                 if x.name not in stay and (stored is not None or os.path.exists(x.path)):
@@ -550,6 +563,8 @@ class Backups:
                     lines.append("The recorded traffic of ports, traps and tickets are replaced as well")
                 if VIRT in new:
                     lines.append("The recorded history of clusters, guests, Ceph and backups is replaced as well")
+                if CLOUD in new:
+                    lines.append("The recorded history of Cisco Meraki is replaced as well")
                 if lookbackup.HISTORY in new:
                     lines.append("The recorded processor and memory load of devices is replaced as well")
                 warn.append("Everything that was recorded after the backup is lost, unless you restore the safety backup.")
@@ -643,6 +658,8 @@ class Backups:
             app.signin.look_again_soon()
         if "connections" in parts:
             app.links.restore(parts["connections"])
+        if parts.get("history", {}).get(CLOUD):            # after the connection: another address there means that everything known before is forgotten
+            app.links.services["meraki"].swap(parts["history"][CLOUD])
         if "terminal" in parts:
             app.terminal.db().replace(parts["terminal"])
         if "baselines" in parts:
@@ -809,6 +826,19 @@ def _forget_secrets(path, private):
         if not private and db.execute("SELECT 1 FROM sqlite_master WHERE name = 'trail_state'").fetchone():          # the next synchronization reads it again, and reports nothing as new
             db.execute("DELETE FROM trail_state WHERE source = 'glpi'")
             db.execute("DELETE FROM trail WHERE source = 'glpi' AND (kind = 'name' OR device IS NULL)")
+        db.commit()
+        db.execute("VACUUM")
+    finally:
+        db.close()
+
+
+def _forget_users(path):
+    """Who is signed in at a device of the network is not in a backup without a password either."""
+    import sqlite3
+    db = sqlite3.connect(path)
+    try:
+        db.execute("PRAGMA secure_delete = ON")
+        db.execute("UPDATE client SET user = ''")
         db.commit()
         db.execute("VACUUM")
     finally:

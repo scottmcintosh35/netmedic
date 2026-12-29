@@ -564,6 +564,8 @@ class Connections:
         """Put the settings of a backup in the place of those of now. Devices that do not exist any more are left out."""
         ours = {x.name for x in self.virtual.all()} if self.virtual else set()
         for x in self.all():
+            if x.name == "meraki" and x.name not in content["services"]:
+                continue                                   # a backup from before 1.13.0 does not know it: it stays as it is
             if x.name not in ours and (x.name in content["services"] or os.path.exists(x.path)):
                 x.restore(content["services"].get(x.name))
         if self.virtual:

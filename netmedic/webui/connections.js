@@ -116,6 +116,15 @@ function addressNumbers(a) {
     Object.keys(a.errors || {}).length ? h("ul", null, Object.entries(a.errors).map(([k, t]) => h("li", null, h("b", null, k), ": " + t))) : null, (a.groups || []).length ? table(["Category", ...heads.map(([, text]) => ({text, num: true}))], a.groups.map(g => [g.name, ...heads.map(([k]) => g[k])]), {label: "Network addresses", class: "numbers"}) : null,
     h("div", {class: "row"}, linkButton("Network Repair", "tools", "#/glpi/repair")));
 }
+/** Cisco Meraki: how much of the API is used, what was read when, and what is joined. */
+function cloudNumbers(c, now) {
+  const num = text => ({text, num: true}), u = c.usage, refused = c.jobs.filter(j => j.refused), old = c.jobs.filter(j => j.old || j.failed), n = v => v === null || v === undefined ? "–" : String(v);
+  return h("details", {open: refused.length > 0, "data-cloud": ""}, h("summary", null, "Requests and what was read: ", old.length ? plural(old.length, "kind") + " of information not up to date" : "everything is up to date"),
+    h("dl", {class: "facts"}, [["Organizations and networks", `${c.orgs}, ${c.nets}`], ["Devices", c.devices], ["Joined with devices of NetMedic", `${c.joined} of ${c.devices}`], ["Switch ports", c.ports], ["Clients online", c.clients], ["of them in the list of devices", c.known], ["Requests in 24 hours", u.day], ["Asked to wait", u.limited ? `${plural(u.limited, "time")}, ${duration(Math.max(1, u.waited))} in all` : "Never"], ["Requests that failed", u.bad], ["Limit of Meraki", c.wait > 0 ? `Waiting for ${Math.ceil(c.wait)} s` : "Not reached"]].map(([k, v]) => h("div", null, h("dt", null, k), h("dd", null, String(v))))),
+    c.notes.length ? h("ul", null, c.notes.map(t => h("li", null, t))) : null,
+    table(["Information", "Last read", num("Read for"), num("Entries"), "Result"], c.jobs.map(j => [j.title, j.worked ? ago(j.worked, now) : "Never", n(j.places), n(j.got), h("span", {class: "row nowrap start"}, statusIcon(j.failed ? "attention" : j.old ? "attention" : j.worked ? "healthy" : "untested", 18), h("span", null, j.refused ? `The key may not read this. ${j.error}` : j.failed ? j.error : j.old ? "Out of date" : j.worked ? "It worked" : "Not read yet"))]), {label: "What was read"}),
+    h("div", {class: "row"}, linkButton("Devices to check", "compare", "#/meraki/review")));
+}
 /** One connection in the Integration Health Center. */
 function healthOf(x, d, again) {
   const error = errorLine(), out = h("div"), n = v => v === null || v === undefined ? "–" : String(v), certificate = x.certificate;
@@ -133,7 +142,7 @@ function healthOf(x, d, again) {
   return h("article", {class: "linkhealth stack", "data-link": x.id, "aria-label": x.title}, h("div", {class: "row spread"}, h("h3", null, x.title), h("span", {class: "row"}, x.stale && h("span", {class: "badge attention"}, "Out of date"), stateLine(x, d.now))),
     x.cause ? h("div", {class: "notebox attention"}, h("p", null, h("b", null, x.cause + ". "), x.error), h("ul", null, x.advice.map(a => h("li", null, a)))) : x.advice.length ? h("p", null, x.advice.join(" ")) : null,
     h("dl", {class: "facts"}, facts.map(([k, v]) => h("div", null, h("dt", null, k), h("dd", null, v)))),
-    x.addresses ? addressNumbers(x.addresses) : null, d.may ? h("div", {class: "row"}, sync, test) : null, error, out,
+    x.addresses ? addressNumbers(x.addresses) : null, x.cloud ? cloudNumbers(x.cloud, d.now) : null, d.may ? h("div", {class: "row"}, sync, test) : null, error, out,
     x.rounds.length ? h("details", null, h("summary", null, "The last synchronizations"), table(["When", {text: "Took", num: true}, {text: "Records", num: true}, {text: "Changed", num: true}, "Result"], x.rounds.map(r => [when(r.time), duration(Math.max(1, r.seconds)), n(r.got), n(r.changed), r.error ? h("span", {class: "error"}, r.error) : "It worked"]))) : null);
 }
 async function one(box, name) {
