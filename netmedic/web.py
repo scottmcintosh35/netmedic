@@ -35,14 +35,18 @@ from .connections import installed
 from .baselines import Baselines
 from .core import VERSION, UserError, ui
 from .dashstore import Desk as Look
+from .depends import Depends
 from .history import History
 from .monitoring import PERIODS, Monitor
+from .outages import Outages
 from .permissions import MAIN, allowed
 from .profile import Recorder
 from .privacy import HIDDEN, display_target, safe_text, safe_values
+from .mailing import Mailing
+from .trail import Trail
 from .wizard import Wizard
 
-SCRIPTS = ["terminal", "app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "reporting", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "glpiimport", "importpreview", "columns", "importer", "tickets", "termview", "termlink", "termpanes", "termguide", "termready", "termssh", "pdf", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "known", "techhome", "statusview", "statuspage", "status", "map", "mapdraw", "mapmany", "mapside", "maplayout"]
+SCRIPTS = ["terminal", "app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "reporting", "mailings", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "outages", "outageview", "depend", "changelog", "tablekit", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "glpiimport", "importpreview", "columns", "importer", "tickets", "termview", "termlink", "termpanes", "termguide", "termready", "termssh", "pdf", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "known", "techhome", "statusview", "statuspage", "status", "map", "mapdraw", "mapmany", "mapside", "maplayout"]
 STYLES = ["style", "frame", "boards", "wall", "map", "device", "status", "reports", "terminal"]
 VENDOR = {"xterm.mjs": "text/javascript; charset=utf-8", "xterm-fit.mjs": "text/javascript; charset=utf-8", "xterm-search.mjs": "text/javascript; charset=utf-8", "xterm-links.mjs": "text/javascript; charset=utf-8", "xterm.css": "text/css; charset=utf-8", "xterm-license.txt": "text/plain; charset=utf-8"}          # xterm.js, unchanged; only the Live Terminal loads it
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/wall": ("wall.html", "text/html; charset=utf-8"), "/status": ("status.html", "text/html; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
@@ -328,7 +332,7 @@ SSO_PAGE = """<!DOCTYPE html>
 """
 SSO_DONE = (SSO_PAGE % ('<meta http-equiv="refresh" content="0; url=/">', "You are signed in", "One moment, NetMedic opens.", "/")).encode()
 ONLY_ASKS = ("/api/terminal", "/api/widgets", "/api/notices/read", "/api/brand/try", "/api/map/layout")        # sent often, and nothing changes that others see
-HERE = tuple("/api/" + x for x in ("solve", "status", "jobs", "commands", "overview", "favorites", "files", "monitor", "changes", "baselines", "warnings", "devices", "device", "map", "services", "system", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "tickets", "about"))       # what is about this installation itself
+HERE = tuple("/api/" + x for x in ("solve", "status", "jobs", "commands", "overview", "favorites", "files", "monitor", "changes", "baselines", "warnings", "devices", "device", "map", "services", "system", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "tickets", "about", "trail", "dependencies", "mailings"))       # what is about this installation itself
 
 
 class App:
@@ -353,9 +357,13 @@ class App:
         self.links, self.look = installed(self.monitor, data, self.log), Look(data)
         self.links.notes = lambda device: self.look.usable() and self.look.db.one("SELECT 1 AS x FROM remark WHERE device = ?", device)
         self.links.ports.told, self.monitor.alerts.letterhead = Recorder(self.look), self.letterhead
+        self.depends = Depends(self)
+        self.monitor.mind = Outages(self)
+        self.monitor.trail = self.links.trail = self.trail = Trail(self)
+        self.mailing = Mailing(self)
         self.terminal = terminal.Terminal(self)
         self.backups = Backups(self)
-        self.monitor.chores += [self.backups.tick, self.signin.look_again, lambda s, now: self.log.clean(self.access.rules["log_days"], now), self.links.tick]
+        self.monitor.chores += [self.backups.tick, self.signin.look_again, lambda s, now: self.log.clean(self.access.rules["log_days"], now), self.links.tick, self.depends.tick, self.trail.tick, self.mailing.tick]
 
     def _load_runs(self):
         for d in self.history.load():
@@ -374,6 +382,8 @@ class App:
         self._load_runs()
         self.compared, self.monitor.cleaned = (None, 0.0, None), 0.0
         self.look.shelf.clear()
+        self.depends.dirty()
+        self.trail.settings = dict(settings.current())
         self.links.reload()
         self.monitor.refresh()
 
@@ -753,6 +763,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         change = who and self.command in ("POST", "DELETE") and accesslog.change_of(self.command, urlsplit(self.path).path, self.sent)
         if change:
             self.note(who, *change)
+        if who and self.command in ("POST", "DELETE") and not self.path.startswith(ONLY_ASKS):
+            self.app.trail.safely(self.app.trail.done, who, self.command, urlsplit(self.path).path, change)
 
     def _head(self, code, kind, length=None, extra=()):
         if self.actor and self.command not in ("GET", "HEAD") and not self.path.startswith(ONLY_ASKS):

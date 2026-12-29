@@ -1,10 +1,12 @@
 """Widgets about the network: its state, incidents, warnings, performance, locations and history."""
 import datetime
 
-from . import daybook, early, localtime
+from . import daybook, early, localtime, outagebook, trail
 from .core import UserError
+from .localtime import lasting
 from .monitoring import PERIODS
 from .parts import plain
+from .permissions import Names
 from .widgets import RANK, off, widget, worst
 
 CRITICAL = ("gateway", "internet", "dns", "site", "port")
@@ -123,6 +125,35 @@ def outages(r, f, o):
     period = f.get("range", "7d")
     rows = pick_cases(r, f, r.cases(r.now - PERIODS[period][1]))
     return {"shape": "list", "rows": rows_of(rows[:20], r), "total": len(rows), "good": True, "empty": "Nothing failed in %s." % MINUTE_TEXT[period], "note": "In %s." % MINUTE_TEXT[period], "link": "#/incidents"}
+
+
+@widget("causes", "Outages and their causes", "Incidents and warnings", "What is behind the failures of now, whether that is confirmed, and how much hangs on it.", need="incidents", here=False, size=(6, 4), filters=("site",), icon="attention")
+def causes(r, f, o):
+    names = r.names if f.get("site") is None else Names.of(r.names, {"sites": [f["site"]]})
+    total, found = outagebook.rows(r.app, names, {"view": "active", "sort": "severity"}, r.now, 0, 20)
+    rows = [{"status": "problem" if x["severity"] in ("critical", "high") else "attention", "title": x["title"], "text": ", ".join(y for y in (r.names.get(x["site"], "") if len(r.names) > 1 else "", "%d affected" % x["total"] if x["total"] else "", "%s: %s" % ("Cause" if x["confirmed"] else "Suspected cause", x["cause"]) if x["cause"] else "") if y),
+             "note": x["assignee"] or "", "start": x["start"], "end": x["end"], "link": "#/incidents/%d" % x["id"]} for x in found]
+    return {"shape": "list", "count": total, "count_text": "going on", "status": worst([x["status"] for x in rows]) if rows else "healthy", "rows": rows, "total": total, "good": True, "empty": "Nothing is down.", "link": "#/outages"}
+
+
+@widget("reaction", "How fast outages are solved", "Incidents and warnings", "The average time until an outage is noticed, acknowledged and over.", need="incidents", here=False, size=(4, 3), filters=("site", "range"), icon="clock")
+def reaction(r, f, o):
+    period = f.get("range", "30d")
+    m = outagebook.middle(r.store, r.names, r.now - PERIODS[period][1], r.now, "" if f.get("site") is None else " AND c.site = ?", *([] if f.get("site") is None else [f["site"]]))
+    if not m["n"]:
+        return off("There was no outage in %s." % MINUTE_TEXT[period])
+    say = lambda v: lasting(v) if v is not None else "-"          # noqa: E731
+    return {"shape": "status", "status": "info", "title": "%s until it works again" % lasting(m["recover"]) if m["recover"] is not None else "Nothing is over yet", "text": "Average of %d outage%s in %s." % (m["n"], "" if m["n"] == 1 else "s", MINUTE_TEXT[period]),
+            "facts": [["Until noticed", say(m["detect"])], ["Until acknowledged", say(m["react"])]], "link": "#/outages"}
+
+
+@widget("trail", "Latest network changes", "History", "What was changed in the network and in NetMedic, the newest first.", need="devices", size=(6, 4), filters=("range",), icon="compare")
+def latest(r, f, o):
+    period = f.get("range", "7d")
+    rows = r.store.all("SELECT * FROM trail WHERE time >= ? ORDER BY time DESC, id DESC LIMIT 20", r.now - PERIODS[period][1])
+    total = r.store.one("SELECT count(*) AS n FROM trail WHERE time >= ?", r.now - PERIODS[period][1])["n"]
+    return {"shape": "list", "rows": [{"status": {"problem": "problem", "attention": "attention"}.get(x["severity"], "info"), "title": trail.sentence(x), "text": x["location"], "note": x["who"] if r.people else "", "time": x["time"], "link": "#/changes/history" + ("?device=%d" % x["device"] if x["device"] else "")} for x in rows],
+            "total": total, "empty": "Nothing was changed in %s." % MINUTE_TEXT[period], "note": "In %s." % MINUTE_TEXT[period], "link": "#/changes/history"}
 
 
 @widget("recoveries", "Recent recoveries", "Incidents and warnings", "What works again, the newest first.", here=False, size=(4, 4), filters=("site", "department", "device", "group", "service", "range"), icon="check")

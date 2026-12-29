@@ -65,13 +65,13 @@ $("collapse").addEventListener("click", () => { const on = !$("shell").classList
 /** The pages in the menu: [heading, [address, name, icon]...]. What somebody may not open is not in it; the server refuses it in any case. */
 function pages() {
   const me = state.me, live = me.settings.terminal && ["terminal", "Live Terminal", "tools"];
-  if (!me.here) return [["", ["sites", "Locations", "destination"], ["incidents", "Incidents", "pulse"], ["calendar", "Calendar", "calendar"], ["reports", "Reports", "report"], ["boards", "Dashboards", "board"], me.status && ["status", "Service status", "healthy"]], ["More", ["help", "Help", "help"], ["settings", "Settings", "settings"]]];
+  if (!me.here) return [["", ["sites", "Locations", "destination"], can("incidents") && ["outages", "Outages", "attention"], ["incidents", "Incidents", "pulse"], ["calendar", "Calendar", "calendar"], ["reports", "Reports", "report"], ["boards", "Dashboards", "board"], me.status && ["status", "Service status", "healthy"]], ["More", ["help", "Help", "help"], ["settings", "Settings", "settings"]]];
   const tech = state.mode === "technician" && can("tools"), full = advanced(), locations = (me.locations || can("sites")) && ["sites", "Locations", "destination"], devices = can("devices") && ["devices", "Devices", "server"], map = devices && ["map", "Network map", "map"], tickets = linked("desk") && can("technical details") && ["tickets", "Tickets", "mail"];
   const over = [["", "Home", "home"], ["boards", "Dashboards", "board"], me.status && ["status", "Service status", "healthy"]], watch = ["Monitoring", ["monitor", "Monitoring", "pulse"]], more = ["More", ["help", "Help", "help"], ["settings", "Settings", "settings"]];
   if (!tech && !full) return [["", ...over, ["monitor", "Monitoring", "pulse"], locations, devices, map, ["reports", "Reports", "report"], live, ["runs", can("all runs") ? "Runs" : "My tests", "history"]], more];
-  return [["", ...over], [...watch, ["incidents", "Incidents", "attention"], tickets, locations, devices, map, ["reports", "Reports", "report"]], ["Diagnostics", live, ["solve", "Guided tests", "heart"], ["runs", "Runs", "history"], full && ["files", "Files and snapshots", "folder"], full && ["tools", "All tools explained", "tools"]], more];
+  return [["", ...over], [...watch, can("incidents") && ["outages", "Outages", "attention"], ["incidents", "Incidents", "bell"], tickets, locations, devices, map, ["reports", "Reports", "report"]], ["Diagnostics", live, ["solve", "Guided tests", "heart"], ["runs", "Runs", "history"], full && ["files", "Files and snapshots", "folder"], full && ["tools", "All tools explained", "tools"]], more];
 }
-const PARENT = {health: "reports", changes: "monitor", warnings: "monitor", calendar: "monitor", traps: "monitor", zabbix: "monitor", incidents: "monitor", tickets: "monitor", netbox: "devices", glpi: "devices", setup: "settings", job: "runs", report: "runs", run: "tools", about: "help", known: "", contact: "help", start: "", walls: "boards"};
+const PARENT = {health: "reports", changes: "monitor", warnings: "monitor", calendar: "monitor", traps: "monitor", zabbix: "monitor", incidents: "monitor", outages: "monitor", dependencies: "outages", tickets: "monitor", netbox: "devices", glpi: "devices", setup: "settings", job: "runs", report: "runs", run: "tools", about: "help", known: "", contact: "help", start: "", walls: "boards"};
 export function drawMenu(page) {
   const groups = pages().map(([head, ...links]) => [head, ...links.filter(Boolean)]).filter(g => g.length > 1), all = groups.flatMap(g => g.slice(1)).map(x => x[0]), here = all.includes(page) ? page : PARENT[page];
   $("nav").replaceChildren(...groups.flatMap(([head, ...links]) => [head && h("h2", null, head), ...links.map(([p, text, pic]) => h("a", {href: "#/" + p, "aria-current": here === p ? "page" : null}, icon(pic, 20), h("span", null, text)))]).filter(Boolean));
@@ -83,7 +83,7 @@ let seen = null;
 /** Home > Monitoring > Incidents > the name of the one. The last part is the heading of the page, as soon as there is one. */
 export function trail(page, title, names, box, inner) {
   if (seen) seen.disconnect();
-  const parts = [], last = h("span", {"aria-current": "page"}, title);
+  const parts = [], last = h("span", {"aria-current": "page", title}, title);
   for (let p = PARENT[page]; p; p = PARENT[p]) parts.unshift([p, names[p]]);
   if (page && page !== "start" && state.me.here) parts.unshift(["", "Home"]);
   if (inner) parts.push([page, title]);

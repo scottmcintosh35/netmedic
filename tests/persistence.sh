@@ -4,7 +4,7 @@
 # It uses a container and a volume of its own, and removes both at the end.
 set -eu
 export MSYS_NO_PATHCONV=1                                  # Git for Windows: leave /data alone
-NEW=$1 OLD=${2:-ghcr.io/scottmcintosh35/netmedic:1.9.1} NAME=netmedic-persistence-$$
+NEW=$1 OLD=${2:-ghcr.io/scottmcintosh35/netmedic:1.9.2} NAME=netmedic-persistence-$$
 trap 'docker rm -f "$NAME" > /dev/null 2>&1 || true; docker volume rm "$NAME" > /dev/null 2>&1 || true' EXIT INT TERM
 
 replace() {
@@ -72,6 +72,13 @@ def looks():                                               # branding, dashboard
     assert [o["name"] for o in p["offers"]] == ["Bookkeeping"] and [a["title"] for a in p["news"]] == ["Slow today"], p
     device = next(d["id"] for d in call("/api/devices")["devices"] if d["name"] == "Test switch")
     assert [n["text"] for n in call("/api/device/%d" % device)["remarks"]] == ["Second shelf"], call("/api/device/%d" % device)
+def causes():                                              # what 1.11.0 stores: a dependency, a change, a technician, a regular report
+    d = call("/api/dependencies?hand=1")
+    assert [r["note"] for r in d["rows"]] == ["By hand"], d
+    assert any(r["kind"] and r["who"] for r in call("/api/trail?basis=administrative")["rows"]), call("/api/trail")
+    assert [r["label"] for r in call("/api/mailings")["rows"]] == ["Outage report"]
+    r = next(x for x in call("/api/outages?view=all")["rows"] if x["cause"] == "Ledger")
+    assert (r["assignee"], r["severity"]) == ("administrator", "critical"), r
 def shown():
     return call("/api/monitor?period=24h")
 HTTPS, inside = {"X-Netmedic": "1", "X-Forwarded-For": "127.0.0.2", "X-Forwarded-Proto": "https"}, [""]
@@ -182,12 +189,18 @@ offer = call("/api/page/offers", {"name": "Bookkeeping", "text": "", "icon": "ap
 call("/api/page/news", {"kind": "incident", "impact": "slow", "title": "Slow today", "text": "", "offers": [offer], "start": int(time.time()), "end": None, "expected": None, "incident": None})
 call("/api/page", {"audience": "everyone", "title": "Service status", "intro": "", "days": 30, "uptime": True, "history": True, "planned": True})
 looks()
+call("/api/dependencies", {"child": "device:%d" % device, "parent": box, "way": "power", "need": "all", "off": False, "note": "By hand"})
+call("/api/mailings", {"kind": "outages", "every": "month", "at": "07:00", "forms": ["html"], "to": "", "site": None, "on": True})
+wait(lambda: any(x["severity"] for x in call("/api/outages?view=all")["rows"]))
+call("/api/incidents/%d" % case["id"], {"assign": "administrator"})
+call("/api/incidents/%d" % case["id"], {"severity": "critical"})
+causes()
 b = call("/api/backup", {"history": True, "private": True, "password": "local-test-backup"})
 assert {"branding", "boards", "map", "statuspage"} <= {p["part"] for p in call("/api/backup/check", {"name": b["made"], "password": "local-test-backup"})["parts"]}, "parts of the look are missing in the backup"'
 replace "$NEW"
 ask "a killed and replaced container: the history goes on" '
 before("Hanna", "Bert", "Lea")
-linked(), looks(), ssh_kept()
+linked(), looks(), ssh_kept(), causes()
 assert refused("Bert", "local-test-bert-1") and call("/api/access")["rules"]["idle_hours"] == 8 and any(e["text"] == "Role saved" for e in call("/api/access/log")["events"])
 began, had = float(open("/data/expected").read()), points()
 wait(lambda: points() > had, 45)
@@ -200,7 +213,7 @@ call("/api/devices/%d" % device["id"], method="DELETE")
 made = call("/api/backup")["files"][0]["name"]             # and back from the encrypted backup, which is in the volume as well
 r = call("/api/backup/restore", {"name": made, "parts": ["devices", "map"], "password": "local-test-backup"})
 assert r["restored"]["parts"] and [d["name"] for d in call("/api/devices")["devices"] if d["name"] != "SSH router"] == ["Test switch"], r
-looks()                                                    # the note and the line on the map belong to the device again
+looks(), causes()                                          # the note and the line on the map belong to the device again
 call("/api/connections/zabbix", method="DELETE")
 r = call("/api/backup/restore", {"name": made, "parts": ["connections"], "password": "local-test-backup"})
 linked()'
@@ -231,7 +244,7 @@ before("Hanna", "Bert", "Lea")
 assert refused("Bert", "local-test-bert-1") and call("/api/login", {"name": "Lea", "password": "local-test-lea-1"}, cookie=[""])["ok"]
 assert shown()["on"] and history()[1]["start"] == float(open("/data/expected").read()) and [b["name"] for b in call("/api/baselines")] == ["First"]
 assert [d["name"] for d in call("/api/devices")["devices"] if d["name"] != "SSH router"] == ["Test switch"] and len(call("/api/backup")["files"]) >= 2
-linked(), looks(), ssh_kept()
+linked(), looks(), ssh_kept(), causes()
 role = next(r for r in call("/api/access")["roles"] if r["label"] == "Help desk")
 assert "wallboards" in role["chosen"], role
 print("the history file has %d KB" % (shown()["size"] / 1024))'

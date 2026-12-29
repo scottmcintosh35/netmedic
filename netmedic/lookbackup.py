@@ -13,7 +13,7 @@ import os
 import re
 import sqlite3
 
-from . import bell, boards, branding, permissions, statuspage, topology, wallboards, widgets
+from . import bell, boards, branding, depends, permissions, statuspage, topology, wallboards, widgets
 from .core import UserError
 from .dashstore import FILE, Dash, flag, line, words
 
@@ -23,6 +23,7 @@ REMARKS, HISTORY = "look/remarks.json", "history/" + FILE           # these two 
 BOARD = ("id", "owner", "name", "template", "shared", "audience", "locked", "data", "first", "created", "changed", "approved_by")
 WALL, SCREEN = ("id", "name", "data", "created", "changed"), ("id", "wall", "mark", "name", "browser", "created", "seen")
 NODE, EDGE = ("id", "name", "kind", "site", "department", "text", "target", "who", "time"), ("id", "a", "b", "born_a", "born_b", "label", "speed", "off", "who", "time")
+DEPEND = ("id", "child", "parent", "born_child", "born_parent", "way", "need", "off", "note", "who", "time")
 OFFER = ("id", "position", "name", "text", "icon", "parts", "state", "state_until", "slow")
 NEWS = ("id", "kind", "impact", "title", "text", "offers", "start", "end", "expected", "incident", "updates", "who", "created", "changed")
 REMARK = ("id", "device", "born", "time", "who", "text")
@@ -52,6 +53,8 @@ def collect(app, private):
     if private or any(b.values()):
         out["boards"] = {"look/boards.json": dict(b, screens=_rows(db, "display", SCREEN)) if private else b}
     m = {"kinds": db.get("map", {}).get("kinds", {}), "nodes": _rows(db, "node", NODE), "edges": _rows(db, "edge", EDGE), "places": db.all("SELECT layout, node, x, y FROM place ORDER BY layout, node")}
+    if db.one("SELECT 1 AS x FROM dependency"):
+        m["dependencies"] = _rows(db, "dependency", DEPEND)          # only if there are any, so that nothing looks changed to an older version
     if private or any(m.values()):
         out["map"] = {"look/map.json": m}
     news = _rows(db, "announcement", NEWS, "offers", "updates")
@@ -161,6 +164,13 @@ def _edge(r):
     return {"id": _number(r["id"]), "a": r["a"], "b": r["b"], "born_a": _time(r["born_a"], True), "born_b": _time(r["born_b"], True), "label": line(r, "label", 80), "speed": r["speed"], "off": _number(r["off"], 0, 2), "who": line(r, "who", 64), "time": _time(r["time"])}
 
 
+def _depend(r):
+    if any(not isinstance(r[k], str) or not re.match(r"^[^\x00-\x1f\x7f]{1,120}$", r[k]) for k in ("child", "parent")) or r["child"] == r["parent"]:
+        raise ValueError
+    return {"id": _number(r["id"]), "child": r["child"], "parent": r["parent"], "born_child": _time(r["born_child"], True), "born_parent": _time(r["born_parent"], True), "way": _of(r["way"], [w[0] for w in depends.WAYS]),
+            "need": _of(r["need"], [n[0] for n in depends.NEEDS]), "off": _number(r["off"], 0, 2), "note": line(r, "note", 200), "who": line(r, "who", 64), "time": _time(r["time"])}
+
+
 def _place(r):
     m = LAYOUT.match(r["layout"])
     if not m or m.group(2) not in [g for g, _ in topology.GROUPS] or not isinstance(r["node"], str) or not 1 <= len(r["node"]) <= 100 or any(isinstance(r[k], bool) or not isinstance(r[k], (int, float)) or not abs(r[k]) < 1e6 for k in "xy"):
@@ -216,7 +226,7 @@ def clean(part, x, notes):
     if part == "map":
         kinds = {k: _of(v, [k for k, _ in topology.KINDS if k not in ("site", "internet")]) for k, v in x["kinds"].items() if topology._KEY.match(k)}
         places = [_place(r) for r in x["places"]]
-        return {"kinds": kinds, "nodes": _all(x["nodes"], topology.MOST_NODES, _thing), "edges": _all(x["edges"], topology.MOST_EDGES, _edge), "places": places}
+        return {"kinds": kinds, "nodes": _all(x["nodes"], topology.MOST_NODES, _thing), "edges": _all(x["edges"], topology.MOST_EDGES, _edge), "places": places, "dependencies": _all(x.get("dependencies", []), depends.MOST, _depend)}
     return {"page": statuspage.clean(dict(statuspage.DEFAULTS, **{k: v for k, v in x["page"].items() if k in statuspage.DEFAULTS})), "offers": _all(x["offers"], statuspage.MAX_OFFERS, _offer), "news": _all(x["news"], statuspage.MAX_ANNOUNCEMENTS, _news)}
 
 
@@ -257,6 +267,8 @@ def compare(part, new, now):
         now = now or {"kinds": {}, "nodes": [], "edges": [], "places": []}
         lines = ["Connections entered by hand: %d, now %d" % (len(new["edges"]), len(now["edges"]))] * (new["edges"] != now["edges"])
         lines += ["What devices are drawn as"] * (new["kinds"] != now["kinds"]) + ["Where things are drawn"] * (new["places"] != now["places"])
+        mine = now.get("dependencies", [])
+        lines += ["Dependencies entered by hand: %d, now %d" % (len(new["dependencies"]), len(mine))] * (new["dependencies"] != mine)
         return _differ(new["nodes"], now["nodes"], ""), lines, []
     now = now or {"page": statuspage.DEFAULTS, "offers": [], "news": []}
     warn = ["Everybody who can open the address sees the status page then, without signing in."] * (new["page"]["audience"] == "everyone" != now["page"]["audience"])
@@ -291,7 +303,7 @@ def apply(app, parts):
     if "map" in mine:
         x = parts["map"]
         steps += [("INSERT OR REPLACE INTO kept VALUES ('map', ?)", (json.dumps({"kinds": x["kinds"]}),))]
-        steps += _put("node", x["nodes"], NODE) + _put("edge", x["edges"], EDGE) + _put("place", x["places"], ("layout", "node", "x", "y"))
+        steps += _put("node", x["nodes"], NODE) + _put("edge", x["edges"], EDGE) + _put("place", x["places"], ("layout", "node", "x", "y")) + _put("dependency", x["dependencies"], DEPEND)
     if "statuspage" in mine:
         x = parts["statuspage"]
         begun, there = _begun(app.monitor.store, x["news"]), {o["id"] for o in x["offers"]}
@@ -301,6 +313,8 @@ def apply(app, parts):
     if notes is not None:
         steps += _put("remark", notes, REMARK)
     db.renew(*steps)
+    if getattr(app, "depends", None):
+        app.depends.dirty()
 
 
 def before_history(app):

@@ -23,7 +23,7 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from urllib.parse import urlsplit
 
-from . import journal, localtime, notices, settings
+from . import incidents, journal, localtime, notices, settings
 from .core import VERSION, UserError
 from .parts import ORDER, plain
 from .privacy import safe_text
@@ -180,6 +180,7 @@ def compose(items, host, link="", details=False):
     lines, heads = [], []
     for i in items:
         head, meaning = plain(i["kind"], i["part"], i["name"])
+        head, meaning = i.get("head", head), i.get("meaning", meaning)
         lasted = localtime.lasting(max(0, (i["end"] or i["now"]) - i["start"]))
         if i["event"] == "recovered":
             head, text = again(i)
@@ -187,7 +188,8 @@ def compose(items, host, link="", details=False):
         else:
             lines += [("Still a problem: " if i["event"] == "reminder" else "") + head + ".", meaning, "Since %s%s." % (when(i["start"]), " (%s)" % lasted if i["event"] == "reminder" else "")]
         if i.get("also"):
-            lines.append("Also affected: %s." % ", ".join(i["also"]))
+            lines.append(("Also over: %s." if i["event"] == "recovered" else "Also affected: %s.") % ", ".join(i["also"]))
+        lines += i.get("lines", [])
         if details and i.get("detail"):
             lines.append("Details: %s" % i["detail"])
         if i.get("held"):
@@ -224,7 +226,7 @@ def _context(verify):
     return ctx
 
 
-def send_email(c, title, body, report=None):
+def send_email(c, title, body, report=None, files=()):
     """report: (file name, html) of an attached page."""
     m = EmailMessage()
     m["Subject"], m["From"], m["To"] = re.sub(r"\s+", " ", title)[:200], c["sender"], ", ".join(c["to"])
@@ -232,6 +234,8 @@ def send_email(c, title, body, report=None):
     m.set_content(body)
     if report:
         m.add_attachment(report[1].encode(), maintype="text", subtype="html", filename=report[0])
+    for name, kind, text in files:
+        m.add_attachment(text.encode(), maintype=kind.split("/")[0], subtype=kind.split("/")[1], filename=name)
     name = socket.gethostname() or "netmedic"
     if c["security"] == "tls":
         server = smtplib.SMTP_SSL(c["host"], c["port"], local_hostname=name, timeout=TIMEOUT, context=_context(c["verify"]))
@@ -407,8 +411,13 @@ class Alerts:
         if self.rests(i, s, now):
             return "quiet"
         cause, early = monitor.blame(t, i, s)
-        if cause:
+        mind = monitor.mind
+        if cause and s["outage_suppress"]:
             return "cause"
+        if mind and i["kind"] == "down" and s["outage_suppress"] and mind.told(i):
+            return "told"
+        if mind and mind.deciding(t, i, s, now):
+            return "undecided"
         if early:
             return "undecided"
         if now - i["start"] < s["alert_after"] * 60:
@@ -439,28 +448,42 @@ class Alerts:
         for i in ended:
             if i["cut"] or not s["alert_recovery"]:        # nobody saw it recover, or nobody wants to know
                 self.store.write(("UPDATE incident SET recovered = ? WHERE id = ?", (now, i["id"])))
+            elif monitor.mind and monitor.mind.unsettled(i, s, now):
+                continue                                   # the rest of the incident is not over, or it comes and goes
             elif not self.rests(i, s, now):                # a message about it is sent when the quiet hours are over
                 items.append((None, i, "recovered"))
         keys = {(i["id"], event) for _, i, event in items}
         self.waiting = {k: self.waiting.get(k, now) for k in keys}
         if not items or now - max(self.waiting.values()) < GROUP and now - min(self.waiting.values()) < 60:
             return
-        out, steps = [], []
+        out, steps, said = [], [], []
         for t, i, event in items:
-            also = [x.name for x, j in open_now if event != "recovered" and j["cause"] and j["cause"] == t.key and j["kind"] == "down"]
-            out.append({"event": event, "kind": i["kind"], "part": t.kind if t else i["part"], "name": t.name if t else i["name"], "start": i["start"], "end": i["end"], "now": now, "also": also, "detail": i["detail"],
-                        "held": event == "problem" and self.recent(t, now) + 1 >= s["alert_max"] > 1})
+            also = [x.name for x, j in open_now if event != "recovered" and x is not t and j["kind"] == "down" and i["kind"] == "down" and (j["cause"] == t.key or j["cid"] and j["cid"] == i["cid"])]
+            if event == "recovered" and i.get("cid"):
+                also = [p["name"] for p in self.store.parts(i["cid"]) if p["key"] != i["key"] and p["end"]]
+            more = {}
+            if monitor.mind and i["kind"] == "down" and i.get("cid") and event != "recovered":
+                more = dict(zip(("head", "meaning"), monitor.mind.headline(self.store.one("SELECT * FROM cases WHERE id = ?", i["cid"]))), lines=monitor.mind.lines(i["cid"]))
+                said.append((i["cid"], "Reminded people" if event == "reminder" else "Told people"))
+            elif event == "recovered" and i.get("cid"):
+                said.append((i["cid"], "Told people that it works again"))
+            also = list(dict.fromkeys(also))
+            also = also[:20] + ["%d more" % (len(also) - 20)] * (len(also) > 20)
+            out.append(dict(more, **{"event": event, "kind": i["kind"], "part": t.kind if t else i["part"], "name": t.name if t else i["name"], "start": i["start"], "end": i["end"], "now": now, "also": also, "detail": i["detail"],
+                        "held": event == "problem" and self.recent(t, now) + 1 >= s["alert_max"] > 1}))
             field = {"problem": "alerted", "reminder": "reminded", "recovered": "recovered"}[event]
             i[field] = now
             steps.append(("UPDATE incident SET %s = ? WHERE id = ?" % field, (now, i["id"])))
         out.sort(key=lambda x: (x["event"] == "recovered", ORDER[x["part"]], x["name"].lower()))
         title, body, facts = compose(out, socket.gethostname(), self.link, self.details)
         self.queue(out[0]["event"], title, body, now, facts, steps)
+        for cid, text in said:
+            incidents.event(self.store, cid, now, "message", "%s by %s." % (text, " and ".join(self.channels())))
         self.waiting.clear()
 
-    def queue(self, kind, title, body, now, facts=(), steps=(), channels=None, quiet=None):
-        """Put a message into the outbox, in the same transaction that marks what it is about. quiet: settings; then it waits for the end of the quiet hours."""
-        text = json.dumps({"body": body, "facts": list(facts)})
+    def queue(self, kind, title, body, now, facts=(), steps=(), channels=None, quiet=None, to=()):
+        """Put a message into the outbox, in the same transaction that marks what it is about. quiet: settings; then it waits for the end of the quiet hours. to: other people than usual get the email."""
+        text = json.dumps(dict({"body": body, "facts": list(facts)}, **({"to": list(to)} if to else {})))
         begin = quiet and notices.quiet_until(quiet, now) or now
         self.store.write(*(list(steps) + [("INSERT INTO message (created, channel, kind, title, body, next) VALUES (?, ?, ?, ?, ?, ?)", (begin, c, kind, title, text, begin)) for c in (channels or self.channels())]))
         self.wake.set()
@@ -477,7 +500,10 @@ class Alerts:
             if i["noticed"] or self.maintenance(t.key, now) or any(causes[i["id"]]):        # something else is the cause, or it is too early to tell
                 continue
             head, meaning = plain(i["kind"], t.kind, t.name)
-            also = [x.name for x, j in open_now if j["cause"] == t.key and j["kind"] == "down"] if i["kind"] == "down" else []
+            also = [x.name for x, j in open_now if x is not t and j["kind"] == "down" and (j["cause"] == t.key or j["cid"] and j["cid"] == i["cid"])] if i["kind"] == "down" else []
+            if monitor.mind and i["kind"] == "down" and i["cid"]:
+                head, meaning = monitor.mind.headline(self.store.one("SELECT * FROM cases WHERE id = ?", i["cid"]))
+            also = also[:20] + ["%d more" % (len(also) - 20)] * (len(also) > 20)
             i["noticed"] = now
             notices.add(self.store, now, "outage" if i["kind"] == "down" else "slow", "problem" if i["kind"] == "down" else "attention", head, "%s Since %s.%s" % (meaning, when(i["start"]), " Also affected: %s." % ", ".join(also) if also else ""),
                         i["detail"], link="#/incidents/%d" % i["cid"] if i["cid"] else "#/monitor", tag="%s:%s" % (i["kind"], t.key), steps=[("UPDATE incident SET noticed = ? WHERE id = ?", (now, i["id"]))], **where({"key": t.key, "part": t.kind}))
@@ -531,7 +557,7 @@ class Alerts:
             d = json.loads(text)
             body = ("This message is late, because it could not be sent earlier.\n\n" if late else "") + d["body"]
             if channel == "email":
-                send_email(c, title, body, d.get("report"))
+                send_email(dict(c, to=d["to"]) if d.get("to") else c, title, body, d.get("report"), d.get("files") or ())
             else:
                 send_webhook(c, title, body, d["facts"], socket.gethostname())
             return None

@@ -57,6 +57,14 @@ export default ({open, post, must, has, sleep, sim}) => {
       await sim("battery"); await p.click("#read-now"); await p.until('/battery/i.test($("#main").innerText) && $("#main").innerText.includes("64%")', "the battery"); has(await p.text(), "17 min"); await p.shot("links-battery"); await sim("power"); await p.click("#read-now"); await p.until('$("#main").innerText.includes("100%")', "the mains power");
       return p;
     },
+    async "the Integration Health Center: how each connection is, a test and a synchronization"() {
+      const p = await open(); await p.go("settings/connections"); await p.until('$$("#linkhealth [data-link]").length === 4', "the four connections"); const t = await p.text("[data-link=netbox]");
+      has(t, "NetBox", "Last successful synchronization", "Next one", "Records read", "Access", "Accepted", "reads", "Certificate", "Not encrypted", "Failures in a row"); await p.shot("links-health");
+      await p.click("[data-link=netbox] button", "Test Connection"); await p.until('$$("[data-link=netbox] .plainlist li").length > 1', "the steps of the test"); await p.click("[data-link=netbox] summary", "The last synchronizations");
+      const n = (await get(p, "connections/health")).rows.find(x => x.id === "netbox").rounds.length; must(n > 0, "no round is written down"); await p.click("[data-link=netbox] button", "Synchronize Now");
+      for (let i = 0; i < 40; i++) { if ((await get(p, "connections/health")).rows.find(x => x.id === "netbox").rounds.length > n || n >= 20) return p; await sleep(250); }
+      throw new Error("it was not synchronized");
+    },
     async "Zabbix: from a problem to a guided test and an acknowledgment"() {
       const p = await open(); await p.go("zabbix"); await p.until('$$("#main td a").length >= 3', "the problems"); has(await p.text(), "Nginx: Service is down", "A website or web server does not answer as it should.", "Not acknowledged");
       await p.click("#main td a", "Nginx: Service is down"); await p.until('$("#main").innerText.includes("What does it mean?")', "one problem"); has(await p.text(), "What does it mean?", "What to do", "Before this", "Tickets");

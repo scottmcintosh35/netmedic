@@ -14,6 +14,7 @@ and [connections](connections.md) to Zabbix, NetBox, GLPI, Zoho Desk and SNMP.
 * [Saved services](#saved-services)
 * [Monitoring](#monitoring)
 * [Incidents](#incidents)
+* [Outages, dependencies and the history of changes](outages.md)
 * [Calendar](#calendar)
 * [Early warnings](#early-warnings)
 * [Baselines and What Changed?](#baselines-and-what-changed)
@@ -338,6 +339,8 @@ same part fails again within ten minutes, the incident goes on.
 * The search looks in names, and for technicians also in notes, solutions and technical reasons. It can be limited by state, location, part and time.
 * **Report** opens the [report](#reports) about this incident. Notes are only in it for technicians.
 
+Common causes, dependencies, technicians and escalation have a guide of their own: [Outages](outages.md).
+
 Incidents are kept as long as the monthly reports (`report_months`), also when the detailed history has been deleted. Interruptions that were recorded
 before the update to 1.5.0 appear as incidents too.
 
@@ -398,6 +401,8 @@ work at that moment, NetMedic says so and asks before it saves; such a baseline 
 The comparison takes a few seconds and lists what is different, the most important first, each with what it means and what to do. Changes that are
 normal (container interfaces, a new address from DHCP in the same network, small differences in speed) are left out or shown as information.
 Standard users see the result without addresses.
+
+The second tab, **History of changes**, lists every change that NetMedic has seen or that somebody made here: [the guide](outages.md#history-of-changes).
 
 Save a new baseline after every planned change. Up to 30 are kept. A baseline shows what is different, not who changed it, and it does not
 restore anything.
@@ -532,8 +537,12 @@ in the meantime makes no message. You can let outages through.
 | Network inventory report | What do we have, where, and what is missing in the list? | technicians |
 | Certificate expiration report | Which certificates have to be renewed, and when? | everybody |
 | SNMP interface report | Which ports are busy, faulty or unstable? | technicians, with SNMP |
+| Outage report | How often did something fail, how fast was it noticed and solved, what is unreliable, and how long was which location or department down? | technicians |
+| Network changes | What was changed, when, and where is it known from? | technicians |
+| Infrastructure health summary | Does it get better or worse from month to month? | technicians |
 | Support ticket summary | How many tickets, how urgent, what is open? | technicians, with Zoho Desk |
 
+* **Sent regularly**, below the list, sends any of them by [email](outages.md#reports-also-by-email).
 * Each begins with a summary in plain English, the important findings, and what to do about them. Actions are only recommended for what was really found.
 * Each says **how complete it is**: what share of the time was watched. If too little is known, it says so instead of giving a verdict.
 * **Print or save as PDF** opens a page made for paper; the browser saves it as PDF. There are also a web page, text, a spreadsheet (CSV) if there is a table, and JSON.
@@ -927,6 +936,8 @@ From 1.7.1 or any earlier version, nothing has to be converted by hand. Everythi
 2. Reload the page in the browser and sign in with the same password as before.
 3. What you turned on before stays on, and everything new that contacts somebody or sends something is off: speed test, scans, scheduled backups, summaries, quiet hours, other locations, connections.
 
+**Coming from 1.9.2 or any 1.8 or 1.9**: nothing has to be done. `monitor.db`, `dash.db` and `connect.db` get additional tables at the first start and keep their format; nothing that is there is converted. The first reading of each connection is the beginning of the history of changes, so it reports no changes. The search for a common cause is on; the escalation is off.
+
 **Coming from 1.7.1**: nothing has to be done. What you will notice:
 
 * The pages look different: a menu at the side, a search at the top, new colors. Every address that you had saved still works.
@@ -966,7 +977,9 @@ docker run --rm -v netmedic_data:/data -v "$PWD:/copy:ro" alpine sh -c 'find /da
 docker start netmedic
 ```
 
-**To go back to an earlier version**, set `NETMEDIC_VERSION` of the stack to it, for example `1.9.1`, and update the stack with **Re-pull image** on. The volume stays. What to know about each version:
+**To go back to an earlier version**, set `NETMEDIC_VERSION` of the stack to it, for example `1.9.2`, and update the stack with **Re-pull image** on. The volume stays. What to know about each version:
+
+**To go back to 1.9.2**, set `NETMEDIC_VERSION` to `1.9.2`. Everything goes on. Dependencies entered by hand, the history of changes, technicians and severities of outages and regular reports are not shown there, and are back when you return. What happened in between is missing in the history of changes. A dashboard shows an empty place where 1.9.2 does not know the widget.
 
 **To go back to 1.9.1**, set `NETMEDIC_VERSION` to `1.9.1`. Everything goes on, also the stored SSH connections and logins.
 

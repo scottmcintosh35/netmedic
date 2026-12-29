@@ -33,7 +33,7 @@ export async function mapPage(main, id, query) {
     if (fit) view.fit(); lightUp(); if (picked) view.select(picked);
     if (S.listed) list.replaceChildren(connectionList(d, wanted(), S.plain, x => { S.listed = false; both(); go(x); }));
   }
-  function lightUp() { const c = d.incidents.find(x => String(x.id) === S.incident); if (view) view.highlight(c ? new Set(c.nodes) : null); }
+  function lightUp() { const c = d.incidents.find(x => String(x.id) === S.incident); if (view) view.highlight(c ? new Set(c.nodes) : null, c && c.suspect); }
   function choose_(what) { picked = what; panel(); }
   function panel() {
     side.hidden = !picked; stage.classList.toggle("sided", !!picked); if (!picked) return side.replaceChildren();

@@ -5,6 +5,8 @@ import {mustPage} from "/account.js";
 import {boardPage, boardsPage} from "/boards.js";
 import {calendarPage} from "/calendar.js";
 import {changesPage} from "/changes.js";
+import {dependPage} from "/depend.js";
+import {outagesPage} from "/outages.js";
 import {homePage} from "/dashboard.js";
 import {devicesPage} from "/devices.js";
 import {glpiPage} from "/glpi.js";
@@ -83,7 +85,7 @@ onChange(() => route());
 const firstPage = (main, id, query) => state.me.board ? boardPage(main, state.me.board, query, true) : homePage(main);
 import {closeTerminals, terminalPage} from "/terminal.js";
 export const PAGES = {terminal: ["Live Terminal", terminalPage, "solve"], "": ["Home", firstPage], start: ["Home", homePage], boards: ["Dashboards", boardsPage], walls: ["Wallboards", wallsPage, "wallboards"], solve: ["Guided tests", solvePage], known: ["Known outages", knownPage], contact: ["Contact IT support", contactPage], status: ["Service status", statusPage], job: ["Result", jobPage], report: ["Report", reportPage], reports: ["Reports", reportsPage], runs: ["Runs", runsPage], help: ["Help", helpPage], settings: ["Settings", settingsPage], monitor: ["Monitoring", monitorPage], changes: ["What Changed?", changesPage], health: ["Health report", healthPage],
-  incidents: ["Incidents", incidentsPage], warnings: ["Early warnings", warningsPage], calendar: ["Health calendar", calendarPage], notices: ["Notifications", noticesPage], sites: ["Locations", sitesPage], devices: ["Devices", devicesPage, "devices"], map: ["Network map", mapPage, "devices"], traps: ["Traps", trapsPage, "devices"], zabbix: ["Zabbix", zabbixPage, "technical details"], netbox: ["NetBox", netboxPage, "devices"], glpi: ["GLPI", glpiPage, "devices"], tickets: ["Tickets", ticketsPage, "technical details"], setup: ["Setup", setupPage, "setup"], about: ["About NetMedic", aboutPage],
+  outages: ["Outages", outagesPage, "incidents"], dependencies: ["Dependencies", dependPage, "devices"], incidents: ["Incidents", incidentsPage], warnings: ["Early warnings", warningsPage], calendar: ["Health calendar", calendarPage], notices: ["Notifications", noticesPage], sites: ["Locations", sitesPage], devices: ["Devices", devicesPage, "devices"], map: ["Network map", mapPage, "devices"], traps: ["Traps", trapsPage, "devices"], zabbix: ["Zabbix", zabbixPage, "technical details"], netbox: ["NetBox", netboxPage, "devices"], glpi: ["GLPI", glpiPage, "devices"], tickets: ["Tickets", ticketsPage, "technical details"], setup: ["Setup", setupPage, "setup"], about: ["About NetMedic", aboutPage],
   tools: ["All tools", toolsPage, "tools"], run: ["Tool", runPage, "tools"], files: ["Files", filesPage, "files"]};
 const names = Object.fromEntries(Object.entries(PAGES).map(([k, v]) => [k, v[0]]));
 let first = true;
@@ -91,7 +93,7 @@ function route() {
   state.leave(); state.leave = () => {}; closeTip();
   const [path, query] = (location.hash.slice(2) || "").split("?"), [page, id, part] = path.split("/"), main = $("main");
   if (!(page in PAGES)) { history.replaceState(null, "", "#/"); return route(); }
-  if (!state.me.here && !["sites", "incidents", "calendar", "notices", "boards", "help", "about", "settings", "report", "reports", "known", "contact", "status"].includes(page)) { history.replaceState(null, "", "#/sites"); return route(); }
+  if (!state.me.here && !["sites", "outages", "incidents", "calendar", "notices", "boards", "help", "about", "settings", "report", "reports", "known", "contact", "status"].includes(page)) { history.replaceState(null, "", "#/sites"); return route(); }
   const [title, show, need] = PAGES[page];
   toggleMenu(false); closeAccount(); drawMenu(page); drawTools();
   // Each page gets an element of its own, so that a slow answer for the page before cannot write into this one.

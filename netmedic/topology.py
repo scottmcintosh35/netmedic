@@ -96,9 +96,10 @@ def _settle(e):
 
 def _measured(r, rows, found, extra):
     """What the switches that are read with SNMP say about their neighbours."""
-    ports, db = r.links.ports, r.links.db
-    if not ports or not ports.on or not r.links.used():
+    ports = r.links.ports
+    if not ports or not ports.on or not r.links.used():    # asking for the database would make the file
         return
+    db = r.links.db
     by_mac = {d["mac"]: d["id"] for d in rows if d.get("mac")}
     by_ip = {}
     for d in rows:
@@ -175,9 +176,9 @@ def _written(r, rows, records, by_ref, found):
         if c.get("kind") == "vm" and by_ref.get(ref) in known:
             vm, host = "device:%d" % by_ref[ref], by_ref.get(c.get("host"))
             if host in known:
-                found.add("device:%d" % host, vm, "defined", "NetBox says that it runs on this computer.")
+                found.add("device:%d" % host, vm, "defined", "NetBox says that it runs on this computer.", way="host")
             elif len(hosts.get(c.get("cluster"), [])) == 1:
-                found.add("device:%d" % hosts[c["cluster"]][0], vm, "inferred", "It belongs to the cluster %s, which has only this computer in NetBox." % c["cluster"])
+                found.add("device:%d" % hosts[c["cluster"]][0], vm, "inferred", "It belongs to the cluster %s, which has only this computer in NetBox." % c["cluster"], way="host")
 
 
 def _health(nics, states):
@@ -237,7 +238,7 @@ def build(app, who, now):
     for k, e in found.edges.items():
         ports, nics, clash = settled[k]
         h = _health(nics, states)
-        edges.append(dict({k: e[k] for k in ("a", "b", "basis", "why", "label")}, id=e.get("id"), ports=ports, clash=clash, nics=nics, health=h["status"], state=h["text"], speed=h.get("speed") or e["speed"], documented=e["speed"] if h.get("speed") else None, **{k: h.get(k) for k in ("input", "output", "used", "links")}))
+        edges.append(dict({k: e[k] for k in ("a", "b", "basis", "why", "label")}, id=e.get("id"), way=e.get("way"), ports=ports, clash=clash, nics=nics, health=h["status"], state=h["text"], speed=h.get("speed") or e["speed"], documented=e["speed"] if h.get("speed") else None, **{k: h.get(k) for k in ("input", "output", "used", "links")}))
     linked = {x for e in edges for x in (e["a"], e["b"])}
     return {"nodes": nodes, "edges": sorted(edges, key=lambda e: (e["a"], e["b"])), "incidents": _incidents(r, names), "hidden": hidden, "kinds": KINDS, "bases": BASES, "groups": GROUPS, "loose": sum(n["id"] not in linked for n in nodes),
             "sources": {"snmp": bool(r.links.ports and r.links.ports.on and r.links.used()), "netbox": bool(netbox)}, "may": r.may("map")}
@@ -275,14 +276,19 @@ def _way_out(r, rows, nodes, found):
 def _incidents(r, names):
     """The open incidents and which parts of the map they touch."""
     out = []
+    from . import outagebook                               # it needs the map itself
     for c in r.cases()[:100]:
+        suspect, title = None, plain("down", c["part"], c["name"])[0]
         if c["site"]:
             touched = {"site:%d" % c["site"]}
         else:
             keys = unify.keys_of(r.store, c)
             touched = {"device:%d" % d for ids in unify.devices_of(r.links, keys).values() for d in ids}
+            suspect, lost, o = outagebook.touched(r.app, c)
+            title = outagebook.titles(c, o)[0]
+            touched |= lost
             touched |= {k if k != "dns" else "" for k in keys if k in ("internet", "gateway")} | {k for k in keys if k.startswith("site:")}
-        out.append({"id": c["id"], "title": plain("down", c["part"], c["name"])[0], "start": c["start"], "nodes": sorted(t for t in touched if t in names)})
+        out.append({"id": c["id"], "title": title, "suspect": suspect if suspect in names else None, "start": c["start"], "nodes": sorted(t for t in touched if t in names)})
     return out
 
 

@@ -1,6 +1,7 @@
 // The reports: which there are, what each is about, and a preview that shows exactly what is printed or saved.
 import {api, can, check, choose, errorLine, failure, h, loading, queryText, state, when} from "/api.js";
 import {icon} from "/icons.js";
+import {mailingPart} from "/mailings.js";
 import {section} from "/reports.js";
 
 export async function reportsPage(main, id, query) {
@@ -8,11 +9,12 @@ export async function reportsPage(main, id, query) {
 }
 
 async function listPage(main) {
-  const cards = h("ul", {class: "reportcards"}, h("li", null, loading())), done = h("div");
-  main.append(h("div", {class: "pagehead"}, h("h1", null, "Reports"), h("p", {class: "lead"}, "Choose what you want to know. Each report is made from what was recorded, says how complete that is, and can be printed or saved.")), cards, done);
+  const cards = h("ul", {class: "reportcards"}, h("li", null, loading())), done = h("div"), mail = h("div");
+  main.append(h("div", {class: "pagehead"}, h("h1", null, "Reports"), h("p", {class: "lead"}, "Choose what you want to know. Each report is made from what was recorded, says how complete that is, and can be printed or saved.")), cards, mail, done);
   const d = await api("/api/reports");
   cards.replaceChildren(...d.kinds.map(k => h("li", null, h("a", {class: "reportcard", href: "#/reports/" + k.id}, icon(k.icon, 26), h("span", null, h("b", null, k.label), h("span", {class: "dim small"}, k.text))))));
   if (!state.me.here) return;
+  if (can("alerts")) mailingPart(mail).catch(e => { if (e.status !== 401) mail.replaceChildren(failure(e)); });
   const list = (await api("/api/monitor/reports")).filter(r => !r.running), day = t => when(t).split(/[ ,]/)[0];
   done.replaceChildren(h("section", {class: "panel"}, h("h2", null, "Finished weeks and months"), h("p", {class: "dim"}, "NetMedic makes these by itself. Their numbers stay, also after the single values were deleted."),
     list.length ? h("ul", {class: "plainlist"}, list.slice(0, 24).map(r => h("li", null, h("a", {href: "#/health/" + r.id}, r.title), h("span", {class: "dim"}, ` ${day(r.start)} to ${day(r.end - 1)}`)))) : h("p", null, "There is none yet. The first one comes when a week is over.")));

@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.11.0
+
+NetMedic now finds what is behind several failures, and remembers what was changed in the network. All data and settings stay as they are. There is no version 1.10. The guide: [Outages](docs/outages.md).
+
+### New
+
+* **One outage for one cause.** If a switch fails, you get one outage about the switch with everything behind it, not one for each device. NetMedic says what is confirmed, what it only suspects, how sure it is, and why.
+* **Dependencies** come from SNMP, NetBox, saved services and the network map. Administrators can add, change and turn off each. Redundant ways count, circles are refused.
+* **Outages**: a page with search, filters, columns to choose, technicians, severity, tickets and export. Each outage has a tree, a course of events, steps to check, and a mark on the map. It can be taken apart, put together and opened again.
+* **Fewer messages**: one for one cause, and one when everything works again. Unrelated failures always get their own. Unstable parts stay one outage. An escalation can tell others if nobody reacts; it is off at first.
+* **History of changes**: addresses, ports, VLANs, firmware, locations, virtual machines, settings and more, with the value before and after and where it is known from. An outage shows what was changed before it.
+* **Three reports**: outages, network changes, and the health of the infrastructure from month to month. **Any report can come by email** every day, week or month.
+* **Integration Health Center** under Settings → Connections: duration, records, changes, access, certificate and the last synchronizations of each connection, and what helps if it does not work.
+* Three widgets: outages and their causes, how fast outages are solved, and the latest changes.
+
+### Good to know
+
+* The search for a common cause is on after the update. Turn it off under **Settings → Outages and changes** if you want messages as before.
+* The databases get new tables and keep their format. Going back to 1.9.2 needs only the version of the stack; it ignores the new tables. See [Upgrading](docs/administrator-guide.md#upgrading).
+* No new package, port or right for the container is needed. Nothing new writes to another system.
+* What does not work yet is listed under [Limits](docs/outages.md#limits). Above all: there is no connection to the Meraki dashboard, only SNMP.
+
 ## 1.9.2
 
 A maintenance release: safer, clearer, and easier to set up. All data and settings stay as they are.

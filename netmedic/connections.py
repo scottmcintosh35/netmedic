@@ -16,7 +16,7 @@ import threading
 import time
 from urllib.parse import urlencode, urlsplit
 
-from . import journal, ldap, settings
+from . import journal, ldap, linkhealth, settings
 from .core import VERSION, UserError
 from .privacy import HIDDEN, safe_note
 from .store import Database
@@ -54,6 +54,9 @@ CREATE INDEX trap_last ON trap (last);
 # Came with the connection to GLPI. The number of the schema stays, so that version 1.7 can still open the file; it does not look at these tables.
 PEOPLE = ("user", "text")                              # what GLPI says about a device and may name a person
 MORE = """
+CREATE TABLE IF NOT EXISTS sync_round (id INTEGER PRIMARY KEY, service TEXT NOT NULL, time REAL NOT NULL, seconds REAL NOT NULL, got INTEGER, changed INTEGER, problem TEXT, error TEXT);
+CREATE INDEX IF NOT EXISTS sync_round_service ON sync_round (service, id);
+CREATE TABLE IF NOT EXISTS certificate (service TEXT PRIMARY KEY, url TEXT NOT NULL, time REAL NOT NULL, end REAL, issuer TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS phone_rule (id INTEGER PRIMARY KEY, url TEXT NOT NULL, subnet TEXT NOT NULL, since REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS fact (device INTEGER NOT NULL, born REAL NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, source TEXT NOT NULL, ref TEXT NOT NULL, time REAL NOT NULL, synced REAL NOT NULL, who TEXT NOT NULL, chosen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (device, field)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS enrich (id INTEGER PRIMARY KEY, batch TEXT NOT NULL, time REAL NOT NULL, who TEXT NOT NULL, device INTEGER NOT NULL, born REAL NOT NULL, name TEXT NOT NULL, field TEXT NOT NULL, before TEXT NOT NULL, fact TEXT, after TEXT NOT NULL, source TEXT NOT NULL, ref TEXT NOT NULL, undone REAL, undone_by TEXT);
@@ -372,14 +375,22 @@ class Service:
         """One round, and what came of it. Never raises."""
         now = time.time()
         try:
+            before = linkhealth.marks(self.links.db, self.name)
             info = self.round(now) or {}
             self.links.db.write(("INSERT OR REPLACE INTO service (name, tried, worked, error, fails, next, info) VALUES (?, ?, ?, NULL, 0, ?, ?)", (self.name, now, time.time(), now + self.every(), json.dumps(info))))
+            linkhealth.wrote(self.links.db, self.name, now, time.time() - now, before)
+            if self.links.trail:
+                self.links.trail.safely(self.links.trail.read, self.name, now, info)
         except UserError as e:
             self.failed(e, now)
         except Exception as e:
             journal.trouble(self.title)
             self.failed(UserError("internal error: %s" % type(e).__name__), now)
         finally:
+            try:
+                linkhealth.look(self, self.links.db, now)
+            except Exception:                              # what is only for the overview never stops the synchronization
+                journal.trouble(self.title)
             self.busy = False
             if self.again:                                 # something changed while it was reading
                 self.again = False
@@ -391,6 +402,7 @@ class Service:
             text, fails = without(e, *[self.set[k] for k in self.secrets()]), old["fails"] + 1
             wait = max(getattr(e, "wait", None) or 0, min(WAITS[min(fails, len(WAITS)) - 1], max(self.every(), 60) if fails == 1 else 3600))
             self.links.db.write(("INSERT OR REPLACE INTO service (name, tried, worked, error, fails, next, info) VALUES (?, ?, ?, ?, ?, ?, ?)", (self.name, now, old["worked"], text, fails, now + wait, old["info"])))
+            linkhealth.wrote(self.links.db, self.name, now, time.time() - now, error=linkhealth.Trouble(e, text))
             if fails == 3:
                 journal.note(self.title, text, "warning")
         except UserError as e:
@@ -412,7 +424,7 @@ class Connections:
     def __init__(self, monitor, data, log=None):
         self.monitor, self.data, self.log, self._db, self.lock, self.pool, self.cleaned = monitor, data, log, None, threading.RLock(), None, 0.0
         self.services, self.parts = {}, []                 # parts: what else has a tick(settings, now)
-        self.ports = self.traps = None
+        self.ports = self.traps = self.trail = None        # trail: writes down what has changed, see trail.py; set by web.py
         self.notes = None                                  # tells if somebody has written a note about a device; set by web.py
         self._awaited = (0.0, frozenset())
 

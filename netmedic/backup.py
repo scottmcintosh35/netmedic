@@ -167,7 +167,7 @@ class Backups:
                         raise UserError("There is not enough free disk space for a backup with the history.")
                     temp = where + ".db.part"
                     store.copy(temp)
-                    _forget_secrets(temp)
+                    _forget_secrets(temp, private)
                     files["history"]["history/" + FILE] = temp
                     if links.used():
                         other = where + ".links.db.part"
@@ -770,13 +770,16 @@ def _glance(path):
         return {"version": None, "created": None, "history": None, "private": None, "readable": path.endswith(".nmb")}
 
 
-def _forget_secrets(path):
-    """The keys of the locations are not in the history of a backup; they have a part of their own."""
+def _forget_secrets(path, private):
+    """The keys of the locations are not in the history of a backup; they have a part of their own. Names in GLPI can contain who uses a device, so without a password they stay out, too."""
     import sqlite3
     db = sqlite3.connect(path)
     try:
         db.execute("PRAGMA secure_delete = ON")
         db.execute("UPDATE site SET key = ''")
+        if not private and db.execute("SELECT 1 FROM sqlite_master WHERE name = 'trail_state'").fetchone():          # the next synchronization reads it again, and reports nothing as new
+            db.execute("DELETE FROM trail_state WHERE source = 'glpi'")
+            db.execute("DELETE FROM trail WHERE source = 'glpi' AND (kind = 'name' OR device IS NULL)")
         db.commit()
         db.execute("VACUUM")
     finally:

@@ -46,8 +46,10 @@ def fill(folder, devices, watched, days, places, cases):
         cid = c.execute("INSERT INTO cases (root, name, part, start, end) VALUES (?, ?, ?, ?, ?)", (key, name, kind, at, end)).lastrowid
         c.execute("INSERT INTO incident (target, kind, start, end, seen, detail, cid, alerted, recovered, noticed, cleared) VALUES (?, 'down', ?, ?, ?, 'no answer', ?, ?, ?, ?, ?)", (i, at, end, end, cid, at, end, at, end))
         c.execute("INSERT INTO notice (time, last, kind, severity, title, body, device, link, tag) VALUES (?, ?, 'outage', 'problem', ?, 'It does not answer.', ?, ?, ?)", (at, at, name + " does not answer", i, "#/incidents/%d" % cid, "outage:%d" % cid))
+        c.execute("INSERT INTO outage (cid, detected, updated, suspect, root_name, root_kind, confirmed, confidence, severity, total, places, departments, kinds) VALUES (?, ?, ?, ?, ?, 'device', 1, 90, 'high', 3, ?, 'Department 1', 'phone')", (cid, at + 120, end, key, name, "Room %d" % (n % 200)))
         if n % 5 == 0:
             c.execute("INSERT INTO warning (key, kind, severity, basis, title, text, first, last, ended) VALUES (?, 'trend', 'attention', 'trend', 'Slower than usual', 'x', ?, ?, ?)", ("w%d" % n, at, end, end if n % 50 else None))
+    c.executemany("INSERT INTO trail (time, kind, basis, source, device, name, part, before, after, location) VALUES (?, 'ip', 'observed', 'snmp', ?, ?, 'IP address', 'a', 'b', ?)", ((rnd.uniform(start, now), n % devices + 1, "Device %05d" % (n % devices), "Room %d" % (n % devices // 25)) for n in range(devices * 10)))
     c.execute("COMMIT")
     c.execute("PRAGMA synchronous = FULL")
     from netmedic import daybook, localtime, monitoring, sites
@@ -182,6 +184,24 @@ def measure(a, folder):
     m.store.clean_up(now, s["monitor_days"], s["monitor_max_mb"], s["report_months"])
     out["Tidying up, once an hour"] = (time.perf_counter() - began) * 1000
 
+    for name, what in (("What depends on what is read", lambda: app.depends.renew(time.time())), ("Changes of all devices", lambda: app.trail.devices(time.time())), ("The same again", lambda: app.trail.devices(time.time()))):
+        began = time.perf_counter()
+        what()
+        out[name] = (time.perf_counter() - began) * 1000
+    # Everything that is watched fails at the same moment: how long does one look at it take, while the monitoring waits?
+    m.side, worst = type("Side", (), {"submit": lambda self, f, *a: None})(), []
+    bad = {"ok": False, "words": "no answer", "ms": None, "loss": None, "jitter": None, "ip": None, "skip": False, "rest": False}
+    for k in range(6):
+        for t in [t for t in m.targets.values() if t.kind == "device"]:
+            m.finished(t, bad, now + 60 * k)
+        with m.lock:
+            began = time.perf_counter()
+            m.mind.next, m.mind.looked = 0, {}
+            m.mind.tick(s, now + 60 * k + 10)
+            worst.append((time.perf_counter() - began) * 1000)
+    out["All of them fail: one look"] = max(worst)
+    print("All fail: %d interruptions in %d incidents; a look took %s ms" % (m.store.one("SELECT count(*) AS n FROM incident WHERE end IS NULL")["n"], m.store.one("SELECT count(*) AS n FROM cases WHERE end IS NULL")["n"], ", ".join("%.0f" % x for x in worst)))
+
     handler = type("Handler", (web.Handler,), {"app": app, "log_message": lambda *_: None})
     server = web.Server(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
@@ -196,6 +216,7 @@ def measure(a, folder):
     print("%-34s %9s %9s %8s %8s %8s" % ("", "median ms", "worst ms", "queries", "SQL ms", "KB"))
     pages += [("Devices, first page", "/api/devices?page=0"), ("Notification center", "/api/notices/matters"), ("Page of a device", "/api/device/1"), ("Performance of a device, 7 days", "/api/device/1/performance?period=7d"), ("Network map", "/api/map"), ("Search: a name", "/api/search?q=Device+000"),
               ("Search: an address", "/api/search?q=198.18.1.7"), ("Dashboards, the list", "/api/boards"), ("Ports of a switch", "/api/ports/1"), ("Status page, public", "/api/public/status")]
+    pages += [("Outages", "/api/outages?view=all"), ("Outages: search", "/api/outages?view=all&q=device+00007"), ("Changes, history", "/api/trail"), ("Changes, search", "/api/trail?q=device+00007"), ("Dependencies", "/api/dependencies"), ("Dependencies of a switch", "/api/dependencies/device%3A1"), ("Health of the connections", "/api/connections/health")]
     pages += [("Report: " + k["label"], "/api/reports/%s" % k["id"]) for k in reporting.kinds().values() if k["id"] != "tickets"]
     dashboards = {p["name"]: json.dumps({"widgets": boardplans.widgets_of(p, set(widgets.KINDS), widgets.clean_widget)}) for p in boardplans.PLANS}
     pages += [("Dashboard: " + n, "/api/widgets") for n in dashboards]
@@ -212,7 +233,7 @@ def measure(a, folder):
             n = queries.count
         out[name] = statistics.median(times)
         print("%-34s %9.1f %9.1f %8d %8.1f %8.0f%s" % (name, out[name], max(times), n, statistics.median(sql), len(data) / 1024.0, "" if r.status == 200 else "   status %d: %s" % (r.status, data[:80])), flush=True)
-    for name in ("The days of the calendar, once", "Start of the program", "Begin to watch", "One result is stored", "Look what is to be watched", "Early warnings, one round", "Tidying up, once an hour"):
+    for name in ("What depends on what is read", "Changes of all devices", "The same again", "All of them fail: one look", "The days of the calendar, once", "Start of the program", "Begin to watch", "One result is stored", "Look what is to be watched", "Early warnings, one round", "Tidying up, once an hour"):
         print("%-34s %9.1f" % (name, out[name]))
     out["Memory (MB)"], out["Database (MB)"] = memory(), size
     print("%-34s %9.0f MB, %d threads" % ("Memory", out["Memory (MB)"], threading.active_count()))

@@ -20,10 +20,15 @@ STATES = [("open", "Still going on"), ("new", "Not acknowledged"), ("recovered",
 
 # --- what the monitoring does --------------------------------------------------------------------------------
 
-def begin(store, problem, target):
+def event(store, cid, now, kind, text, who=""):
+    """One line in the course of an incident."""
+    store.write(("INSERT INTO case_event (cid, time, kind, who, text) VALUES (?, ?, ?, ?, ?)", (cid, now, kind, who, safe_note(text)[:1000])))
+
+
+def begin(store, problem, target, again=AGAIN):
     """Put a new outage into an incident: the one that this part had a moment ago, or a new one."""
     start = problem["start"]
-    old = store.one("SELECT * FROM cases WHERE site = 0 AND root = ? AND planned = ? AND (end IS NULL OR end >= ?) ORDER BY id DESC LIMIT 1", target.key, problem["planned"], start - AGAIN)
+    old = store.one("SELECT * FROM cases WHERE site = 0 AND root = ? AND planned = ? AND (end IS NULL OR end >= ?) ORDER BY id DESC LIMIT 1", target.key, problem["planned"], start - again)
     if old:
         cid = old["id"]
         store.write(("UPDATE cases SET end = NULL, cut = 0, resolved = NULL, resolved_by = NULL WHERE id = ?", (cid,)), ("UPDATE incident SET cid = ? WHERE id = ?", (cid, problem["id"])))
@@ -31,18 +36,38 @@ def begin(store, problem, target):
         cid = store.write(("INSERT INTO cases (root, name, part, start, planned) VALUES (?, ?, ?, ?, ?)", (target.key, target.name, stored(target.kind), start, problem["planned"])))
         store.write(("UPDATE incident SET cid = ? WHERE id = ?", (cid, problem["id"])))
     problem["cid"] = cid
+    store.write(("INSERT INTO outage (cid, detected, updated) VALUES (?, ?, 0) ON CONFLICT (cid) DO UPDATE SET updated = 0, detected = ifnull(detected, excluded.detected)", (cid, problem["seen"])))
+    event(store, cid, problem["seen"], "detected", "%s %s after several tests. The first one failed at %s." % (target.name, "failed again. That is certain" if old else "does not answer. That is certain", reports.when(start)))
 
 
-def join(store, problem, cause):
+def split(store, problems, target, now, text, who=""):
+    """These outages become an incident of their own."""
+    start, old = min(p["start"] for p in problems), {p["cid"] for p in problems}
+    cid = store.write(("INSERT INTO cases (root, name, part, start, planned) VALUES (?, ?, ?, ?, ?)", (target.key, target.name, stored(target.kind), start, max(p["planned"] for p in problems))))
+    store.write(*[("UPDATE incident SET cid = ? WHERE id = ?", (cid, p["id"])) for p in problems])
+    for p in problems:
+        p["cid"] = cid
+    store.write(("INSERT INTO outage (cid, detected, updated) VALUES (?, ?, 0)", (cid, now)))
+    for o in sorted(x for x in old if x):
+        event(store, o, now, "split", "%s It is incident %d now." % (text, cid), who)
+        settle(store, o)
+    event(store, cid, now, "split", "%s Before, it belonged to incident %s." % (text, ", ".join(map(str, sorted(x for x in old if x)))), who)
+    return cid
+
+
+def join(store, problem, cause, text=""):
     """This outage was caused by another one: they are one incident."""
     old, new = problem.get("cid"), cause.get("cid")
     if not new or old == new:
         return
     store.write(("UPDATE incident SET cid = ? WHERE id = ?", (new, problem["id"])), ("UPDATE cases SET start = min(start, ?), end = NULL WHERE id = ?", (problem["start"], new)))
     problem["cid"] = new
+    names = {r["id"]: r["name"] for r in store.all("SELECT i.id, t.name FROM incident i JOIN target t ON t.id = i.target WHERE i.id IN (?, ?)", problem["id"], cause["id"])}
+    event(store, new, max(problem["seen"], cause["seen"]), "joined", text or "%s belongs to it, because it depends on %s." % (names.get(problem["id"]), names.get(cause["id"])))
     if old and not store.one("SELECT 1 AS x FROM incident WHERE cid = ?", old):
         store.write(("UPDATE case_note SET cid = ? WHERE cid = ?", (new, old)), ("UPDATE cases SET acked = ifnull(acked, (SELECT acked FROM cases WHERE id = ?)), acked_by = ifnull(acked_by, (SELECT acked_by FROM cases WHERE id = ?)) WHERE id = ?", (old, old, new)),
-                    ("UPDATE notice SET link = ? WHERE link = ?", ("#/incidents/%d" % new, "#/incidents/%d" % old)), ("DELETE FROM cases WHERE id = ?", (old,)))
+                    ("UPDATE notice SET link = ? WHERE link = ?", ("#/incidents/%d" % new, "#/incidents/%d" % old)), ("DELETE FROM case_event WHERE cid = ? AND kind = 'detected'", (old,)), ("UPDATE case_event SET cid = ? WHERE cid = ?", (new, old)),
+                    ("UPDATE outage SET assignee = ifnull(assignee, (SELECT assignee FROM outage WHERE cid = ?)), assigned = ifnull(assigned, (SELECT assigned FROM outage WHERE cid = ?)), detected = min(detected, ifnull((SELECT detected FROM outage WHERE cid = ?), detected)), updated = 0 WHERE cid = ?", (old, old, old, new)), ("DELETE FROM outage WHERE cid = ?", (old,)), ("DELETE FROM cases WHERE id = ?", (old,)))
     elif old:
         settle(store, old)
 
@@ -54,6 +79,7 @@ def settle(store, cid):
     last = store.one("SELECT max(end) AS end, max(cut) AS cut FROM incident WHERE cid = ?", cid)
     if last["end"]:
         store.write(("UPDATE cases SET end = ?, cut = ? WHERE id = ?", (last["end"], last["cut"], cid)))
+        event(store, cid, last["end"], "recovered", "Nobody has seen when it ended." if last["cut"] else "Everything that belongs to it works again.")
 
 
 # --- what people do ---------------------------------------------------------------------------------------------

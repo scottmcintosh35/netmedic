@@ -75,6 +75,8 @@
 .mapsvg .node:focus-visible .tile, .mapsvg .node.picked .tile { stroke: var(--accent); stroke-width: 3.4; }
 .mapsvg .area .head:focus-visible .hold { stroke: var(--accent); stroke-width: 3; }
 .mapsvg .dim { opacity: .22; }
+.mapsvg .node.source .tile { stroke: var(--problem); stroke-width: 4; stroke-dasharray: 9 5; }
+.mapsvg .link.struck .line { stroke: var(--problem); stroke-width: 3.4; }
 .mapsvg .area .field { fill: var(--sunken); stroke: var(--line); stroke-width: 1.4; }
 .mapsvg .area.closed .field { fill: var(--surface); stroke: var(--edge); }
 .mapsvg .area.closed.s-problem .field { stroke: var(--problem); stroke-width: 2.4; fill: var(--problem-soft); }

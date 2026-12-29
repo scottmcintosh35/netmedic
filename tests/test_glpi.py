@@ -1241,6 +1241,10 @@ class Backups(Installation):
         return {r["field"]: r["value"] for r in self.links.db.all("SELECT * FROM fact WHERE device = ?", self.pc)}
 
     def test_without_a_password_nobody_is_named(self):
+        trail = self.app.trail                             # a name in GLPI that contains a person has changed, and a record without a device is new
+        trail.add(time.time(), "name", "Name", "PC (Dana Reed)", "PC (Kim Lane)", "glpi", name="PC-1")
+        trail.add(time.time(), "device", "Record in GLPI", None, "added", "glpi", name="Laptop of Kim Lane")
+        trail.add(time.time(), "firmware", "Version of the operating system", "22H2", "23H2", "glpi", {"id": 1, "created": 1.0, "name": "PC-1", "location": "", "department": ""}, name="PC-1")
         for history in (False, True):
             m, files = self.inside(self.app.backups.make(history=history))
             everything = b"\n".join(files.values())
@@ -1248,6 +1252,7 @@ class Backups(Installation):
             for word in ("Dana Reed", "dreed", "Kim Lane", sim.SECRET, self.g.set["refresh"], self.g.access.now[0]):
                 self.assertNotIn(word.encode(), everything, (history, word))
             self.assertIn(b"EXC7010A", files["connections.json"])
+            self.assertEqual(b"22H2" in everything, history)
 
     def test_there_and_back(self):
         b, before, refresh = self.app.backups, self.facts(), self.g.set["refresh"]

@@ -72,7 +72,7 @@ CREATE TABLE log (id INTEGER PRIMARY KEY, time REAL NOT NULL, last REAL NOT NULL
 OLD = """WITH RECURSIVE every(id) AS (SELECT min(target) FROM %s UNION ALL SELECT (SELECT min(target) FROM %s WHERE target > id) FROM every WHERE id IS NOT NULL)
 DELETE FROM %s WHERE target IN (SELECT id FROM every WHERE id IS NOT NULL) AND %s < ?"""
 # What "delete the history" deletes. The devices, the locations and the journal stay.
-DATA_TABLES = ("sample", "slot", "span", "incident", "message", "report", "target", "cases", "case_note", "notice", "notice_read", "warning", "certificate", "port", "speed", "day")
+DATA_TABLES = ("sample", "slot", "span", "incident", "message", "report", "target", "cases", "case_note", "notice", "notice_read", "warning", "certificate", "port", "speed", "day", "outage", "outage_hand", "case_event", "trail")
 
 
 def stored(kind):
@@ -223,9 +223,33 @@ class Database:
             return (get("page_count") - get("freelist_count")) * get("page_size")
 
 
+# Came with version 1.11. The number of the schema stays, so an older version can still open the file; it does not look at these tables.
+# outage: what is known about an incident of this installation besides the plain facts. outage_hand: failures that somebody has put into another incident (into), or into one of their own.
+# trail: what has changed in the network. basis: observed, or administrative if somebody has done it here.
+MORE = """
+CREATE TABLE IF NOT EXISTS outage (cid INTEGER PRIMARY KEY, detected REAL, updated REAL NOT NULL, suspect TEXT, said TEXT, root_name TEXT, root_kind TEXT, confirmed INTEGER NOT NULL DEFAULT 0, confidence INTEGER NOT NULL DEFAULT 0, severity TEXT, severity_by TEXT,
+    assignee TEXT, assigned REAL, flaps INTEGER NOT NULL DEFAULT 0, level INTEGER NOT NULL DEFAULT 0, after INTEGER, total INTEGER NOT NULL DEFAULT 0, places TEXT NOT NULL DEFAULT '', departments TEXT NOT NULL DEFAULT '', kinds TEXT NOT NULL DEFAULT '', data TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS outage_hand (incident INTEGER PRIMARY KEY, into_case INTEGER, who TEXT NOT NULL, time REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS case_event (id INTEGER PRIMARY KEY, cid INTEGER NOT NULL, time REAL NOT NULL, kind TEXT NOT NULL, who TEXT NOT NULL DEFAULT '', text TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS case_event_case ON case_event (cid, time);
+CREATE TABLE IF NOT EXISTS trail (id INTEGER PRIMARY KEY, time REAL NOT NULL, kind TEXT NOT NULL, basis TEXT NOT NULL, source TEXT NOT NULL, device INTEGER, born REAL, name TEXT NOT NULL DEFAULT '', part TEXT NOT NULL DEFAULT '', before TEXT, after TEXT,
+    who TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', department TEXT NOT NULL DEFAULT '', severity TEXT NOT NULL DEFAULT 'information', text TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS trail_time ON trail (time);
+CREATE INDEX IF NOT EXISTS trail_device ON trail (device, time);
+CREATE TABLE IF NOT EXISTS mailing (id INTEGER PRIMARY KEY, data TEXT NOT NULL, last REAL, sent REAL, error TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS trail_state (source TEXT NOT NULL, ref TEXT NOT NULL, data TEXT NOT NULL, seen REAL NOT NULL, missing INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (source, ref)) WITHOUT ROWID;
+"""
+
+
 class Store(Database):
     """The history of the monitoring."""
     file, schema, tables, words = FILE, SCHEMA, TABLES, "The history"
+
+    def _open(self):
+        super()._open()
+        for sql in MORE.split(";\n"):
+            if sql.strip():
+                self.db.execute(sql)
 
     @property
     def note(self):
@@ -352,7 +376,8 @@ class Store(Database):
         cut(now - days * 86400)
         months, history = now - report_months * 30.5 * 86400, now - days * 86400
         self.write(("DELETE FROM message WHERE created < ? AND next IS NULL", (now - 30 * 86400,)), ("DELETE FROM report WHERE end < ?", (months,)), ("DELETE FROM cases WHERE end < ?", (min(months, history),)),
-                   ("DELETE FROM case_note WHERE cid NOT IN (SELECT id FROM cases)", ()), ("DELETE FROM day WHERE date < ?", (time.strftime("%Y-%m-%d", time.gmtime(months)),)), ("DELETE FROM warning WHERE ended < ?", (min(months, history),)),
+                   ("DELETE FROM case_note WHERE cid NOT IN (SELECT id FROM cases)", ()),
+                   ("DELETE FROM case_event WHERE cid NOT IN (SELECT id FROM cases)", ()), ("DELETE FROM outage WHERE cid NOT IN (SELECT id FROM cases)", ()), ("DELETE FROM outage_hand WHERE incident NOT IN (SELECT id FROM incident)", ()), ("DELETE FROM day WHERE date < ?", (time.strftime("%Y-%m-%d", time.gmtime(months)),)), ("DELETE FROM warning WHERE ended < ?", (min(months, history),)),
                    ("DELETE FROM notice WHERE last < ?", (history,)), ("DELETE FROM notice_read WHERE notice NOT IN (SELECT id FROM notice)", ()), ("DELETE FROM port WHERE time < ?", (history,)), ("DELETE FROM speed WHERE time < ?", (history,)),
                    ("DELETE FROM log WHERE last < ? OR id NOT IN (SELECT id FROM log ORDER BY last DESC LIMIT 300)", (now - 60 * 86400,)),
                    ("DELETE FROM target WHERE removed IS NOT NULL AND id NOT IN (SELECT target FROM span) AND id NOT IN (SELECT target FROM incident)", ()))
