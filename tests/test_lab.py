@@ -703,7 +703,7 @@ class Path(Lab):
     def test_mtr_locates_loss(self):
         self.warm()
         sh("ip netns exec r1 tc qdisc add dev wan root netem loss 40%")
-        d, _ = self.nm("mtr", "1.1.1.1", "-c", 40, "-t", 0.05, "--timeout", 0.3, "-n")
+        d, _ = self.nm("mtr", "1.1.1.1", "-c", 100, "-t", 0.05, "--timeout", 0.3, "-n")          # the loss is by chance: with 40 probes, one time in some dozens a hop loses less than half of the other
         self.assertIn("starts at hop 2", d["verdict"], d)
 
     def test_mtr_ignores_rate_limited_router(self):
