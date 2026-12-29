@@ -211,7 +211,9 @@ def request(url, ca="", plain=False, method=None, form=None, data=None, headers=
     if len(got) > LIMIT:
         raise UserError("%s: the answer is too large" % u.hostname)
     if 300 <= r.status < 400:
-        raise Refused("%s sends us to another address (%s); enter the address where it really is" % (u.hostname, urlsplit(r.getheader("Location") or "").hostname or "without saying which"), r.status)
+        e = Refused("%s sends us to another address (%s); enter the address where it really is" % (u.hostname, urlsplit(r.getheader("Location") or "").hostname or "without saying which"), r.status)
+        e.to = r.getheader("Location") or ""                # only for a caller that knows which addresses it may follow
+        raise e
     try:
         answer = json.loads(got.decode("utf-8")) if got.strip() else None
     except ValueError:
@@ -456,6 +458,8 @@ class Connections:
                 self.pool.stop()
         if self.virtual:
             self.virtual.close()
+        if "meraki" in self.services:
+            self.services["meraki"].close()
         self.close()
 
     # --- the file
@@ -484,6 +488,8 @@ class Connections:
         self.close()
         if self.virtual:
             self.virtual.reload()
+        if "meraki" in self.services:
+            self.services["meraki"].close()
         for x in self.all():
             x.load()
 
@@ -711,13 +717,14 @@ def installed(monitor, data, log=None):
     """The connections that this version knows."""
     from .desk import Desk
     from .glpi import Glpi
+    from .meraki import Meraki
     from .netbox import NetBox
     from .ports import Ports
     from .traps import Traps
     from .virtual import Virtuals
     from .zabbix import Zabbix
     links = Connections(monitor, data, log)
-    links.services = {x.name: x for x in (Zabbix(links), NetBox(links), Glpi(links), Desk(links))}
+    links.services = {x.name: x for x in (Zabbix(links), NetBox(links), Glpi(links), Desk(links), Meraki(links))}
     links.ports = Ports(links)
     links.traps = Traps(links, links.ports)
     links.parts += [links.ports, links.traps]
