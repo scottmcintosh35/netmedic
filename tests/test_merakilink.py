@@ -135,6 +135,21 @@ class Watching(Office):
         t = next(t for t in self.m.targets.values() if t.name == "Firewall A, WAN1")
         self.assertTrue(t.slow and not t.down)
 
+    def test_the_spare_appliance(self):
+        self.go(1)
+        warned = lambda: [k for k, w in merakiwatch.warnings(self.x, settings.current(), self.clock).items() if k.startswith("meraki:spare")]          # noqa: E731
+        said = lambda: next(iter(w["title"] for k, w in merakiwatch.warnings(self.x, settings.current(), self.clock).items() if k.startswith("meraki:spare")))          # noqa: E731
+        self.assertEqual(warned(), [])
+        self.g.devices[sim.MX2]["status"] = "offline"
+        self.go(1)
+        self.assertIn("Firewall B, the spare appliance, is offline", said())
+        self.g.devices[sim.MX2]["status"], self.g.devices[sim.MX1]["status"] = "online", "offline"
+        self.go(1)
+        self.assertIn("Firewall B is in use", said())
+        self.g.devices[sim.MX1]["status"] = "online"
+        self.go(1)
+        self.assertEqual(warned(), [])
+
     def test_an_uplink_that_never_worked_is_none(self):
         self.g.devices[MX1]["uplinks"][1].update(status="not connected")
         self.go()

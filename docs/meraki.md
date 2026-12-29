@@ -134,7 +134,7 @@ It also works without Cisco Meraki, with what SNMP, NetBox, Proxmox and your own
 
 Meraki devices, internet uplinks and VPN connections get incidents, messages and dependencies like everything else. If a switch fails, the devices behind it do not get an incident each. **Watch devices, internet uplinks and VPNs** in the settings of the connection turns this off.
 
-Early warnings tell of ports with errors, busy access points and channels, failing sign-ins, weak uplinks, a missing spare appliance, a failover, planned updates and licenses that end. The limits are at **Settings → Cisco Meraki**.
+Early warnings tell of ports with errors, busy access points and channels, devices that cannot connect, a spare appliance that is missing or has taken over, and licenses that end. An uplink that loses packets or is slow counts as a problem of this uplink. The limits are at **Settings → Cisco Meraki**.
 
 * **If Cisco Meraki itself cannot be reached**, nothing counts as failed. What was read last stays and is marked as old.
 * During an update of the firmware that Meraki has announced, a device that is offline is no surprise and causes no incident.

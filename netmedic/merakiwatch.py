@@ -173,6 +173,17 @@ def warnings(x, s, now):
         share = failed(q)
         if share is not None and share >= s["meraki_failed"]:
             say("failed:%d" % p["id"], "attention", "%s: many devices cannot connect" % p["name"], "%.0f%% of the tries of the last 24 hours failed, most of them %s." % (share, worst_step(q)), page, basis="measured")
+    pairs = {}
+    for p in devs.values():
+        if p["data"]["type"] == "appliance" and p["live"].get("ha"):
+            pairs.setdefault(p["data"]["net"], {})[p["live"].get("role")] = p
+    for pair in pairs.values():
+        main, spare = pair.get("primary"), pair.get("spare")
+        works = lambda p: p["live"].get("status") in ("online", "alerting")          # noqa: E731
+        if main and spare and works(spare) and (not works(main) or carries(spare) and not carries(main)):
+            say("spare:%d" % spare["id"], "attention", "%s is in use, the spare appliance" % spare["name"], "%s, which is meant to carry the traffic, %s. If %s fails as well, there is no internet." % (main["name"], "has no active internet uplink" if works(main) else "is offline", spare["name"]), "#/meraki/appliances")
+        elif main and spare and works(main) and not works(spare):
+            say("spare:%d" % spare["id"], "attention", "%s, the spare appliance, is offline" % spare["name"], "Everything works, but if %s fails, nothing takes over." % main["name"], "#/meraki/appliances")
     bad = {}
     for p in db.parts("port"):
         errors = [e for e in p["live"].get("errors") or [] if e not in ("Port disconnected", "Port disabled")]
