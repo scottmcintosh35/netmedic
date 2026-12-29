@@ -272,9 +272,11 @@ class Virtuals:
     """All clusters and backup servers, and the file with what was read from them."""
 
     def __init__(self, links):
+        from .protect import Rules                         # it needs the readers, which need this file
         self.links, self.lock, self._db = links, threading.RLock(), None
         links.virtual = self
         self.app = None                                    # set by web.py
+        self.rules = Rules(links.data)
         self.find()
 
     def classes(self):

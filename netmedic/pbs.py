@@ -4,7 +4,7 @@ The list of all backups is long, so it is read less often than the state of the 
 """
 import re
 
-from .proxmox import dump, keep_tasks, pct, share
+from .proxmox import dump, from_when, keep_tasks, pct, share
 from .virtual import ACCESS, Virtual, exact, number, record, rows, text
 from .virtevents import task_words
 from .virtstore import DAY
@@ -99,7 +99,7 @@ class Pbs(Virtual):
     def read_tasks(self, before, jobs, now):
         db, since = self.store, before.get("tasks_since") or now - 30 * DAY
         got = {}
-        for q in ({"running": 1, "limit": 200}, {"since": int(max(0, since - 3600)), "limit": 5000}):
+        for q in ({"running": 1, "limit": 200}, {"since": from_when(db, self.name, since, now), "limit": 5000}):
             for x in rows(self.maybe("/nodes/localhost/tasks", q)):
                 got[exact(x.get("upid"))] = x
         new = keep_tasks(db, self.name, got, now)

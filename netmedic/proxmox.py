@@ -267,7 +267,7 @@ class Pve(Virtual):
                 for source in ("active", "archive"):
                     q = {"source": source, "limit": GONE_TASKS}
                     if source == "archive":
-                        q["since"] = int(max(0, since - 3600))
+                        q["since"] = from_when(db, self.name, since, now)
                     for x in rows(self.maybe("/nodes/%s/tasks" % self.part_of(n), q)):
                         got[exact(x.get("upid"))] = x
         return {"new": keep_tasks(db, self.name, got, now), "since": now}
@@ -409,6 +409,12 @@ def newer_kernel(packages, running):
     have = [k for k in (kernel_key(x.get("Package")) for x in packages if re.match(r"^(?:pve|proxmox)-kernel-\d+\.\d+\.\d+-\d+-pve", str(x.get("Package"))) and x.get("CurrentState", "Installed") == "Installed") if k]
     now = kernel_key(running)
     return "%d.%d.%d-%d-pve" % max(have) if have and now and max(have) > now else ""
+
+
+def from_when(db, service, since, now):
+    """From which start on to ask for tasks: those that were still running the last time have to be seen again."""
+    r = db.one("SELECT min(start) AS t FROM task WHERE service = ? AND end IS NULL AND start > ?", service, now - 7 * DAY)
+    return int(max(0, min(since - 3600, (r["t"] or since) - 1)))
 
 
 def keep_tasks(db, service, got, now):

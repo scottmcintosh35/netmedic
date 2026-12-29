@@ -9,7 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from netmedic import connections, linkhealth, settings, virtual  # noqa: E402
+from netmedic import connections, linkhealth, protect, settings, virtual  # noqa: E402
 from netmedic.core import UserError  # noqa: E402
 from sim_virtual import SECRET, USER, Backup, Cluster  # noqa: E402
 from test_connect import Installation  # noqa: E402
@@ -357,12 +357,122 @@ class Backups(Virtual):
         self.assertEqual(self.v.db.parts("job")[0]["live"]["state"], "OK")
         self.assertEqual(len(self.v.db.all("SELECT * FROM task")), 2)
 
+    def test_a_task_that_runs_for_long_is_seen_to_its_end(self):
+        sim, x = self.backup()
+        sim.store("main")
+        t = sim.task("backup", "main:vm/100", ago=5 * 3600, status=None)
+        self.read(x)
+        self.assertIsNone(self.v.db.one("SELECT end FROM task")["end"])
+        t.update(endtime=int(time.time()), status="OK")
+        self.read(x)
+        self.assertEqual([dict(r)["status"] for r in self.v.db.all("SELECT status FROM task")], ["OK"])
+
     def test_the_test_of_the_settings(self):
         sim = Backup()
         self.addCleanup(sim.close)
         sim.store("main")
         steps = self.v.blank("pbs").try_settings({"urls": sim.urls, "user": sim.user, "secret": SECRET, "only": "main\nwrong"})
         self.assertEqual([s["ok"] for s in steps], [True, True, True, None], steps)
+
+
+class Protection(Virtual):
+    def begin(self, targets=True):
+        """Two clusters with the same numbers, and one backup server with a namespace for each."""
+        self.pbs, self.y = self.backup()
+        self.pbs.store("main")
+        self.sims = {}
+        for name in ("one", "two"):
+            sim, x = self.cluster(Cluster(name))
+            for i in range(100, 104):
+                sim.guest(i, "%s-%d" % (name, i))
+            if targets:
+                sim.targets = [{"storage": "pbs", "type": "pbs", "server": "127.0.0.1", "datastore": "main", "namespace": name}]
+            self.sims[name] = (sim, x)
+        self.again()
+
+    def again(self):
+        for _, x in self.sims.values():
+            self.read(x)
+        self.v.db.write(("UPDATE part SET live = json_remove(live, '$.listed') WHERE service LIKE 'pbs-%' AND kind = 'cluster'", ()))
+        self.read(self.y)
+        self.found = protect.look(self.v, time.time())
+        self.by = {r["name"]: r for r in self.found["rows"]}
+
+    def test_every_status(self):
+        self.begin()
+        hour, day = 3600, 86400
+        snap = lambda i, ago, **k: self.pbs.snap("main", "vm", i, ago, ns="one", **k)          # noqa: E731
+        snap(100, 5 * hour, ok=True)
+        snap(101, 3 * day)
+        snap(102, 5 * hour, ok=False)
+        for d in range(0, 40, 5):
+            self.pbs.snap("main", "vm", 100, d * day + hour, ns="two")
+        self.pbs.snap("main", "vm", 101, 5 * hour, ns="two", ok=True)["owner"] = "two@pbs!backup"
+        self.pbs.task("backup", "main:vm/100", ago=60, status="interrupted")
+        self.pbs.task("backup", "main:vm/101", ago=hour, status="connection error: broken pipe", user="two@pbs!backup")
+        self.sims["two"][0].guests[102]["tags"] = "nobackup"
+        self.v.rules.save({"default": "standard", "rules": [{"by": "tag", "value": "NoBackup", "policy": "excluded"}]})
+        self.again()
+        got = {n: r["status"] for n, r in self.by.items()}
+        self.assertEqual(got, {"one-100": "protected", "one-101": "overdue", "one-102": "bad", "one-103": "never", "two-100": "unverified", "two-101": "failed", "two-102": "excluded", "two-103": "never"})
+        self.assertIn("broken pipe", self.by["two-101"]["text"], "its owner says whose it was")
+        self.assertIn("does not say which", self.by["one-100"]["text"], "the same owner writes for both, so nobody is blamed")
+        self.assertEqual((self.by["one-100"]["how"], self.found["unsure"], self.found["orphans"]), ("storage", [], []))
+        self.assertEqual(self.found["share"], round(100 * 2 / 7, 1))
+
+    def test_the_same_number_is_never_guessed(self):
+        self.begin(targets=False)
+        self.pbs.snap("main", "vm", 100, 3600)
+        self.pbs.snap("main", "vm", 101, 3600, text="two-101")
+        self.again()
+        self.assertEqual((self.by["one-100"]["status"], self.by["two-100"]["status"]), ("unknown", "unknown"))
+        self.assertEqual((self.by["two-101"]["status"], self.by["two-101"]["how"], self.by["one-101"]["status"]), ("protected", "name", "never"))
+        (group, ids), = self.found["unsure"]
+        self.assertEqual(sorted(ids), sorted([self.by["one-100"]["id"], self.by["two-100"]["id"]]))
+        protect.choose_pair(self.v.db, self.by["one-100"]["id"], group["id"], True, "admin", time.time())
+        self.again()
+        self.assertEqual((self.by["one-100"]["status"], self.by["one-100"]["how"], self.by["two-100"]["status"]), ("protected", "manual", "never"))
+
+    def test_backups_of_a_guest_that_had_the_number_before(self):
+        self.begin()
+        self.pbs.snap("main", "vm", 100, 5 * 3600, ns="one")
+        self.sims["one"][0].guests[100]["made"] = time.time() - 3600
+        self.pbs.snap("main", "vm", 999, 5 * 3600, ns="one")
+        for p in self.v.db.parts("guest"):
+            self.v.db.write(("UPDATE part SET data = json_set(data, '$.read', 0) WHERE id = ?", (p["id"],)))
+        self.again()
+        self.assertEqual(self.by["one-100"]["status"], "never", "the new guest has no backup yet")
+        self.assertEqual([b["data"]["id"] for b in self.found["orphans"]], ["999"])
+
+    def test_without_a_backup_server_nothing_is_claimed(self):
+        sim, x = self.cluster()
+        sim.guest(100, "web")
+        self.read(x)
+        self.assertEqual([r["status"] for r in protect.look(self.v, time.time())["rows"]], ["unknown"])
+
+    def test_policies(self):
+        self.begin()
+        r = self.v.rules
+        r.save({"default": "own-1", "policies": {"own-1": {"name": "Twice a day", "hours": 13, "verify": 0}}})
+        self.pbs.snap("main", "vm", 100, 14 * 3600, ns="one")
+        self.again()
+        self.assertEqual((self.by["one-100"]["status"], self.by["one-100"]["policy_name"]), ("overdue", "Twice a day"))
+        protect.choose_policy(self.v.db, r, self.by["one-100"]["id"], "test", "admin", time.time())
+        self.again()
+        self.assertEqual((self.by["one-100"]["status"], self.by["one-100"]["policy_why"]), ("protected", "Chosen for this guest"))
+        for bad in ({"default": "x"}, {"policies": {"own-1": {"name": "", "hours": 1, "verify": 0}}}, {"policies": {"critical": {"name": "a", "hours": 0, "verify": 0}}}, {"rules": [{"by": "color", "value": "x", "policy": "test"}]}, {"other": 1}, []):
+            self.assertRaises(UserError, r.save, bad)
+
+    def test_what_is_unusual(self):
+        self.begin()
+        for d, size in enumerate((30, 5, 5, 5, 5)):
+            self.pbs.snap("main", "vm", 100, d * 86400 + 3600, ns="one", size=size << 30)
+        for d in range(1, 7):
+            self.pbs.task("backup", "main:vm/101", ago=d * 86400, lasted=4000 if d == 1 else 600)
+        self.pbs.task("backup", "main:vm/102", ago=20 * 3600, status=None)
+        self.v.db.write(("UPDATE part SET live = json_remove(live, '$.tasks_since') WHERE service LIKE 'pbs-%' AND kind = 'cluster'", ()))
+        self.again()
+        self.assertEqual(sorted(x["kind"] for x in protect.odd(self.v.db, self.v.db.parts("bgroup"), time.time())), ["size", "slow", "stuck"])
 
 
 class Background(Virtual):
