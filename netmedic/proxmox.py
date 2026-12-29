@@ -8,7 +8,7 @@ import re
 import time
 
 from . import cephread, virtevents
-from .virtual import ACCESS, Virtual, number, record, rows, text
+from .virtual import ACCESS, Virtual, exact, number, record, rows, text
 from .virtstore import DAY
 
 RIGHTS = {"Sys.Audit": "Without it, the state of the nodes, High Availability, Ceph and most tasks cannot be read.",
@@ -261,7 +261,7 @@ class Pve(Virtual):
         db, since = self.store, last.get("tasks_since") or now - TASK_DAYS * DAY
         got = {}
         for x in rows(self.maybe("/cluster/tasks")):
-            got[text(x.get("upid"), 200)] = x
+            got[exact(x.get("upid"))] = x
         for n in names:
             if nodes[n][2]["status"] == "online":
                 for source in ("active", "archive"):
@@ -269,7 +269,7 @@ class Pve(Virtual):
                     if source == "archive":
                         q["since"] = int(max(0, since - 3600))
                     for x in rows(self.maybe("/nodes/%s/tasks" % self.part_of(n), q)):
-                        got[text(x.get("upid"), 200)] = x
+                        got[exact(x.get("upid"))] = x
         return {"new": keep_tasks(db, self.name, got, now), "since": now}
 
     def jobs(self):

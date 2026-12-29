@@ -26,7 +26,13 @@ def _connections(c, rest):
         c.need("technical details")
         return {"now": c.now, "rows": linkhealth.view(links, c.now), "may": allowed(c.who, "connections")}
     c.need("connections")
-    m = re.match(r"^/([a-z]+)(?:/([a-z]+)(?:/([0-9a-f]{8}))?)?$", rest)
+    if c.method == "POST" and rest in ("/new/pve", "/new/pbs"):
+        return dict(links.virtual.add(rest[-3:], c.body(LONG)).view(), now=c.now)
+    if c.method == "POST" and rest in ("/try/pve", "/try/pbs"):
+        return {"steps": links.virtual.blank(rest[-3:]).try_settings(c.body(LONG))}
+    if c.method == "GET" and rest in ("/new/pve", "/new/pbs"):
+        return dict(links.virtual.blank(rest[-3:]).view(), now=c.now)
+    m = re.match(r"^/([a-z]+(?:-\d{1,4})?)(?:/([a-z]+)(?:/([0-9a-f]{8}))?)?$", rest)
     x = m and links.named(m.group(1))
     if not x:
         return MISSING
@@ -34,6 +40,9 @@ def _connections(c, rest):
     if not what:
         if c.method == "POST":
             x.save(c.body(LONG))
+        elif c.method == "DELETE" and x.name[:4] in ("pve-", "pbs-"):
+            links.virtual.remove(x)
+            return {"gone": True}
         elif c.method == "DELETE":
             x.forget()
             links.wake()

@@ -10,9 +10,10 @@ import threading
 import time
 from urllib.parse import quote, urlencode
 
-from . import journal, settings
-from .connections import Refused, Service, host_of, lines, patience, request, web_address, without
+from . import journal, notices, settings
+from .connections import Refused, Service, host_of, patience, request, web_address, without
 from .core import UserError
+from .netbox import lines
 from .privacy import safe_note
 from .termstore import Vault
 from .virtstore import FILE, Virt
@@ -31,6 +32,11 @@ ACCESS = [("read", "label", "line", "", "Name", "As it is shown here, for exampl
 
 def text(v, n=200):
     return safe_note(re.sub(r"\s+", " ", str(v if v is not None else "")))[:n].strip()
+
+
+def exact(v, n=200):
+    """An identifier such as a UPID: exactly as it is, but without anything that does not belong in one line."""
+    return re.sub(r"[\x00-\x20\x7f]", "", str(v if v is not None else ""))[:n]
 
 
 def number(v, default=None):
@@ -58,7 +64,7 @@ class Virtual(Service):
     kind, where, writes = "", ("urls", "user"), False
     needs = {"on": ("secret",)}
     scheme, port, sort = "", 0, ""                         # of the header with the token; the usual port; what it is, in a sentence
-    path = "/api2/json"
+    under = "/api2/json"
 
     def __init__(self, links, n):
         self.name, self.n = "%s-%d" % (self.kind, n), n
@@ -96,7 +102,7 @@ class Virtual(Service):
     def address(self, v):
         """An address as people enter it: with or without https:// and the port."""
         v = v.strip()
-        if not re.match(r"^https?://", v, re.I):
+        if "://" not in v:
             v = "https://" + v
         v = re.sub(r"/(?:#.*|api2.*)?$", "", web_address(re.sub(r"[?#].*$", "", v), "the address"))
         if not v.lower().startswith("https://") and host_of(v) not in ("localhost", "127.0.0.1", "::1"):
@@ -131,7 +137,7 @@ class Virtual(Service):
             if only is not None and n != only:
                 continue
             try:
-                status, headers, answer = request("%s%s%s%s" % (ends[n], self.path, path, "?" + urlencode(query) if query else ""), s["ca"], method="GET", headers={"Authorization": self.token(s)})
+                status, headers, answer = request("%s%s%s%s" % (ends[n], self.under, path, "?" + urlencode(query) if query else ""), s["ca"], method="GET", headers={"Authorization": self.token(s)})
                 if status in AWAY and len(ends) > 1 and only is None and "/nodes/" not in path:
                     raise UserError("%s answers with status %d" % (host_of(ends[n]), status))
             except Refused:
@@ -301,6 +307,10 @@ class Virtuals:
             settings.write_json(os.path.join(self.links.data, "virtual.json"), dict(self.numbers(), **{kind: max(n, self.last(kind))}))
             return x
 
+    def blank(self, kind):
+        """A connection that does not exist yet, for its form and its test."""
+        return self.classes()[kind](self.links, 0)
+
     def numbers(self):
         try:
             with open(os.path.join(self.links.data, "virtual.json"), encoding="utf-8") as f:
@@ -316,6 +326,25 @@ class Virtuals:
         x.forget()
         self.links.services = {k: v for k, v in self.links.services.items() if k != x.name}
         self.links.wake()
+
+    # --- what the rest of NetMedic hears
+
+    def changed(self, x, now):
+        """A round has stored something new."""
+        if self.app:
+            self.app.depends.dirty()
+        self.links.monitor.refresh()
+
+    def announce(self, x, now, severity, title, words, tag, link):
+        """Something happened that people should hear of although nothing is down."""
+        m = self.links.monitor
+        with m.lock:
+            if not m.store:
+                return
+            notices.add(m.store, now, "warning", severity, title, words, link=link, tag=tag, technical=True)
+            s = settings.current()
+            if s["alert_warnings"] and m.alerts.channels():
+                m.alerts.queue("warning", "NetMedic: " + title, "%s.\n%s%s" % (title, words, m.alerts.signature()), now, [{"event": "warning", "kind": "virtual", "severity": severity, "title": title}], quiet=s)
 
     # --- the file
 

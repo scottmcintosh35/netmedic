@@ -5,7 +5,7 @@ The list of all backups is long, so it is read less often than the state of the 
 import re
 
 from .proxmox import dump, keep_tasks, pct, share
-from .virtual import ACCESS, Virtual, number, record, rows, text
+from .virtual import ACCESS, Virtual, exact, number, record, rows, text
 from .virtevents import task_words
 from .virtstore import DAY
 
@@ -101,7 +101,7 @@ class Pbs(Virtual):
         got = {}
         for q in ({"running": 1, "limit": 200}, {"since": int(max(0, since - 3600)), "limit": 5000}):
             for x in rows(self.maybe("/nodes/localhost/tasks", q)):
-                got[text(x.get("upid"), 200)] = x
+                got[exact(x.get("upid"))] = x
         new = keep_tasks(db, self.name, got, now)
         if before.get("time"):
             for t in new:
@@ -164,7 +164,7 @@ class Pbs(Virtual):
         for x in snaps:
             when, v = number(x.get("backup-time")), record(x.get("verification"))
             if when is not None:
-                done.append({"time": when, "size": number(x.get("size")), "ok": {"ok": True, "failed": False}.get(v.get("state")), "protected": bool(x.get("protected")), "text": text(x.get("comment"), 120), "whole": x.get("size") is not None, "upid": text(v.get("upid"), 200)})
+                done.append({"time": when, "size": number(x.get("size")), "ok": {"ok": True, "failed": False}.get(v.get("state")), "protected": bool(x.get("protected")), "text": text(x.get("comment"), 120), "whole": x.get("size") is not None, "upid": exact(v.get("upid"))})
         done.sort(key=lambda x: -x["time"])
         full = [x for x in done if x["whole"]]
         said = next((x["text"] for x in full if x["text"]), "")
