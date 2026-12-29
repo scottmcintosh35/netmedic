@@ -80,7 +80,10 @@ The menu at the side can be folded up. On a phone it opens with the button at th
 
 * devices, by name, IP address, hardware address, serial number, asset tag, manufacturer, model, location, department, and the text of their entries in NetBox, GLPI and Zabbix;
 * incidents by name or number, tickets by subject or number, problems in Zabbix;
+* clients, devices, ports and VLANs of [Cisco Meraki](meraki.md#search), and virtual machines also by their number;
 * locations, departments, saved services, diagnostic tools, and the articles of the help.
+
+A hardware address may be written in any form: with colons, hyphens, dots, spaces, or without anything. Below a hit are the next steps that your account may use, such as Ping, Trace connection or Create ticket.
 
 Several words have to fit all. Each hit says why it was found. **Only what the own account may see is searched**; the user of a device, for example, is found only by people with the permission for it.
 What somebody has searched for is kept in that browser only, not on the server.
@@ -890,6 +893,19 @@ Measured for 1.12.0 with 3 simulated clusters (20 nodes, 500 guests, 150 disks o
 | `virt.db` with 14 days of hours and 90 days | 124 MB |
 | Memory of the program | 108 MB |
 
+### Cisco Meraki
+
+Measured for 1.13.0 with a simulated network of 100 switches with 48 ports, 100 access points and 5,000 clients:
+
+| | |
+|---|---|
+| Overview | 0.1 seconds |
+| Search of the clients | 0.01 seconds |
+| Page of a switch, search for everything, Trace Connection | 0.2 seconds |
+| Each widget | below 0.2 seconds |
+
+How long a synchronization takes depends on Meraki and on the limit of requests per second. It runs in the background. The Integration Health Center shows how long it took, and how many requests were made.
+
 ### From 1.7.0 to 1.7.1
 
 Measured with 1,000 devices, 200 of them watched, 10 locations and a history of 60 days (70 MB) on one ordinary computer, both versions with the same data and one after the other. The time is that until the whole answer has arrived, on the server itself:
@@ -950,6 +966,8 @@ From 1.7.1 or any earlier version, nothing has to be converted by hand. Everythi
 2. Reload the page in the browser and sign in with the same password as before.
 3. What you turned on before stays on, and everything new that contacts somebody or sends something is off: speed test, scans, scheduled backups, summaries, quiet hours, other locations, connections.
 
+**Coming from 1.12.1**: nothing has to be done, and no file is converted. [Cisco Meraki](meraki.md) is off, and has an entry in the menu only after somebody has connected it; until then nothing new runs. The file `meraki.db` is made with the first connection. New for everybody: **Trace Connection** on the page of a device, and next steps below the hits of the search.
+
 **Coming from 1.11.0**: nothing has to be done, and no file is converted. There is a new entry in the menu only after you have connected a [Proxmox cluster or backup server](virtualization.md); until then nothing new runs. The file `virt.db` is made with the first connection.
 
 **Coming from 1.9.2 or any 1.8 or 1.9**: nothing has to be done. `monitor.db`, `dash.db` and `connect.db` get additional tables at the first start and keep their format; nothing that is there is converted. The first reading of each connection is the beginning of the history of changes, so it reports no changes. The search for a common cause is on; the escalation is off.
@@ -994,6 +1012,8 @@ docker start netmedic
 ```
 
 **To go back to an earlier version**, set `NETMEDIC_VERSION` of the stack to it, for example `1.11.0`, and update the stack with **Re-pull image** on. The volume stays. What to know about each version:
+
+**To go back to 1.12.1**, set `NETMEDIC_VERSION` to `1.12.1`. Everything goes on. Cisco Meraki is not read there, and its files (`meraki.json`, `meraki.db`) stay in the volume for your return. Incidents of Meraki devices that are open end there, because nobody watches them. A dashboard shows an empty place where a widget about Meraki was. 1.12.1 cannot read a backup that contains Cisco Meraki; use one that was made before the update.
 
 **To go back to 1.12.0**, set `NETMEDIC_VERSION` to `1.12.0`. Everything goes on, and no address is lost. The history of addresses, trusted networks and web addresses of devices are not shown there, and are back when you return. Phones still get their addresses from GLPI there; other equipment keeps those that it has. 1.12.0 may refuse a backup made by 1.12.1 that contains trusted networks or addresses from GLPI; so make a backup before the update, and keep it.
 
