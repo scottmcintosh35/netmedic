@@ -250,12 +250,20 @@ class Service:
         self.set, self.damaged = {f[1]: f[3] for f in self.fields}, False
         try:
             with open(self.path, encoding="utf-8") as f:
-                stored = json.load(f)
+                stored = self.inward(json.load(f))
             self.set = self.check(dict(self.set, **{k: v for k, v in stored.items() if k in self.set}))
         except FileNotFoundError:
             pass
         except (OSError, ValueError, AttributeError, TypeError, UserError):
             self.damaged = True                            # as if it were off, until somebody saves it again
+
+    def inward(self, stored):
+        """What the file says, as settings. A connection may keep its secrets encrypted on the disk."""
+        return stored
+
+    def outward(self, values):
+        """The settings as they are written to the file."""
+        return values
 
     def check(self, s):
         """Raise UserError if these settings do not fit together. Returns them."""
@@ -279,7 +287,7 @@ class Service:
     def keep(self, out):
         """Store settings that were checked, and use them from now on."""
         with self.lock:
-            settings.write_json(self.path, {k: v for k, v in out.items() if v != {f[1]: f[3] for f in self.fields}[k]})
+            settings.write_json(self.path, self.outward({k: v for k, v in out.items() if v != {f[1]: f[3] for f in self.fields}[k]}))
             moved = [out[k] for k in self.where] != [self.set[k] for k in self.where]
             self.set, self.damaged = out, False
         if self.links.used() or self.on:
@@ -371,14 +379,18 @@ class Service:
         """One synchronization. Returns what is worth knowing about the other side, as a dictionary."""
         raise NotImplementedError
 
+    def marks(self):
+        """{record: a mark of its content}, to count what a round has changed."""
+        return linkhealth.marks(self.links.db, self.name)
+
     def run(self):
         """One round, and what came of it. Never raises."""
         now = time.time()
         try:
-            before = linkhealth.marks(self.links.db, self.name)
+            before = self.marks()
             info = self.round(now) or {}
             self.links.db.write(("INSERT OR REPLACE INTO service (name, tried, worked, error, fails, next, info) VALUES (?, ?, ?, NULL, 0, ?, ?)", (self.name, now, time.time(), now + self.every(), json.dumps(info))))
-            linkhealth.wrote(self.links.db, self.name, now, time.time() - now, before)
+            linkhealth.wrote(self.links.db, self.name, now, time.time() - now, before, after=self.marks())
             if self.links.trail:
                 self.links.trail.safely(self.links.trail.read, self.name, now, info)
         except UserError as e:
@@ -424,6 +436,7 @@ class Connections:
     def __init__(self, monitor, data, log=None):
         self.monitor, self.data, self.log, self._db, self.lock, self.pool, self.cleaned = monitor, data, log, None, threading.RLock(), None, 0.0
         self.services, self.parts = {}, []                 # parts: what else has a tick(settings, now)
+        self.virtual = None                                # the clusters and backup servers, see virtual.py
         self.ports = self.traps = self.trail = None        # trail: writes down what has changed, see trail.py; set by web.py
         self.notes = None                                  # tells if somebody has written a note about a device; set by web.py
         self._awaited = (0.0, frozenset())
@@ -668,12 +681,14 @@ def installed(monitor, data, log=None):
     from .netbox import NetBox
     from .ports import Ports
     from .traps import Traps
+    from .virtual import Virtuals
     from .zabbix import Zabbix
     links = Connections(monitor, data, log)
     links.services = {x.name: x for x in (Zabbix(links), NetBox(links), Glpi(links), Desk(links))}
     links.ports = Ports(links)
     links.traps = Traps(links, links.ports)
     links.parts += [links.ports, links.traps]
+    Virtuals(links)
     monitor.awaited = links.awaited
     return links
 

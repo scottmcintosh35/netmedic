@@ -51,11 +51,11 @@ def marks(db, name):
     return {(r["kind"], r["ref"]): zlib.crc32((r["name"] + "\0" + r["data"]).encode()) for r in db.all("SELECT kind, ref, name, data FROM remote WHERE service = ?", name)}
 
 
-def wrote(db, name, now, seconds, before=None, error=None):
+def wrote(db, name, now, seconds, before=None, error=None, after=None):
     """One synchronization is over."""
     got = changed = None
     if error is None:
-        after = marks(db, name)
+        after = marks(db, name) if after is None else after
         got = len(after) + (db.one("SELECT count(*) AS n FROM problem")["n"] if name == "zabbix" else db.one("SELECT count(*) AS n FROM ticket WHERE ref IS NOT NULL")["n"] if name == "desk" else 0)
         changed = sum(1 for k in set(before or {}) | set(after) if (before or {}).get(k) != after.get(k))
     db.write(("INSERT INTO sync_round (service, time, seconds, got, changed, problem, error) VALUES (?, ?, ?, ?, ?, ?, ?)", (name, now, seconds, got, changed, None if error is None else kind_of(error), None if error is None else error.words)),
@@ -74,7 +74,7 @@ def address(x):
     """Where the other system is, or an empty text."""
     if x.name == "desk":
         return x.servers(x.set)[1]
-    return x.set.get("url") or ""
+    return x.address_now() if hasattr(x, "address_now") else x.set.get("url") or ""
 
 
 def certificate(url, ca, timeout=8):
