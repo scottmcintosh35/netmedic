@@ -4,7 +4,7 @@ import json
 import re
 import time
 
-from . import boards, branding, finder, known, linkroutes, profile, reporting, settings, statuspage, topology, virtroutes, wallboards, widgets
+from . import addresslog, boards, branding, finder, known, linkroutes, netinfo, profile, reporting, settings, statuspage, topology, virtroutes, wallboards, widgets
 from .core import UserError
 from .dashstore import only
 from .permissions import allowed
@@ -165,8 +165,8 @@ def _device(c, rest):
     """The page of one device."""
     c.need("devices")
     c.store()
-    m = re.match(r"^/(\d{1,12})(?:/(performance|history|notes)(?:/(\d{1,12}))?)?$", rest)
-    if not m or (c.method == "GET") != (m.group(2) != "notes") or m.group(3) and c.method != "DELETE":
+    m = re.match(r"^/(\d{1,12})(?:/(performance|history|notes|addresses|primary|web)(?:/(\d{1,12}))?)?$", rest)
+    if not m or (c.method == "GET") != (m.group(2) not in ("notes", "primary", "web")) or m.group(3) and c.method != "DELETE":
         return MISSING
     key, what = int(m.group(1)), m.group(2)
     if what == "notes":
@@ -176,11 +176,23 @@ def _device(c, rest):
             profile.unremark(c.app, c.who, key, int(m.group(3)))
         else:
             return MISSING
+    if what == "addresses":
+        return dict(addresslog.of(c.app.monitor.store, key, c.number("page", 0, 0, 100000)), now=c.now)
+    if what in ("primary", "web"):
+        (netinfo.primary if what == "primary" else netinfo.web_address)(c.app.links, c.who["name"], key, c.body(), c.now)
     if what == "performance":
         return profile.performance(c.app, c.who, key, c.get("period", "24h"), c.now)
     if what == "history":
         return profile.history(c.app, c.who, key, c.now, c.get("kind"), min(int(c.get("page") or 0), 200) if (c.get("page") or "0").isdigit() else 0)
     return profile.build(c.app, c.who, key, c.now)
+
+
+def _addresses(c, rest):
+    """Which device had an address, now or before."""
+    c.need("devices")
+    if c.method != "GET" or rest:
+        return MISSING
+    return dict(addresslog.search(c.store(), c.get("q"), c.number("page", 0, 0, 100000)), now=c.now)
 
 
 def _reports(c, rest):
@@ -244,7 +256,7 @@ def status(handler, app, who):
     return handler._json(dict(d, brand=branding.public(app.look.db), signed=bool(who), settings={k: settings.current()[k] for k in ("timezone", "time_format", "theme")}))
 
 
-ROUTES = {"reports": _reports, "known": _known, "page": _page, "map": _map, "device": _device, "brand": _brand, "search": _search, "boards": _boards, "widgets": _widgets, "walls": _walls}
+ROUTES = {"reports": _reports, "addresses": _addresses, "known": _known, "page": _page, "map": _map, "device": _device, "brand": _brand, "search": _search, "boards": _boards, "widgets": _widgets, "walls": _walls}
 ROUTES.update(virtroutes.ROUTES)
 
 

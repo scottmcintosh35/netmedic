@@ -309,7 +309,7 @@ class Legacy(Client):
                     continue
                 if number(p.get("is_deleted")):
                     continue
-                names = p.get("NetworkName") or []
+                names, nets = p.get("NetworkName") or [], {}
                 if isinstance(names, dict):
                     names = [names] if "IPAddress" in names or "name" in names else list(names.values())
                 names = [v for v in names if isinstance(v, dict) and not number(v.get("is_deleted"))] if isinstance(names, list) else []
@@ -319,10 +319,16 @@ class Legacy(Client):
                     if isinstance(ips, dict):
                         ips = [ips] if "name" in ips else list(ips.values())
                     if isinstance(ips, list):
-                        addresses.extend(i.get("name") for i in ips if isinstance(i, dict) and not number(i.get("is_deleted")))
+                        for i in (i for i in ips if isinstance(i, dict) and not number(i.get("is_deleted"))):
+                            addresses.append(i.get("name"))
+                            net = next((n for n in i.get("IPNetwork") or () if isinstance(n, dict)), None) if isinstance(i.get("IPNetwork"), list) else None
+                            if net:
+                                nets[unify.plain_ip(i.get("name"))] = [text(net.get("netmask"), 45), unify.plain_ip(net.get("gateway")), text(net.get("name"), 60)]
                 named = names[0] if names else {}
                 far = named.get("FQDN") if isinstance(named.get("FQDN"), dict) else {}
-                out.append(nic(p.get("name"), p.get("mac"), addresses, ".".join(str(v) for v in (named.get("name"), far.get("fqdn")) if v), str(kind).replace("NetworkPort", "").lower()))
+                card = nic(p.get("name"), p.get("mac"), addresses, ".".join(str(v) for v in (named.get("name"), far.get("fqdn")) if v), str(kind).replace("NetworkPort", "").lower())
+                card.update({k: v for k, v in (("port", number(p.get("netport_id"))), ("far", number(p.get("networkports_id_opposite"))), ("nets", {ip: n for ip, n in nets.items() if ip in card["ips"]})) if v})
+                out.append(card)
         return out[:600]
 
     def _parts(self, out):
@@ -555,8 +561,8 @@ class Modern(Client):
 
 def ways(s):
     """Which of the two APIs these settings allow, the better one first: "v1", "v2"."""
-    if s.get("phone_ips") and s["api"] == "auto" and s["client_id"]:
-        return ["v2"] if s["client_secret"] and s["refresh"] else []
+    if s.get("net_on") and s["api"] == "auto" and s["client_id"] and s["client_secret"] and s["refresh"]:
+        return ["v2"]                                      # the older API is asked for the ports with the same access
     return ["v1"] * bool(s["user_token"] and s["api"] != "v2") + ["v2"] * bool(s["client_id"] and s["client_secret"] and s["refresh"] and s["api"] != "v1")
 
 

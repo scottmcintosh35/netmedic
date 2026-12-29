@@ -13,7 +13,7 @@ import json
 import re
 import time
 
-from . import journal, notices, profiles, settings, unify, workflows
+from . import addresslog, journal, notices, profiles, settings, unify, workflows
 from .core import UserError
 from .ports import speed_text
 from .reports import when
@@ -22,7 +22,7 @@ from .settings import CHANGES
 LABELS = dict(CHANGES)
 BASIS = [("observed", "Observed"), ("administrative", "Done in NetMedic")]
 SEVERITIES = [("problem", "Problem"), ("attention", "Attention"), ("information", "Information")]
-SOURCES = {"list": "List of devices", "scan": "Look at the network", "snmp": "SNMP", "netbox": "NetBox", "glpi": "GLPI", "zabbix": "Zabbix", "test": "Tests of the monitoring", "person": "NetMedic", "netmedic": "NetMedic"}
+SOURCES = {"list": "List of devices", "scan": "Look at the network", "snmp": "SNMP", "netbox": "NetBox", "glpi": "GLPI", "zabbix": "Zabbix", "proxmox": "Proxmox VE", "test": "Tests of the monitoring", "person": "NetMedic", "netmedic": "NetMedic"}
 MOST, PAGE = 500000, 50
 # field of a record of another system: (kind of the change, how it is called)
 FIELDS = {
@@ -105,7 +105,8 @@ class Trail:
         store, source = self.store, "person" if who else "list"
         rows = {str(d["id"]): d for d in store.all("SELECT * FROM device")}
         old, new, first = self.known("device"), {}, not store.one("SELECT 1 AS x FROM trail_state WHERE source = 'device'") and not store.one("SELECT 1 AS x FROM trail_state WHERE source = 'begun' AND ref = 'device'")
-        fields = tuple(OWN) + ("state", "ip")
+        addresslog.sync(store, now, who)
+        why, fields = addresslog.last(store), tuple(OWN) + ("state", "ip")
         many = 0
         for ref, d in rows.items():
             now_is, was = dict({k: d[k] for k in fields}, born=d["created"]), old.get(ref)
@@ -126,7 +127,12 @@ class Trail:
             for k in fields:
                 if before.get(k) == now_is[k]:
                     continue
-                if k == "ip":
+                told = why.get(d["id"], {"source": ""})
+                repaired = k in ("ip", "mac") and told["source"] in ("glpi", "netbox", "zabbix", "proxmox", "merge", "undo") and told["%s_after" % k] == (now_is[k] or "") and not (k == "ip" and d["address"])
+                if repaired:                               # it was filled in, joined or undone: then it is known by whom and why
+                    if before.get(k) != now_is[k]:
+                        self.add(now, "address", "IP address" if k == "ip" else "Hardware address", before.get(k), now_is[k] or "none", told["source"] if told["source"] in SOURCES else "netmedic", d, told["who"], text="%s%s" % (told["reason"], " (batch %s)" % told["batch"] if told["batch"] else ""), once=False)
+                elif k == "ip":
                     if before.get(k) and now_is[k] and now_is[k] != d["address"]:
                         self.add(now, "address", "IP address", before[k], now_is[k], "scan", d)
                     elif not now_is[k] and before.get(k):
@@ -168,7 +174,7 @@ class Trail:
         now = now or time.time()
         self.last_person = time.monotonic()
         area = path.split("/")[2] if path.count("/") > 1 else ""
-        if area in ("devices", "about", "glpi", "netbox", "zabbix", "backup", "connections"):
+        if area in ("devices", "device", "about", "glpi", "netbox", "zabbix", "backup", "connections"):
             self.devices(now, who["name"])
         if area == "settings" or path in ("/api/backup/restore", "/api/setup"):
             self.compare_settings(now, who["name"])
@@ -235,6 +241,8 @@ class Trail:
                 rows[ref] = r
                 continue
             for k, v in r.items():
+                if k in ("ips", "macs") and not same:
+                    continue                               # the settings decide which addresses are read; that is no change of the network
                 if k in was["data"] and was["data"][k] != v and (was["data"][k] or v) and there:
                     limit += 1
                     kind, label = fields[k]

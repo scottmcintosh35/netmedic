@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS sync_round (id INTEGER PRIMARY KEY, service TEXT NOT 
 CREATE INDEX IF NOT EXISTS sync_round_service ON sync_round (service, id);
 CREATE TABLE IF NOT EXISTS certificate (service TEXT PRIMARY KEY, url TEXT NOT NULL, time REAL NOT NULL, end REAL, issuer TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS phone_rule (id INTEGER PRIMARY KEY, url TEXT NOT NULL, subnet TEXT NOT NULL, since REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS net_rule (id INTEGER PRIMARY KEY, data TEXT NOT NULL, who TEXT NOT NULL, since REAL NOT NULL, last REAL, matches INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS fact (device INTEGER NOT NULL, born REAL NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, source TEXT NOT NULL, ref TEXT NOT NULL, time REAL NOT NULL, synced REAL NOT NULL, who TEXT NOT NULL, chosen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (device, field)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS enrich (id INTEGER PRIMARY KEY, batch TEXT NOT NULL, time REAL NOT NULL, who TEXT NOT NULL, device INTEGER NOT NULL, born REAL NOT NULL, name TEXT NOT NULL, field TEXT NOT NULL, before TEXT NOT NULL, fact TEXT, after TEXT NOT NULL, source TEXT NOT NULL, ref TEXT NOT NULL, undone REAL, undone_by TEXT);
 CREATE INDEX IF NOT EXISTS enrich_batch ON enrich (batch);
@@ -504,6 +505,9 @@ class Connections:
                     out[key] = [r for r in rows if private or r["field"] not in PEOPLE]
                     if not private:
                         out["left_out"] = list(PEOPLE)
+            rules = self.db.all("SELECT data, who, since, last, matches FROM net_rule ORDER BY id")
+            if rules:
+                out["net_rules"] = rules
         extra = self.virtual.for_backup() if self.virtual else None
         if extra:
             out["virtual"] = extra
@@ -524,6 +528,11 @@ class Connections:
         out.update({k: [plain(r, kinds) for r in content[k]] for k, kinds in (("facts", facts), ("ignored", ignored)) if k in content})
         if "left_out" in content:
             out["left_out"] = list(PEOPLE) if content["left_out"] == list(PEOPLE) else self._bad()
+        if "net_rules" in content:
+            from . import netrules
+            out["net_rules"] = [plain(r, {"data": text, "who": text, "since": (int, float), "last": (int, float, type(None)), "matches": number}) for r in content["net_rules"]]
+            for r in out["net_rules"]:
+                netrules.clean(json.loads(r["data"]))
         for r in out["agents"]:
             if not isinstance(json.loads(r["setup"]), dict):
                 self._bad()
@@ -553,8 +562,10 @@ class Connections:
                 x.restore(content["services"].get(x.name))
         if self.virtual:
             self.virtual.restore(content)
-        if self.used() or content["links"] or content["agents"] or content.get("facts") or content.get("ignored"):
+        if self.used() or content["links"] or content["agents"] or content.get("facts") or content.get("ignored") or content.get("net_rules"):
             born, db = self.born(), self.db
+            if "net_rules" in content:
+                db.write(("DELETE FROM net_rule", ()), *[("INSERT INTO net_rule (data, who, since, last, matches) VALUES (?, ?, ?, ?, ?)", [r[k] for k in ("data", "who", "since", "last", "matches")]) for r in content["net_rules"]])
             mine = lambda rows: [r for r in rows if born.get(r["device"]) == r["born"]]
             for table, key in (("fact", "facts"), ("ignored", "ignored")):
                 if key in content:

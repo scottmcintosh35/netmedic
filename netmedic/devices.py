@@ -22,8 +22,8 @@ CATEGORIES = [("server", "Server"), ("workstation", "Workstation"), ("laptop", "
 FIELDS = ("name", "text", "category", "address", "mac", "location", "department", "notes", "important", "tell", "schedule")
 MAX_DEVICES, MAX_SCAN, FORGET = 10000, 4096, 30 * 86400     # devices found by a scan that nobody named are forgotten after 30 days
 COLUMNS = ["name", "description", "category", "address", "mac", "location", "department", "important", "messages", "expected days", "expected from", "expected to", "notes"]
-STATUS = [("online", "Online"), ("offline", "Offline"), ("never", "Never seen"), ("inventory", "Inventory only"), ("awaiting", "Awaiting network discovery"), ("resting", "Off, as expected"), ("unknown", "Not known")]
-UNSEEN = ("never", "inventory", "awaiting")            # NetMedic has never seen these, so it does not say that they are off
+STATUS = [("online", "Online"), ("offline", "Offline"), ("never", "Never seen"), ("inventory", "Inventory only"), ("awaiting", "Awaiting network discovery"), ("located", "Address known"), ("first", "Awaiting first check"), ("resting", "Off, as expected"), ("unknown", "Not known")]
+UNSEEN = ("never", "inventory", "awaiting", "located", "first")            # NetMedic has never seen these, so it does not say that they are off
 # Other programs call the columns differently. The first word is ours.
 SYNONYMS = {"description": "text", "comments": "notes", "role": "category", "type": "category", "device role": "category", "ip address": "address", "ip": "address", "primary ip": "address", "host": "address", "hostname": "address", "mac address": "mac",
             "site": "location", "tenant": "department", "messages": "tell", "expected days": "days", "expected from": "from", "expected to": "to"}
@@ -60,8 +60,8 @@ def clean_schedule(data):
     return dict(out, days=sorted(set(days)), strict=data.get("strict", False))
 
 
-def clean(data):
-    """A device as it may be stored, or UserError."""
+def clean(data, known=False):
+    """A device as it may be stored, or UserError. known: NetMedic knows an address of it already, from a scan or from GLPI."""
     if not isinstance(data, dict) or set(data) - set(FIELDS):
         raise UserError("bad request")
     out = {}
@@ -84,15 +84,15 @@ def clean(data):
             raise UserError("bad request")
         out[key] = int(data.get(key, default))
     out["schedule"] = clean_schedule(data.get("schedule"))
-    if out["important"] and not (out["address"] or out["mac"]):
+    if out["important"] and not (out["address"] or out["mac"] or known):
         raise UserError("to watch %s, NetMedic needs its address or hardware address" % out["name"])
     return out
 
 
 def save(store, data, key=None, source="manual", now=None):
     """Add a device, or change the one with this number."""
-    now, out = now or time.time(), clean(data)
     old = store.one("SELECT * FROM device WHERE id = ?", key) if key else None
+    now, out = now or time.time(), clean(data, bool(old and old["ip"]))
     if key and not old:
         raise UserError("that device no longer exists")
     if not key and store.one("SELECT count(*) AS n FROM device")["n"] >= MAX_DEVICES:
@@ -111,7 +111,7 @@ def save(store, data, key=None, source="manual", now=None):
 def delete(store, key):
     if not store.one("SELECT 1 AS x FROM device WHERE id = ?", key):
         raise UserError("that device no longer exists")
-    store.write(("DELETE FROM device WHERE id = ?", (key,)), ("DELETE FROM device_log WHERE device = ?", (key,)))
+    store.write(("DELETE FROM device WHERE id = ?", (key,)), ("DELETE FROM device_log WHERE device = ?", (key,)), ("DELETE FROM device_net WHERE device = ?", (key,)))
 
 
 def set_state(store, key, state):
@@ -204,14 +204,28 @@ def check(d):
     return {"ok": there, "words": words, "ms": st.avg if good else None, "loss": st.loss if good else None, "jitter": st.jitter if good else None, "ip": ip, "skip": rest and not there, "rest": rest and not there, "early": rest and bool(there) and plan["strict"]}
 
 
+def given(store, d, ip):
+    """Is this an address that only GLPI has supplied, and that nobody has entered?"""
+    return not d["address"] and bool(store.one("SELECT 1 AS x FROM device_net WHERE device = ? AND born = ? AND given = ?", d["id"], d["created"], ip or ""))
+
+
+def within(ip, networks_):
+    """Is it in one of the networks in which NetMedic may look for devices?"""
+    try:
+        x = ipaddress.ip_address(ip or "")
+    except ValueError:
+        return False
+    return any(x in ipaddress.ip_network(n) for n in networks_)
+
+
 def watched(store):
-    return store.all("SELECT * FROM device WHERE important = 1 AND state = 'known' AND (address != '' OR mac IS NOT NULL)")
+    return store.all("SELECT * FROM device WHERE important = 1 AND state = 'known' AND (address != '' OR mac IS NOT NULL OR ip IS NOT NULL)")
 
 
 def seen(store, d, ip, now):
-    """What to write when a device was there. Its hardware address is learned if nobody has entered it."""
+    """What to write when a device was there. Its hardware address is learned if nobody has entered it. Not at an address that only GLPI has supplied: another machine may have it by now."""
     mac = d["mac"]
-    if not mac and ip and ":" not in ip:
+    if not mac and ip and ":" not in ip and not given(store, d, ip):
         n = kernel.attempt(kernel.neighbour, ip)
         if n and n["mac"] and n["state"] not in ("FAILED", "INCOMPLETE") and not store.one("SELECT 1 AS x FROM device WHERE mac = ?", n["mac"]):
             mac = n["mac"]
@@ -261,7 +275,10 @@ class Devices:
     def _look(self, s, now):
         """Are the devices there that nobody watches? One ping each, and what the address table knows."""
         store, table = self.monitor.store, kernel.attempt(kernel.neighbours)
-        rows = store.all("SELECT * FROM device WHERE important = 0 AND state != 'ignored' AND (address != '' OR mac IS NOT NULL OR ip IS NOT NULL) AND NOT (source = 'glpi' AND last IS NULL AND checked IS NULL)")          # what was only imported is not looked for until somebody wants it
+        rows = store.all("SELECT * FROM device WHERE important = 0 AND state != 'ignored' AND (address != '' OR mac IS NOT NULL OR ip IS NOT NULL)")
+        # What was only imported is not looked for until somebody wants it, or GLPI has supplied an address in a network that an administrator has named.
+        hints = {r["device"]: r["given"] for r in store.all("SELECT device, given FROM device_net WHERE given != ''")}
+        rows = [d for d in rows if d["last"] or d["checked"] or d["address"] or within(d["ip"], s["device_networks"]) or d["source"] != "glpi" and hints.get(d["id"]) != d["ip"]]
 
         def one(d):
             try:
@@ -297,7 +314,8 @@ class Devices:
         first = not store.one("SELECT 1 AS x FROM device WHERE source = 'found'")
         for ip, mac, name in sorted(found, key=lambda f: ipaddress.ip_address(f[0])):
             with store.lock:                               # an import may enter the same machine at this moment
-                d = mac and store.one("SELECT * FROM device WHERE mac = ?", mac) or store.one("SELECT * FROM device WHERE mac IS NULL AND (address = ? OR ip = ?)" if mac else "SELECT * FROM device WHERE address = ? OR ip = ?", ip, ip)
+                # An address that only GLPI has supplied does not prove which machine it is: with a hardware address that nobody knows, it becomes an entry of its own, and somebody or a rule decides.
+                d = mac and store.one("SELECT * FROM device WHERE mac = ?", mac) or store.one("SELECT * FROM device WHERE mac IS NULL AND (address = ? OR ip = ? AND id NOT IN (SELECT device FROM device_net WHERE given = device.ip)) ORDER BY last IS NULL, id" if mac else "SELECT * FROM device WHERE address = ? OR ip = ? ORDER BY last IS NULL, id", ip, ip)
                 if d:
                     store.write(seen(store, d, ip, now))
                     continue
@@ -346,6 +364,10 @@ def status(d, target, s, now, awaited=False):
     if not d["last"]:
         if d["checked"]:
             return "never", "Looked for, but never seen"
+        if d["ip"] and not d["address"] and d["source"] == "glpi":
+            if s["monitor"] and (d["important"] or s["device_look"] and within(d["ip"], s["device_networks"])):
+                return "first", "GLPI has supplied its address. NetMedic has not looked there yet"
+            return "located", "GLPI has supplied its address. NetMedic does not look there by itself: %s" % ("the regular look at the devices is turned off" if within(d["ip"], s["device_networks"]) else "it is in none of the networks that may be scanned")
         if awaited:
             return "awaiting", "Imported. A scan of the network has not found it yet"
         if d["source"] == "glpi" or not (d["address"] or d["mac"] or d["ip"]):

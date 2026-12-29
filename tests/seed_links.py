@@ -179,7 +179,7 @@ def glpi(links, now):
     g.asset("Phone", "TEL-101", user=kim, group="Administration", maker="Example Voice", model="V45", serial="EXV45F", location="Main office > Reception", nics=[("LAN", "00:00:5e:00:53:07", ["192.0.2.71"])])
     g.asset("NetworkEquipment", "SW-WAREHOUSE", group="IT", maker="Example Networks", model="ES-8", serial="EXS8G", type="Switch", location="Warehouse")
     x = links.services["glpi"]
-    x.save({"on": True, "url": "http://localhost:%d" % g.port, "user_token": sim_glpi.TOKEN})          # another name than that of NetMedic, so that for a browser it is another website
+    x.save({"on": True, "url": "http://localhost:%d" % g.port, "user_token": sim_glpi.TOKEN, "net_on": True})          # another name than that of NetMedic, so that for a browser it is another website
     x.run()
     if x.state()["error"]:
         raise SystemExit("GLPI: " + x.state()["error"])
@@ -219,8 +219,8 @@ def main():
                 d.wait = int(words[1]) or None
             elif words[0] == "glpi":                       # the access of an hour is over
                 g.expire()
-            elif words[0] == "asset":                      # GLPI has a new one: the kind, the name, the serial number
-                g.asset(words[1], words[2], maker="Example Networks", serial=words[3], location="Warehouse", type="Switch" if words[1] == "NetworkEquipment" else "Laptop")
+            elif words[0] == "asset":                      # GLPI has a new one: the kind, the name, the serial number, and the addresses at its port
+                g.asset(words[1], words[2], maker="Example Networks", serial=words[3], location="Warehouse", type={"NetworkEquipment": "Switch", "Computer": "Laptop"}.get(words[1], ""), nics=[("LAN", words[5], [words[4]])] if len(words) > 5 else [])
             elif words[0] == "over":                       # every problem in Zabbix is over
                 for k in [k for k, e in z.events.items() if e.get("r_eventid") == "0"]:
                     z.recover(k)

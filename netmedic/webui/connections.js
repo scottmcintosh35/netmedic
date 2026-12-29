@@ -97,6 +97,13 @@ async function overview(box) {
     used.length ? h("section", {class: "panel", id: "linkhealth"}, h("h2", null, "Integration Health Center"), h("p", {class: "dim"}, "How each connection works right now, and what helps if it does not."), h("div", {class: "stack"}, used.map(x => healthOf(x, d, () => overview(box))))) : null,
     h("ul", {class: "linkcards"}, Object.entries(PARTS).filter(([id]) => known[id]).map(([id, [name, pic, text]]) => h("li", {class: "panel"}, h("div", {class: "row nowrap start"}, icon(pic, 26), h("div", {class: "stack tight grow"}, h("h2", null, name), h("p", {class: "dim"}, text), stateLine(known[id], d.now), h("div", {class: "row"}, linkButton(known[id].on ? "Settings" : "Set up", "settings", "#/settings/connections?show=" + id, {"aria-label": `${known[id].on ? "Settings" : "Set up"}: ${name}`}))))))));
 }
+/** GLPI: how complete the network information is, for each category. */
+function addressNumbers(a) {
+  const heads = [["assets", "Assets"], ["with_ip", "With IP"], ["with_mac", "With MAC"], ["missing_ip", "Without IP"], ["missing_mac", "Without MAC"], ["several", "Several interfaces"], ["ports", "Ports"], ["names", "Network names"], ["ips", "IP addresses"], ["same_ip", "Same IP twice"], ["same_mac", "Same MAC twice"], ["repaired", "Repaired"], ["review", "To review"]];
+  return h("details", {open: !!a.problem, "data-addresses": ""}, h("summary", null, "Network addresses: ", a.problem || `read ${when(a.worked)}` + (a.seconds ? `, in ${duration(Math.max(1, a.seconds))}` : "")), a.kept ? h("p", null, "What was read before is still used.") : null,
+    Object.keys(a.errors || {}).length ? h("ul", null, Object.entries(a.errors).map(([k, t]) => h("li", null, h("b", null, k), ": " + t))) : null, (a.groups || []).length ? table(["Category", ...heads.map(([, text]) => ({text, num: true}))], a.groups.map(g => [g.name, ...heads.map(([k]) => g[k])]), {label: "Network addresses", class: "numbers"}) : null,
+    h("div", {class: "row"}, linkButton("Network Repair", "tools", "#/glpi/repair")));
+}
 /** One connection in the Integration Health Center. */
 function healthOf(x, d, again) {
   const error = errorLine(), out = h("div"), n = v => v === null || v === undefined ? "–" : String(v), certificate = x.certificate;
@@ -114,7 +121,7 @@ function healthOf(x, d, again) {
   return h("article", {class: "linkhealth stack", "data-link": x.id, "aria-label": x.title}, h("div", {class: "row spread"}, h("h3", null, x.title), h("span", {class: "row"}, x.stale && h("span", {class: "badge attention"}, "Out of date"), stateLine(x, d.now))),
     x.cause ? h("div", {class: "notebox attention"}, h("p", null, h("b", null, x.cause + ". "), x.error), h("ul", null, x.advice.map(a => h("li", null, a)))) : x.advice.length ? h("p", null, x.advice.join(" ")) : null,
     h("dl", {class: "facts"}, facts.map(([k, v]) => h("div", null, h("dt", null, k), h("dd", null, v)))),
-    d.may ? h("div", {class: "row"}, sync, test) : null, error, out,
+    x.addresses ? addressNumbers(x.addresses) : null, d.may ? h("div", {class: "row"}, sync, test) : null, error, out,
     x.rounds.length ? h("details", null, h("summary", null, "The last synchronizations"), table(["When", {text: "Took", num: true}, {text: "Records", num: true}, {text: "Changed", num: true}, "Result"], x.rounds.map(r => [when(r.time), duration(Math.max(1, r.seconds)), n(r.got), n(r.changed), r.error ? h("span", {class: "error"}, r.error) : "It worked"]))) : null);
 }
 async function one(box, name) {

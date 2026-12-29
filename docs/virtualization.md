@@ -123,9 +123,13 @@ In NetMedic, adding and changing connections needs the permission *Set up connec
 
 ![Ceph, with each warning explained](ceph.jpg)
 
+![Ceph, with each warning explained](ceph.jpg)
+
 ## Are my guests protected?
 
 **Virtualization → Backup protection** puts every guest next to its backups on all backup servers.
+
+![Which guest has a good backup](backup-protection.jpg)
 
 ![Which guest has a good backup](backup-protection.jpg)
 
@@ -153,6 +157,8 @@ It also names guests whose backup suddenly has another size or takes much longer
 NetMedic watches clusters, nodes, Ceph, storage, backup servers and guests, and uses the [outages](outages.md) of 1.11.0 for them:
 
 * A node fails: **one** incident and one message, not one for each guest. The page of the incident lists every guest: still down, started elsewhere by High Availability, runs again. It also says what it means for storage and backups, and which warnings came at the same time.
+![One incident for a failed node](virtual-outage.jpg)
+
 ![One incident for a failed node](virtual-outage.jpg)
 
 * A guest that High Availability has started elsewhere is recovered, the others stay part of the incident until they run.

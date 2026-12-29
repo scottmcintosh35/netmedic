@@ -41,13 +41,13 @@ class Phones(Import):
         self.found("Fourth", "172.16.64.4")
         self.round()
         self.assertEqual(self.named("Desk 4")["ip"], "172.16.64.4")
-        self.assertFalse(self.named("Desk 3")["ip"])
+        self.assertIsNone(self.named("Desk 3")["last"], "not joined: it only has the address that GLPI has supplied")
         self.assertEqual(self.undo(batch=result["batch"])["values"], 2)
         self.static("disable")
         self.found("Fifth", "172.16.64.5")
         self.round()
-        self.assertFalse(self.named("Desk 5")["ip"])
-        self.assertFalse(self.named("Desk 1")["ip"])
+        self.assertIsNone(self.named("Desk 5")["last"], "not joined: it only has the address that GLPI has supplied")
+        self.assertIsNone(self.named("Desk 1")["last"], "not joined: it only has the address that GLPI has supplied")
         self.assertEqual(len(self.static()["rows"]), 2)
 
     def test_static_conflicts(self):

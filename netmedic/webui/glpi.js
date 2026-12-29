@@ -2,17 +2,19 @@
 import {ago, api, button, can, choose, confirmButton, copy, deviceTabs, errorLine, h, linkButton, loading, pager, plural, poll, queryText, redraw, say, state, statusIcon, table, when} from "/api.js";
 import {extend, stateLine} from "/connections.js";
 import {importPage} from "/glpiimport.js";
+import {networksPage} from "/glpinets.js";
+import {repairPage} from "/glpirepair.js";
 import {icon} from "/icons.js";
 
 const outside = (href, text) => h("a", {class: "button", href, target: "_blank", rel: "noopener noreferrer"}, icon("arrow", 18), h("span", null, text));
 const value = v => v ? h("span", {class: "pre"}, v) : h("span", {class: "dim"}, "nothing");
 const failure = error => e => { if (e.status !== 401) error.textContent = e.message; };
-export const glpiPage = (main, id, query) => id === "phones" ? phones(main) : id === "history" ? past(main, query) : id === "import" ? importPage(main, query) : id === "pair" ? pair(main, query) : list(main, query);
+export const glpiPage = (main, id, query) => id === "phones" ? phones(main) : id === "networks" ? networksPage(main) : id === "repair" ? repairPage(main, query) : id === "history" ? past(main, query) : id === "import" ? importPage(main, query) : id === "pair" ? pair(main, query) : list(main, query);
 /** From the list of devices: read GLPI again, and show the comparison. Whoever may not change anything sees the last one. */
 export async function reconcile() { if (can("glpi")) await api("/api/glpi/now", {body: {}}); location.hash = "#/glpi"; }
 
 export function frame(main, here, lead) {
-  main.append(h("div", {class: "pagehead"}, h("h1", null, "GLPI"), h("p", {class: "lead"}, lead)), deviceTabs("glpi") || "", h("nav", {class: "tabs second", "aria-label": "GLPI"}, [["glpi", "Compare"], ["glpi/import", "Import"], ...(can("glpi") && can("connections") ? [["glpi/phones", "Static phones"]] : []), ["glpi/history", "Changes"]].map(([k, t]) => h("a", {href: "#/" + k, "aria-current": k === here ? "page" : null}, t))));
+  main.append(h("div", {class: "pagehead"}, h("h1", null, "GLPI"), h("p", {class: "lead"}, lead)), deviceTabs("glpi") || "", h("nav", {class: "tabs second", "aria-label": "GLPI"}, [["glpi", "Compare"], ["glpi/import", "Import"], ["glpi/repair", "Network Repair"], ...(can("glpi") && can("connections") ? [["glpi/networks", "Static networks"], ["glpi/phones", "Static phones"]] : []), ["glpi/history", "Changes"]].map(([k, t]) => h("a", {href: "#/" + k, "aria-current": k === here ? "page" : null}, t))));
 }
 
 // --- what would change, and doing it --------------------------------------------------------------------------------------
@@ -159,7 +161,7 @@ extend("glpi", async () => ({
   below: async d => {
     const i = d.info || {};
     return d.on && i.assets !== undefined ? [h("section", {class: "panel"}, h("h2", null, "What was read"), h("dl", {class: "kv"}, [["Assets", `${i.assets}${i.left_out ? ` (${i.left_out} more are left out)` : ""}`], ["Belong to a device", String(i.linked)], ["To look at", `${i.possible} possible, ${plural(i.conflicts, "conflict")}`], ["GLPI", [i.version && "version " + i.version, i.way === "v1" ? "older API" : `new API ${i.api || ""}`].filter(Boolean).join(", ")], ["Signed in as", [i.user, i.profile && `profile ${i.profile}`].filter(Boolean).join(", ")],
-      ["Phone network data", i.network && i.network.phones], ["Rights in GLPI", i.reads_only === true ? "Can only read assets" : i.reads_only === false ? "Could change assets. NetMedic never does, but a user who can only read is safer" : "GLPI does not say what this user may do. Check it in GLPI"], ["Not readable for this user", (i.hidden || []).join(", ")]].filter(r => r[1]).map(([k, v]) => [h("dt", null, k), h("dd", null, v)])), i.cut ? h("p", {class: "dim"}, "GLPI has more assets than NetMedic reads. Choose entities, locations or kinds above.") : null, h("div", {class: "row"}, linkButton("Compare with the devices", "compare", "#/glpi"), linkButton("Import assets", "archive", "#/glpi/import")))] : [];
+      ["Network addresses", i.addresses && (i.addresses.problem || `Read ${ago(i.addresses.worked, d.now)}`)], ["Rights in GLPI", i.reads_only === true ? "Can only read assets" : i.reads_only === false ? "Could change assets. NetMedic never does, but a user who can only read is safer" : "GLPI does not say what this user may do. Check it in GLPI"], ["Not readable for this user", (i.hidden || []).join(", ")]].filter(r => r[1]).map(([k, v]) => [h("dt", null, k), h("dd", null, v)])), i.cut ? h("p", {class: "dim"}, "GLPI has more assets than NetMedic reads. Choose entities, locations or kinds above.") : null, h("div", {class: "row"}, linkButton("Compare with the devices", "compare", "#/glpi"), linkButton("Import assets", "archive", "#/glpi/import"), linkButton("Network Repair", "tools", "#/glpi/repair")))] : [];
   },
 }));
 

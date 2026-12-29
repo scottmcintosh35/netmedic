@@ -1,7 +1,7 @@
 """The addresses under /api/ of the connections to other systems, of switch ports and of traps. See endpoints.py for how they are called."""
 import re
 
-from . import about, desk, glpi_import, incidents, inventory, linkhealth, netbox
+from . import about, desk, glpi_import, incidents, inventory, linkhealth, netbox, netinfo, netrules, repair
 from . import ports as portpages
 from .connections import MISSING
 from .core import UserError
@@ -175,6 +175,8 @@ def _glpi(c, rest):
             return phone_match.status(links)
         if c.method == "POST" and rest in ("/phones/preview", "/phones/apply", "/phones/disable"):
             return phone_match.process(links, who, rest.split("/")[-1], c.body(2 << 20), people, c.now)
+    if rest.startswith(("/network", "/rules")) or rest == "/cancel":
+        return _addresses(c, rest, links, g, who, people, may)
     if c.method == "GET" and not rest:
         return dict(inventory.search(links, c.get("kind", "confirmed"), c.get("q"), c.number("page", 0, 0, 100000), people, c.now), may=may, people=people)
     if c.method == "GET" and rest == "/pair":
@@ -204,6 +206,57 @@ def _glpi(c, rest):
         else:
             inventory.ignore(links, who, body, c.now)
         return {"ok": True}
+    return MISSING
+
+
+def _addresses(c, rest, links, g, who, people, may):
+    """Repairing network information, and the networks with fixed addresses. Looking is part of the list of devices; everything else needs the permission for GLPI, and the networks that of the connections as well."""
+    asked = lambda: dict({k: c.get(k) for k in ("q", "state", "flag", "group", "location", "sort", "order")}, high=c.get("high") == "1", page=c.number("page", 0, 0, 100000))          # noqa: E731
+    if c.method == "GET" and rest == "/network":
+        return dict(repair.page(links, asked(), c.now), may=may)
+    if c.method == "GET" and rest == "/network/export":
+        return c.handler.send_file("netmedic-network-repair.csv", "text/csv; charset=utf-8", repair.export(links, asked(), c.now).encode())
+    c.need("glpi")
+    if c.method == "GET" and rest == "/network/pick":
+        return repair.pick(links, asked(), c.now)
+    if c.method == "GET" and rest == "/network/run":
+        return {"run": repair.progress(g.repairing), "now": c.now}
+    if c.method == "POST" and rest == "/network/preview":
+        return repair.preview(links, c.body(2 << 20), c.now)
+    if c.method == "POST" and rest == "/network/repair":
+        return repair.launch(links, who, c.body(2 << 20), c.now)
+    if c.method == "POST" and rest == "/network/stop":
+        c.body()
+        if g.repairing and g.repairing["running"]:
+            g.repairing["stop"] = True
+        return {"ok": True}
+    if c.method == "POST" and rest == "/network/ignore":
+        return repair.ignore(links, who, c.body(2 << 20), c.now)
+    if c.method == "POST" and rest == "/network/read":
+        c.body()
+        netinfo.again(links, who)
+        return {"ok": True}
+    if c.method == "POST" and rest == "/cancel":
+        c.body()
+        g.cancel(who)
+        return {"ok": True}
+    m = re.match(r"^/rules(?:/(\d{1,9})(?:/(preview|apply))?)?$", rest)
+    if not m:
+        return MISSING
+    c.need("connections")
+    key, what = int(m.group(1)) if m.group(1) else None, m.group(2)
+    if c.method == "GET" and not key:
+        return dict(netrules.view(links), now=c.now)
+    if c.method == "GET" and what == "preview":
+        return netrules.preview(links, key, people, c.now)
+    if c.method == "POST" and what == "apply":
+        return netrules.apply(links, who, key, c.body(2 << 20), c.now)
+    if c.method == "POST" and not what:
+        netrules.save(links, who, c.body(1 << 20), c.now, key)
+        return dict(netrules.view(links), now=c.now)
+    if c.method == "DELETE" and key and not what:
+        netrules.delete(links, who, key)
+        return dict(netrules.view(links), now=c.now)
     return MISSING
 
 

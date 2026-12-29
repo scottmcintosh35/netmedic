@@ -814,6 +814,14 @@ def row(ports, r, devices=None):
             "counts": ports.is_important(r, st), "high": json.loads(r["setup"] or "{}").get("high", 0), "wide": st.get("wide"), "old": r["seen"]}
 
 
+def _moved(d, setup):
+    """Is the device somewhere else now than where SNMP reads? The access is never sent to a new address by itself: somebody has to confirm it."""
+    if d["address"]:
+        return d["address"] not in (setup["address"], setup.get("listed", d["address"]))
+    from . import unify
+    return bool(d["ip"] and unify.plain_ip(setup["address"]) and unify.plain_ip(setup["address"]) != d["ip"] and setup.get("listed"))
+
+
 def page(ports, device, may):
     """Everything about the ports and the health of one device."""
     store, setup = ports.monitor.store, ports.setups().get(device)
@@ -830,7 +838,7 @@ def page(ports, device, may):
     rows = [row(ports, r, known) for r in db.all("SELECT * FROM nic WHERE device = ? ORDER BY ifindex, id", device) if r["state"] and r["seen"] >= (state.get("read") or 0) - 1]
     real = [r for r in rows if r["port"]]
     who = state.get("who", {})
-    out.update(tried=a["tried"], worked=a["worked"], error=a["error"], reading=bool(ports.live.get(device) and ports.live[device].busy), every=setup["every"] or ports.set["every"], moved=bool(may and d["address"] and d["address"] not in (setup["address"], setup.get("listed", d["address"]))),
+    out.update(tried=a["tried"], worked=a["worked"], error=a["error"], reading=bool(ports.live.get(device) and ports.live[device].busy), every=setup["every"] or ports.set["every"], moved=bool(may and _moved(d, setup)),
                identity=dict(state.get("hardware", {}), name=who.get("name"), text=who.get("text"), place=who.get("place"), uptime=who.get("uptime"), vendor=dict(mibs.VENDORS).get(who.get("vendor"), "")), health=state.get("health", []), poe=state.get("poe") or None, vlans=state.get("vlans", {}),
                missing=[label for key, label in mibs.PARTS if state.get("has") and not state["has"].get(key)], ports=real, others=[r for r in rows if not r["port"]], blocks=faceplate(real, setup["layout"]), limits={k: ports.set[k] for k in ("high", "errors", "discards", "flaps")},
                events=db.all("SELECT nic, time, kind, text FROM nic_event WHERE device = ? ORDER BY time DESC, id DESC LIMIT 50", device))

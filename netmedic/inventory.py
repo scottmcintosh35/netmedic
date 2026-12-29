@@ -20,10 +20,10 @@ from .netbox import same
 
 LABELS = [("name", "Name"), ("user", "Assigned user"), ("category", "Kind"), ("maker", "Manufacturer"), ("model", "Model"), ("serial", "Serial number"), ("asset", "Asset tag"), ("os", "Operating system"), ("cpu", "Processor"), ("memory", "Memory"), ("storage", "Storage"),
           ("location", "Location"), ("department", "Department"), ("status", "State"), ("entity", "Entity"), ("text", "Description")]
-LABEL = dict(LABELS, state="In the list of devices", **{"import": "Import", "fold": "Joined with a found device"})
+LABEL = dict(LABELS, state="In the list of devices", **{"import": "Import", "fold": "Joined with a found device", "ip": "IP address", "mac": "Hardware address", "address": "Entered address"})
 CORE = {"name": 60, "category": 20, "location": 60, "department": 60, "text": 200}          # fields of the list of devices itself, and how long they may be
 SHARED = ("category", "maker", "model", "serial", "asset", "os", "location", "department", "status")          # fields about which more than one system may know something
-SOURCES = {"glpi": "GLPI", "netbox": "NetBox", "netmedic": "NetMedic", "zabbix": "Zabbix", "hand": "Entered by hand", "scan": "Found by a scan"}
+SOURCES = {"glpi": "GLPI", "netbox": "NetBox", "netmedic": "NetMedic", "zabbix": "Zabbix", "hand": "Entered by hand", "scan": "Found by a scan", "proxmox": "Proxmox VE"}
 NETWORK = ("switch", "router", "access_point", "ups")
 PRIVATE = ("user", "text")                             # may name a person
 KINDS = [("confirmed", "Confirmed matches"), ("possible", "Possible matches"), ("missing", "Information is missing"), ("conflict", "Conflicts"), ("absent", "Not in GLPI"), ("unseen", "Not seen lately"), ("synced", "Filled in from GLPI")]
@@ -114,6 +114,8 @@ class Book:
         for r in mine("ignored"):
             self.ignored[(r["device"], r["field"])] = (r["ours"], r["theirs"])
         self.others = {}                                   # {device: {field: {source: value}}}
+        self.net = {}                                      # {device: {source: {"ips", "macs", "names"}}}
+        self.given = {r["device"]: r["given"] for r in store.all("SELECT * FROM device_net") if self.born.get(r["device"]) == r["born"]} if store else {}
         self._netbox(db)
         self._zabbix(db)
         for r in db.all("SELECT device, born, state FROM agent"):
@@ -125,6 +127,13 @@ class Book:
         for f in fields:
             if data.get(f):
                 self.others.setdefault(device, {}).setdefault(f, {})[source] = str(data[f])
+
+    def _net(self, device, source, ips, macs, name):
+        x = self.net.setdefault(device, {}).setdefault(source, {"ips": [], "macs": [], "names": []})
+        for k, some in (("ips", (unify.plain_ip(ip) for ip in ips)), ("macs", macs), ("names", [name])):
+            x[k] = list(dict.fromkeys(x[k] + [v for v in some if v]))
+        if name:
+            self.others.setdefault(device, {}).setdefault("name", {})[source] = str(name)[:300]
 
     def _records(self, db, service, kind):
         x = self.links.services.get(service)
@@ -138,6 +147,7 @@ class Book:
         self.documented = set()
         for device, ref, r in self._records(db, "netbox", "record"):
             self.documented.add(device)
+            self._net(device, "netbox", [r.get("address")] + r.get("addresses", []), r.get("macs", []), r.get("name"))
             kind = unify.category(r.get("role"), r.get("model"), r.get("platform")) if r.get("kind") == "device" else "server"
             self._say(device, "netbox", dict(r, category="" if kind == "other" else kind, os=r.get("platform"), location=r.get("site"), status=r.get("state")), SHARED)
 
@@ -146,6 +156,7 @@ class Book:
         for device, ref, r in self._records(db, "zabbix", "host"):
             if not r.get("off"):
                 self.watched.add(device)
+            self._net(device, "zabbix", [r.get("address")] + r.get("addresses", []), r.get("macs", []), r.get("host"))
             kind = unify.category(r.get("type"), r.get("model"))
             self._say(device, "zabbix", dict(r, category="" if kind == "other" else kind), ("category", "maker", "model", "serial", "asset", "os", "location"))
 
@@ -199,7 +210,7 @@ class Book:
                 state = "same" if alike(field, ours, v) else "differs"
             elif mine or fact and fact["source"] == "glpi":
                 state = "update"
-            elif field == "name":
+            elif field == "name" and not (self.s.get("first_name") == "glpi" and source in ("netbox", "zabbix")):
                 state = "other"
             else:
                 state = "weaker" if source not in ("hand", "scan") and self.rank(field, category, "glpi") < self.rank(field, category, source) else "differs"
@@ -338,7 +349,7 @@ def _wish(book, body):
     if not isinstance(body, dict) or set(body) - {"devices", "mode", "fields", "stamp"} or body.get("mode") not in dict(MODES):
         raise UserError("bad request")
     fields, which = body.get("fields"), body.get("devices")
-    if fields is not None and (not isinstance(fields, list) or not fields or any(f not in LABEL for f in fields)):
+    if fields is not None and (not isinstance(fields, list) or not fields or any(f not in LABEL or f in ("ip", "mac", "address") for f in fields)):
         raise UserError("choose at least one field")
     if which == "all":
         which = sorted(book.ref_of)
@@ -391,6 +402,8 @@ def undo(links, who, body, now):
     """Give devices back what they had before. body: {"batch": …} or {"ids": […]}. What was changed again since then stays."""
     db, store = links.db, links.monitor.store
     if isinstance(body, dict) and set(body) == {"batch"} and isinstance(body["batch"], str):
+        if (links.services["glpi"].repairing or {"running": False})["running"] and links.services["glpi"].repairing["id"] == body["batch"]:
+            raise UserError("this repair is still running; wait until it is done")
         if (links.services["glpi"].importing or {"running": False})["running"] and links.services["glpi"].importing["id"] == body["batch"]:
             raise UserError("this import is still running; wait until it is done")
         rows = db.all("SELECT * FROM enrich WHERE batch = ? AND undone IS NULL ORDER BY id DESC", body["batch"])
@@ -400,7 +413,8 @@ def undo(links, who, body, now):
         raise UserError("bad request")
     if not rows:
         raise UserError("that was undone already, or it is no longer known")
-    n, kept, names, gone = 0, [], set(), {}
+    from . import repair
+    n, kept, names, gone, net = 0, [], set(), {}, set()
     whole = [r for r in rows if r["field"] in ("import", "fold")]          # a whole device, and not a value
     if whole:
         from . import glpi_import
@@ -410,6 +424,15 @@ def undo(links, who, body, now):
         if r["field"] in ("import", "fold"):
             continue
         device, field, before, after = r["device"], r["field"], r["before"], r["after"]
+        if field in ("ip", "mac", "address"):
+            with store.lock:
+                d = repair.back(links, r, who, now)
+            if d:
+                n, net = n + 1, net | {device}
+                names.add(d["name"])
+            else:
+                kept.append("%s: %s" % (r["name"], LABEL[field]))
+            continue
         old = unify.stored_json(r["fact"]) if r["fact"] else None
         with store.lock:
             d = store.one("SELECT * FROM device WHERE id = ? AND created = ?", device, r["born"])
@@ -432,6 +455,8 @@ def undo(links, who, body, now):
     if n:                                                  # otherwise the next synchronization would fill it in again; it may, as soon as GLPI says something new
         book = Book(links, now)
         db.write(*[("INSERT OR REPLACE INTO ignored VALUES (?, ?, ?, ?, ?, ?, ?)", (k, book.born[k], r["field"], r["ours"], r["theirs"], who, now)) for k, fields in gone.items() if k in book.ref_of for r in book.compare(book.rows[k], book.assets[book.ref_of[k]]) if fields.get(r["field"]) == r["theirs"]])
+        if net:
+            repair.leave(links, net, who, now)
         note(links, who, "Import from GLPI undone" if whole else "Information from GLPI undone", "%d values at %d device%s" % (n, len(names), "" if len(names) == 1 else "s"))
     return {"values": n, "kept": kept[:20], "more": max(0, len(kept) - 20)}
 
@@ -538,10 +563,10 @@ def search(links, kind, q, page, people, now):
 
 def phone_review(book, ref, device):
     """Bind confirmation to both rows and the actual address shown during review."""
-    from .glpi_import import busy, waiting
+    from .glpi_import import busy, fresh
     old = book.rows.get(book.joined.get(ref))
     new = book.rows.get(device)
-    if not old or not new or not ref.startswith("Phone:") or not waiting(old):
+    if not old or not new or not ref.startswith("Phone:") or not fresh(book, old):
         return None
     if new["state"] != "new" or new["source"] != "found" or device in book.linked.values() or not new["ip"]:
         return None
