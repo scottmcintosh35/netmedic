@@ -20,7 +20,7 @@ def read(name):
 
 
 JS = {n: read(n + ".js") for n in web.SCRIPTS}
-SHEETS = ("style.css", "frame.css", "boards.css", "map.css", "device.css", "terminal.css", "status.css", "reports.css", "wall.css")
+SHEETS = ("style.css", "frame.css", "boards.css", "map.css", "device.css", "virt.css", "terminal.css", "status.css", "reports.css", "wall.css")
 
 
 class Page(unittest.TestCase):

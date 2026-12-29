@@ -4,7 +4,7 @@ import {shape} from "/icons.js";
 import {NODE, arrange, bounds, fit} from "/maplayout.js";
 import {LOTS, covers, crosses, crowd, frame, hit, within} from "/mapmany.js";
 
-export const PICTURE = {internet: "internet", firewall: "firewall", router: "router", core: "switch", switch: "switch", access_point: "wifi", server: "server", vm: "cube", hypervisor: "app", storage: "archive", backup: "history", workstation: "browser", printer: "printer", phone: "phone", ups: "battery", camera: "camera", site: "destination", other: "cube"};
+export const PICTURE = {internet: "internet", firewall: "firewall", router: "router", core: "switch", switch: "switch", access_point: "wifi", server: "server", vm: "cube", hypervisor: "app", container: "app", cluster: "server", storage: "archive", backup: "history", workstation: "browser", printer: "printer", phone: "phone", ups: "battery", camera: "camera", site: "destination", other: "cube"};
 const LINE = {verified: null, defined: "14 5", inferred: "6 6", unknown: "1.5 7"}, LEAST = .08, MOST = 3;
 /** A name on at most two lines of the box. */
 function split(text, most = 16) {

@@ -22,7 +22,7 @@ RANK = {k: n for n, (k, _) in enumerate(SEVERITIES)}
 SURE = {"manual": 95, "verified": 95, "defined": 90, "inferred": 75, "unknown": 40}          # how sure a connection between two parts is
 MOST = 500                                             # affected parts that are listed; all of them are counted
 AGAIN, PROBE, CROWD = 20, 60, 100                      # seconds between two looks at an incident, and between two tests of a suspect; how many of the affected are tested
-KIND = {"firewall": "firewall", "router": "router", "core": "core switch", "switch": "switch", "access_point": "access point", "server": "server", "vm": "virtual machine", "hypervisor": "virtualization host", "storage": "storage", "backup": "backup server",
+KIND = {"firewall": "firewall", "router": "router", "core": "core switch", "switch": "switch", "access_point": "access point", "server": "server", "vm": "virtual machine", "hypervisor": "virtualization host", "container": "container", "cluster": "cluster", "storage": "storage", "backup": "backup server",
         "workstation": "computer", "printer": "printer", "phone": "phone", "ups": "UPS", "camera": "camera", "service": "service", "business": "service for people", "site": "location", "internet": "internet connection", "other": "device"}
 STEPS = {
     "ups": ["Look at the display of the UPS: does it run on battery, or is it off?", "Check the fuse and the power supply of the room.", "Check which devices are plugged into it."],
@@ -36,7 +36,7 @@ STEPS = {
     "site": ["Ask somebody there whether the internet works.", "If it does, check whether the computer with NetMedic is running."],
     "service": ["Check whether the server is running and whether the service was stopped or updated.", "Try it from another network segment. If it works there, look at the network in between."],
 }
-STEPS.update(core=STEPS["switch"], router=STEPS["firewall"], vm=["Look at the virtualization host: is the virtual machine running?", "Open its console there."] + STEPS["server"][1:])
+STEPS.update(container=["Look at the node: is the container running?", "Look at the last tasks of the container in Proxmox."], cluster=["Look which nodes are off.", "Check the network between the nodes (Corosync)."], core=STEPS["switch"], router=STEPS["firewall"], vm=["Look at the virtualization host: is the virtual machine running?", "Open its console there."] + STEPS["server"][1:])
 OTHER = ["Look whether the device has power and whether its network cable is plugged in.", "Check the switch port that it is connected to.", "If it was moved or replaced on purpose, change it in the list of devices."]
 
 

@@ -222,6 +222,14 @@ class View:
                     stores=[s for s in (self.store(x) for x in self.parts("storage") if x["service"] == p["service"]) if p["name"] in s["nodes"]], osds=[self.osd(o) for o in self.parts("osd") if o["service"] == p["service"] and o["data"].get("host") == p["name"]], failures=[self.task(t) for t in self.db.all("SELECT * FROM task " + where, p["service"], p["name"], self.now - 30 * DAY) if bad_task(t["status"])][:15],
                     events=self.events(20, part=p["id"]), metrics=METRICS["node"], linked=temps, impact=self.impact(p))
 
+    def where(self, key):
+        """The page of a part, for a link from an event."""
+        p = self.db.part(key) if self.db else None
+        if not p:
+            raise UserError("that does not exist any more")
+        own = {"cluster": "clusters", "node": "nodes", "guest": "guests"}.get(p["kind"])
+        return {"link": "#/virtual/%s/%d" % (own, key) if own and not (p["kind"] == "cluster" and p["service"].startswith("pbs-")) else "#/virtual/" + {"storage": "storage", "ha": "ha", "ceph": "ceph", "osd": "ceph", "pool": "ceph"}.get(p["kind"], "backups")}
+
     def facts(self, device):
         """What NetMedic knows about the joined device: who made it, its health, and where else it is recorded."""
         store = self.app.monitor.store

@@ -1,0 +1,24 @@
+/* The pages about the virtualization. */
+.vbar { display: grid; gap: 3px; min-width: 84px; font-size: .9375rem; font-weight: 400; }
+.vbar svg { display: block; width: 100%; height: 6px; }
+.vbar b { font-weight: 600; }
+.vtrack { fill: var(--off-soft); }
+.vfill.healthy { fill: var(--healthy); }
+.vfill.attention { fill: var(--attention); }
+.vfill.problem { fill: var(--problem); }
+.vfill.untested { fill: var(--off); }
+.vcards { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); align-items: start; }
+.vtwo { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); align-items: start; }
+.vthree { display: grid; gap: 14px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.vbusy { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); align-items: center; }
+.vhosts { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); }
+.vhost { background: var(--sunken); border-radius: 8px; padding: 12px 14px; display: grid; gap: 6px; align-content: start; }
+.vosds { display: flex; flex-wrap: wrap; gap: 8px; }
+.vosd { display: grid; justify-items: center; width: 40px; }
+.vosd svg { width: 40px; height: 40px; }
+.vcross { stroke: var(--problem); stroke-width: 4; stroke-linecap: round; fill: none; }
+.vspark { width: 110px; height: 30px; display: block; }
+.vcounts { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.vcount { display: inline-flex; gap: 8px; align-items: center; min-height: 36px; text-decoration: none; color: var(--text); }
+.vcount:hover b { text-decoration: underline; }
+@media (max-width: 560px) { .vbusy { grid-template-columns: repeat(2, minmax(0, 1fr)); } .vbusy > :first-child { grid-column: 1 / -1; } td .vbar { min-width: 120px; } }
