@@ -55,7 +55,7 @@ def clusters():
 def main():
     os.environ["NETMEDIC_DATA"] = FOLDER
     real, end = time.time, time.time() + float(sys.argv[2] if len(sys.argv) > 2 else 3600)
-    clock = [real() - 45 * 60]
+    clock = [real() - 23 * 60 - 5]
     with mock.patch("time.time", lambda: clock[0]):
         settings.save(os.path.join(FOLDER, "settings.json"), {"monitor": True, "monitor_parts": []})
         one, lab, save = clusters()

@@ -30,22 +30,22 @@ export default ({open, post, must, has, sleep}) => {
       const p = await start("virtual/ceph"); await p.until('$$(".vosd").length === 15', "the disks"); const text = await p.text(); has(text, "HEALTH_WARN", "What to look at", "Really usable", "Raw space", "12 of 15 up", "NetMedic never repairs"); await p.shot("virtual-ceph"); return p;
     },
     async "high availability, tasks, alerts and history"() {
-      const p = await start("virtual/ha"); await p.until('$$("#main tbody tr").length > 3', "the guests"); has(await p.text(), "files-2".slice(0, 5)); await p.shot("virtual-ha");
+      const p = await start("virtual/ha"); await p.until('$$("#main tbody tr").length > 3', "the guests"); has(await p.text(), "wiki-1", "vm:104"); await p.shot("virtual-ha");
       await p.go("virtual/tasks"); await p.until('$$("#main tbody tr").length', "the tasks"); has(await p.text(), "connection lost"); await p.go("virtual/alerts"); await p.until('$("#main").innerText.includes("Early warnings")', "the alerts"); has(await p.text(), "node5", "there is no backup"); await p.shot("virtual-alerts");
       await p.go("virtual/history"); await p.until('$("#h-what") && $$("#main .chart").length', "the curves"); await p.fill("#h-what", "node"); await p.until('$("#h-part").options.length === 8 && $$("#main .chart").length', "the nodes"); await p.shot("virtual-history"); return p;
     },
     async "backups: servers, protection, a policy for one guest and a rule"() {
       const p = await start("virtual/backups"), x = await known(p); await p.until('$("#main").innerText.includes("Datastores")', "the servers"); has(await p.text(), "offsite", "job failed: connection lost"); await p.shot("virtual-backups");
-      await p.go("virtual/protection"); await p.until('$$("#main tbody tr").length > 10', "the guests"); has(await p.text(), "Never backed up", "Verification failed", "Overdue", "old-shop"); await p.shot("virtual-protection");
+      await p.go("virtual/protection"); await p.until('$$("#main tbody tr").length > 10', "the guests"); has(await p.text(), "Never backed up", "Verification failed", "Overdue"); must((await p.js('return $("#main").textContent')).includes("old-shop"), "a backup without a guest"); await p.shot("virtual-protection");
       await p.click("#p-policies summary"); await p.click("#p-policies button", "Add a rule"); await p.js('const s = $$("#p-policies .row.inset").at(-1).querySelectorAll("select, input"); s[1].value = "test"; s[2].value = "excluded"'); await p.click("#p-policies button", "Save policies and rules");
       await p.until('[...$$(".vcount")].some(e => /Excluded\\s*8/.test(e.textContent))', "the rule works", 20); await p.go("virtual/guests/" + x.vm); await p.until('$("#g-policy")', "the policy"); await p.fill("#g-policy", "critical"); await sleep(600);
       const d = await get(p, "virtual/guests/" + x.vm); must(d.guard.policy === "critical", "the policy was not kept"); return p;
     },
     async "capacity: what happens without a node, and what is only an estimate"() {
-      const p = await start("virtual/capacity"); await p.until('$("#main").innerText.includes("If the largest node fails")', "the page"); has(await p.text(), "What these estimates suppose", "Storage"); await p.click(".segments button", "90 days"); await p.until('location.hash.includes("90d") && $$(".vspark").length', "another time"); await p.shot("virtual-capacity"); return p;
+      const p = await start("virtual/capacity"); await p.until('$("#main").innerText.includes("If the largest node fails")', "the page"); has(await p.text(), "What these estimates suppose", "Storage"); await p.click("#main .segments button", "90 days"); await p.until('location.hash.includes("90d") && $$(".vspark").length', "another time"); await p.shot("virtual-capacity"); return p;
     },
     async "a node or guest is joined with a device by a person"() {
-      const p = await start("virtual/review"); await p.until('$$(".segments button").length === 5', "the page"); await p.click(".segments button", "Not in the list"); await p.until('$$("#main tbody tr").length > 5', "what is missing"); await p.shot("virtual-review");
+      const p = await start("virtual/review"); await p.until('$$("#main .segments button").length === 5', "the page"); await p.click("#main .segments button", "Not in the list"); await p.until('$$("#main tbody tr").length > 5', "what is missing"); await p.shot("virtual-review");
       const n = (await get(p, "devices")).devices.length; await p.js('$("#main tbody input[type=checkbox]").click()'); await p.click("#main button", "Add the chosen ones"); await p.until('/1 device added/.test($("#main").innerText)', "it was added"); must((await get(p, "devices")).devices.length === n + 1, "one device more"); return p;
     },
     async "the settings: tested, added, changed and deleted, and the secret never comes back"() {

@@ -549,7 +549,9 @@ p.onlysmall { display: none; }
 .linkhealth .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 12px 20px; }
 .linkhealth .facts > div { display: block; }
 .linkhealth .facts dd { font: inherit; }
-.linkhealth .notebox { border-left: 4px solid var(--attention, var(--line)); padding: 4px 0 4px 12px; }
+.notebox { border-left: 4px solid var(--attention, var(--line)); padding: 4px 0 4px 12px; }
+.notebox.problem { border-left-color: var(--problem); }
+.notebox > p { margin: 4px 0; }
 .linkcards { list-style: none; padding: 0; display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); }
 .grow { flex: 1 1 auto; min-width: 0; }
 .inset { border-top: 1px solid var(--line); padding-top: 16px; }

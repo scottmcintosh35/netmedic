@@ -1,6 +1,6 @@
 /* The pages about the virtualization. */
 .vbar { display: grid; gap: 3px; min-width: 84px; font-size: .9375rem; font-weight: 400; }
-.vbar svg { display: block; width: 100%; height: 6px; }
+.vbar > svg { display: block; width: 100%; height: 6px; }
 .vbar b { font-weight: 600; }
 .vtrack { fill: var(--off-soft); }
 .vfill.healthy { fill: var(--healthy); }

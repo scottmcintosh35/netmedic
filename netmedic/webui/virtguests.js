@@ -1,7 +1,7 @@
 // Virtualization: the lists of virtual machines and containers, the page of one guest, and which device each of them is.
 import {advanced, api, button, choose, duration, empty, errorLine, h, input, plural, say, table, when} from "/api.js";
 import {explain} from "/help.js";
-import {bar, bytes, curves, detailed, deviceBox, eventRows, fact, facts, guestLink, kindName, listPage, livePage, mark, none, outside, panel, seen, stateOf, sure, taskRows, tile} from "/virtparts.js";
+import {bar, bytes, curves, detailed, deviceBox, eventRows, fact, facts, guestLink, kindName, listPage, livePage, mark, none, outside, panel, seen, stateOf, sure, taskList, tile} from "/virtparts.js";
 
 export const GUARD = {protected: ["Protected", "healthy"], overdue: ["Overdue", "problem"], failed: ["Failed", "problem"], never: ["Never backed up", "problem"], bad: ["Verification failed", "problem"], unverified: ["Verification overdue", "attention"], excluded: ["Excluded", "untested"], unknown: ["Unknown", "untested"]};
 export const guardMark = k => { const [text, status] = GUARD[k] || GUARD.unknown; return mark(status, text); };
@@ -18,7 +18,7 @@ export const guestPage = (box, id) => livePage(box, "/guests/" + id, (d, reload)
   const g = d.guard, error = errorLine(), save = async policy => { error.textContent = ""; try { await api(`/api/virtual/guests/${d.id}/policy`, {body: {policy}}); say("Saved"); await reload(); } catch (e) { error.textContent = e.message; } };
   const [pick, field] = g ? choose("g-policy", "Policy", [["", "As the rules say"], ...Object.entries(d.policies).map(([k, p]) => [k, p.name])], g.policy_why === "Chosen for this guest" ? g.policy : "") : [null, null]; if (pick) pick.addEventListener("change", () => { pick.blur(); save(pick.value || null); });
   const gone = d.gone && h("div", {class: "notebox attention"}, h("p", null, h("b", null, "This guest does not exist any more. "), `It was last there on ${when(d.gone)}. Its history is kept.`));
-  return [h("div", {class: "row spread top"}, h("div", {class: "pagehead"}, h("h1", null, d.name), h("div", {class: "row"}, stateOf(d), h("span", {class: "dim"}, `${kindName(d.type)} ${d.vmid} on `, d.host ? h("a", {href: "#/virtual/nodes/" + d.host}, d.node) : d.node, `, ${d.cluster}`), d.lock && h("span", {class: "badge"}, "Locked: " + d.lock))), !d.gone && outside(d.url)), gone,
+  return [h("div", {class: "row spread start"}, h("div", {class: "pagehead"}, h("h1", null, d.name), h("div", {class: "row"}, stateOf(d), h("span", {class: "dim"}, `${kindName(d.type)} ${d.vmid} on `, d.host ? h("a", {href: "#/virtual/nodes/" + d.host}, d.node) : d.node, `, ${d.cluster}`), d.lock && h("span", {class: "badge"}, "Locked: " + d.lock))), !d.gone && outside(d.url)), gone,
     h("div", {class: "tiles"}, tile("Processor", bar(d.cpu), `of ${d.cores || "–"} threads`), tile("Memory", bar(d.memory, "", 90, 97), `of ${bytes(d.maxmem)}`), tile("Disks", bytes(d.maxdisk), d.disks ? plural(d.disks.filter(x => !x.unused).length, "disk") : ""), tile("Running for", d.uptime ? duration(d.uptime) : "–", d.since ? `This state since ${when(d.since)}` : ""), g ? tile("Backup", guardMark(g.status), g.last ? ["Last one ", seen(g.last, d.now)] : "") : null, tile("High Availability", d.ha_part ? d.ha_part.state || "On" : "No", d.ha_part && d.ha_part.wanted ? "Wanted: " + d.ha_part.wanted : "")),
     curves(d.id, d.metrics),
     g && panel("Backup", "", h("p", null, g.text), g.failed && g.status !== "failed" && h("p", {class: "dim"}, `Last failure on ${when(g.failed.time)}: ${g.failed.text}`), d.groups.length ? table(["Backup server", "Datastore", {text: "Kept", num: true}, "Last one", {text: "Size", num: true}, "Verification"], d.groups.map(b => [b.server, h("span", null, b.store, b.ns && h("span", {class: "dim small"}, h("br"), b.ns)), b.count, b.last ? when(b.last) : "–", bytes(b.size), b.bad ? mark("problem", `${b.bad} damaged`) : b.checked ? mark("healthy", "Intact, " + when(b.checked)) : mark("untested", "Never")]), {label: "Backups"}) : null,
@@ -28,15 +28,16 @@ export const guestPage = (box, id) => livePage(box, "/guests/" + id, (d, reload)
     d.disks && panel("Disks", "", d.disks.length ? table(["Disk", "Storage", {text: "Size", num: true}, "In the backup"], d.disks.map(x => [h("span", null, x.path || x.key, x.unused && h("span", {class: "dim small"}, h("br"), "Not used any more")), h("span", null, x.storage || "–", h("span", {class: "dim small"}, h("br"), x.volume)), bytes(x.size), x.unused ? "–" : x.backup ? "Yes" : mark("attention", "No")]), {label: "Disks"}) : h("p", {class: "dim"}, "None.")),
     d.snaps && d.snaps.length > 0 && panel("Snapshots", "A snapshot is no backup: it is lost together with the disk. Old ones make a guest slower and need space.", table(["Name", "Made", "Memory", "Note"], d.snaps.map(x => [x.name, x.time ? when(x.time) : "–", x.memory ? "Yes" : "No", x.text || "–"]), {label: "Snapshots"})),
     d.rules.length > 0 && panel("Rules of High Availability", "", h("ul", {class: "plainlist"}, d.rules.map(r => h("li", null, h("b", null, r.name), ": ", r.text, r.off && " (turned off)")))),
-    h("div", {class: "vtwo"}, panel("What happened", "", eventRows(d.events, 12)), panel("Last tasks", "", taskRows(d.tasks.slice(0, 10), d.now, "Last tasks")))];
+    h("div", {class: "vtwo"}, panel("What happened", "", eventRows(d.events, 12)), panel("Last tasks", "", taskList(d.tasks.slice(0, 10), d.now)))];
 });
 
 // --- which device is which --------------------------------------------------------------------------------------------
 export async function reviewPage(box) {
   const error = errorLine(), done = h("p", {class: "saved", role: "status"}), body = h("div", {class: "stack"}); box.append(h("p", null, h("a", {href: "#/virtual/vms"}, "Back to the virtual machines")), error, done, body);
-  let show = "ask", word = "", place = "", department = "";
+  let show = "", word = "", place = "", department = "";
   await livePage(body, "/review", (d, reload) => {
     const kinds = {ask: r => r.do === "ask", new: r => r.do === "new" && !r.refused, join: r => r.do === "join", known: r => r.do === "known", refused: r => r.refused}, text = {ask: "Not certain", new: "Not in the list", join: "Will be joined", known: "Joined", refused: "None of them"}, count = k => d.rows.filter(kinds[k]).length;
+    if (!show) show = Object.keys(kinds).slice(0, 4).find(count) || "ask";
     const fits = r => kinds[show](r) && (!word || (r.name + " " + r.address + " " + r.about).toLowerCase().includes(word.toLowerCase())), rows = d.rows.filter(fits), chosen = new Map();
     const send = async list => { error.textContent = done.textContent = ""; const by = new Map(); for (const [r, device] of list) by.set(r.service, [...(by.get(r.service) || []), {ref: r.ref, device}]);
       try { let added = 0, joined = 0; const left = []; for (const [service, some_] of by) { const x = await api("/api/virtual/review/import", {body: {service, rows: some_, location: place, department}}); added += x.added; joined += x.joined; left.push(...x.skipped); } done.textContent = `${plural(added, "device")} added, ${joined} joined.` + (left.length ? " Left out: " + left.slice(0, 5).join("; ") : ""); await reload(); } catch (e) { error.textContent = e.message; } };

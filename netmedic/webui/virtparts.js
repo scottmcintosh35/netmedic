@@ -38,7 +38,10 @@ export function nothingYet(d, kind = "pve") {
 export const eventRows = (events, most = 8) => events.length ? h("ul", {class: "plainlist virtevents"}, events.slice(0, most).map(e => h("li", {class: "row nowrap start"}, statusIcon(e.severity === "information" ? e.expected === 0 ? "attention" : "healthy" : e.severity, 18),
   h("span", null, h("b", null, e.what + ": "), e.part ? h("a", {href: "#/virtual/part/" + e.part}, e.name) : e.name, ". ", e.text, h("span", {class: "dim small"}, h("br"), when(e.time), e.cluster && e.cluster !== e.name ? ` · ${e.cluster}` : "", e.expected === 0 ? " · Nobody ordered it" : e.expected === 1 ? " · Ordered" : ""))))) : h("p", {class: "dim"}, "Nothing has happened.");
 export const taskRows = (rows, now, label = "Tasks") => rows.length ? table(["Task", "Where", "By", "Began", {text: "Took", num: true}, "Result"], rows.map(t => [t.what, h("span", null, t.node || t.cluster, t.node && h("span", {class: "dim small"}, h("br"), t.cluster)), t.user, when(t.start), t.seconds === null ? duration(Math.max(0, now - t.start)) + " so far" : duration(Math.max(1, t.seconds)),
-  h("span", {class: "row nowrap start"}, statusIcon(t.status, 18), h("span", null, t.status === "running" ? "Running" : t.status === "healthy" ? "It worked" : t.text))]), {label}) : h("p", {class: "dim"}, "None.");
+  h("span", {class: "row nowrap start"}, statusIcon(t.status === "running" ? "waiting" : t.status, 18), h("span", null, t.status === "running" ? "Running" : t.status === "healthy" ? "It worked" : t.text))]), {label}) : h("p", {class: "dim"}, "None.");
+
+/** The same where there is little room. */
+export const taskList = (rows, now) => rows.length ? h("ul", {class: "plainlist"}, rows.map(t => h("li", {class: "row nowrap start"}, statusIcon(t.status === "running" ? "waiting" : t.status, 18), h("span", {class: "grow"}, h("b", null, t.what), t.status === "running" ? ": running" : t.status === "healthy" ? "" : ": " + t.text, h("span", {class: "dim small"}, h("br"), `${when(t.start)} · ${duration(Math.max(1, t.seconds === null ? now - t.start : t.seconds))} · ${t.node || t.cluster}${t.user ? " · " + t.user : ""}`))))) : h("p", {class: "dim"}, "None.");
 
 /** The curves of one part. metrics: [[key, name, unit]] */
 export function curves(id, metrics, first) {

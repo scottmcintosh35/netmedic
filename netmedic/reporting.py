@@ -50,7 +50,7 @@ def kind(id, label, text, icon, asks=("period",), periods=BROAD, need="read", he
 
 
 def kinds():
-    from . import reportdev, reportnet, reportout                     # noqa: F401 - they register their kinds
+    from . import reportdev, reportnet, reportout, reportvirt         # noqa: F401 - they register their kinds
     return KINDS
 
 
@@ -297,6 +297,9 @@ def catalog(app, who, now, wanted=""):
         mine = [k for k in mine if k["id"] != "tickets"]
     if not (r.links.ports and r.links.ports.on and r.links.used()):
         mine = [k for k in mine if k["id"] != "interfaces"]
+    from .reportvirt import usable
+    if not usable(app, who):
+        mine = [k for k in mine if not k["id"].startswith("virt-")]
     out = {"now": now, "kinds": [{f: k[f] for f in ("id", "label", "text", "icon", "asks", "periods", "csv")} for k in mine], "periods": PERIODS, "sites": [{"id": k, "name": v or "This location"} for k, v in r.names.items()],
            "appendix": r.technical, "hide": bool(settings.current()["redact_reports"]) if r.technical else None, "today": localtime.parts(now).strftime("%Y-%m-%d"), "problem": app.monitor.problem if not app.monitor.store else None}
     asks = next((k["asks"] for k in mine if k["id"] == wanted), [])
