@@ -272,11 +272,12 @@ class Virtuals:
     """All clusters and backup servers, and the file with what was read from them."""
 
     def __init__(self, links):
-        from .protect import Rules                         # it needs the readers, which need this file
+        from . import virtwatch                            # they need the readers, which need this file
+        from .protect import Rules
         self.links, self.lock, self._db = links, threading.RLock(), None
         links.virtual = self
         self.app = None                                    # set by web.py
-        self.rules = Rules(links.data)
+        self.rules, self.watch = Rules(links.data), virtwatch.Watch(self)
         self.find()
 
     def classes(self):
@@ -327,15 +328,18 @@ class Virtuals:
     def remove(self, x):
         x.forget()
         self.links.services = {k: v for k, v in self.links.services.items() if k != x.name}
+        self.watch.stale = True
         self.links.wake()
 
     # --- what the rest of NetMedic hears
 
     def changed(self, x, now):
         """A round has stored something new."""
+        from . import virtwatch
+        virtwatch.join(self, x.name, now)
         if self.app:
             self.app.depends.dirty()
-        self.links.monitor.refresh()
+        self.watch.stale = True
 
     def announce(self, x, now, severity, title, words, tag, link):
         """Something happened that people should hear of although nothing is down."""
@@ -367,6 +371,19 @@ class Virtuals:
             if self._db:
                 self._db.close()
                 self._db = None
+
+    def reload(self):
+        """Files were replaced by a restore."""
+        self.close()
+        self.rules.load()
+        here = {f[:-5] for f in os.listdir(self.links.data)}
+        self.links.services = {k: x for k, x in self.links.services.items() if not isinstance(x, Virtual) or k in here}
+        self.find()
+        self.watch.stale = True
+
+    def clean_up(self, s, now):
+        from . import virtwatch
+        virtwatch.clean_up(self, s, now)
 
     def forget(self, name):
         if self.used():

@@ -359,6 +359,7 @@ class App:
         self.links.ports.told, self.monitor.alerts.letterhead = Recorder(self.look), self.letterhead
         self.depends = Depends(self)
         self.monitor.mind = Outages(self)
+        self.links.virtual.app = self
         self.monitor.trail = self.links.trail = self.trail = Trail(self)
         self.mailing = Mailing(self)
         self.terminal = terminal.Terminal(self)

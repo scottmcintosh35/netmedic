@@ -223,6 +223,15 @@ def _router(g):
     return next((k for k in g.links.get("internet", {})), "gateway")
 
 
+def _below(g, e):
+    """(what needs the other, the other) of a connection to storage or to a backup server, or (None, None)."""
+    rank = {"storage": 1, "backup": 0}
+    a, b = (rank.get(g.nodes[k]["kind"], 2) for k in (e["a"], e["b"]))
+    if a == b == 1:                                        # a storage on Ceph
+        a, b = (0 if g.nodes[k]["name"].startswith("Ceph of ") else 1 for k in (e["a"], e["b"]))
+    return (None, None) if a == b else (e["a"], e["b"]) if a > b else (e["b"], e["a"])
+
+
 def build(app, now, extra=None):
     """The graph of now. extra: an entry by hand that is only tried out."""
     data, g, store = topology.build(app, OWN, now), Graph(), app.monitor.store
@@ -236,9 +245,15 @@ def build(app, now, extra=None):
     for e in data["edges"]:
         if e["basis"] == "unknown":
             continue
+        if e.get("way") in ("member", "storage", "service"):          # that is no way for data
+            child, parent = _below(g, e)
+            if e["way"] != "member" and child:
+                g.need(child, parent, e["way"], e["basis"], e["why"])
+            continue
         g.link(e["a"], e["b"], e["basis"], e["why"], e["nics"])
         if e.get("way") == "host":
-            hosts.setdefault(e["b"] if g.nodes[e["b"]]["kind"] == "vm" else e["a"], []).append((e["a"] if g.nodes[e["b"]]["kind"] == "vm" else e["b"], e["basis"], e["why"]))
+            vm, host = (e["b"], e["a"]) if g.nodes[e["b"]]["kind"] in ("vm", "container") else (e["a"], e["b"])
+            hosts.setdefault(vm, []).append((host, e["basis"], e["why"]))
         for me, other in ((e["a"], e["b"]), (e["b"], e["a"])):
             if e["nics"] and me in rows and other in rows:
                 seen.setdefault(me, []).append([other, rows[other]["created"], e["basis"], e["nics"]])

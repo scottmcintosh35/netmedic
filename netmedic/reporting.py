@@ -32,7 +32,13 @@ ADVICE = {"gateway": "Check the router: its power, its cables, and its own log a
           "service": "Ask whoever runs %s what happened at these times.",
           "device": "Check the power, the cable and the network port of %s.",
           "port": "Check the cable of %s, and what it leads to.",
-          "site": "Check the network and the NetMedic there: %s."}
+          "site": "Check the network and the NetMedic there: %s.",
+          "vcluster": "Check the network between the nodes of the cluster %s.",
+          "vnode": "Check the power, the network and the log of the node %s.",
+          "vceph": "Read the explanation of the warnings of %s on its page.",
+          "vstore": "Check %s and the network to it.",
+          "vguest": "Look at the last tasks and the log of %s.",
+          "vbackup": "Check the power, the network and the log of the backup server %s."}
 
 
 def kind(id, label, text, icon, asks=("period",), periods=BROAD, need="read", here=False, csv=True):

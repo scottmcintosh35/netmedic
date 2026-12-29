@@ -12,7 +12,7 @@ A device without any of these stays without a line. That is no error: the page l
 import json
 import re
 
-from . import unify
+from . import unify, virtwatch
 from .core import UserError
 from .dashstore import among, line, only, words
 from .netbox import port_key
@@ -22,14 +22,14 @@ from .widgets import Round
 from .widgetslink import STATE
 
 KINDS = [("internet", "Internet connection"), ("firewall", "Firewall"), ("router", "Router"), ("core", "Core switch"), ("switch", "Access switch"), ("access_point", "Wireless access point"), ("server", "Physical server"), ("vm", "Virtual machine"),
-         ("hypervisor", "Hypervisor"), ("storage", "Storage appliance"), ("backup", "Backup server"), ("workstation", "Workstation"), ("printer", "Printer"), ("phone", "VoIP phone"), ("ups", "UPS"), ("camera", "Camera"), ("site", "Remote location"), ("other", "Other network device")]
+         ("container", "Container"), ("hypervisor", "Hypervisor"), ("cluster", "Cluster"), ("storage", "Storage appliance"), ("backup", "Backup server"), ("workstation", "Workstation"), ("printer", "Printer"), ("phone", "VoIP phone"), ("ups", "UPS"), ("camera", "Camera"), ("site", "Remote location"), ("other", "Other network device")]
 BASES = [("verified", "Verified", "A device has introduced itself, or a switch sees it at a port."), ("defined", "Written down", "Somebody has entered it, here or in NetBox."),
          ("inferred", "Inferred", "It follows from something else, for example from the name of a port. It may be wrong."), ("unknown", "Way not known", "Both ends exchange data, but nobody knows which way it takes.")]
 GROUPS = [("", "Not grouped"), ("location", "Location"), ("department", "Department")]
 WORDS = [(r"firewall|\bfw\b", "firewall"), (r"\bcore\b|backbone|distribution", "core"), (r"hypervisor|esxi?\b|proxmox|vmware host|hyper-v host", "hypervisor"), (r"backup", "backup"), (r"router|gateway", "router")]
 OF = {"laptop": "workstation"}
 MOST_NODES, MOST_EDGES, MOST_PLACES = 500, 2000, 6000
-_KEY = re.compile(r"^(?:(?:device|site|node):\d{1,11}|internet|here|gateway)$")
+_KEY = re.compile(r"^(?:(?:device|site|node|v):\d{1,11}|internet|here|gateway)$")
 RANK = {b[0]: n for n, b in enumerate(BASES)}
 
 
@@ -214,6 +214,7 @@ def build(app, who, now):
         nodes.append({"id": "node:%d" % n["id"], "name": n["name"], "kind": n["kind"], "location": n["site"], "department": n["department"], "status": "untested", "state": "Entered by hand. NetMedic does not measure it.", "address": "", "text": n["text"], "own": True})
     _measured(r, rows, found, extra)
     _written(r, rows, records, by_ref, found)
+    virtwatch.on_map(r.links.virtual, nodes, found)
     _way_out(r, rows, nodes, found)
     nodes += [dict(x, location="", department="", status="untested", state="It introduces itself to a switch, but it is not in the list of devices.", stranger=True) for x in extra.values()]
     names, born = {n["id"]: n for n in nodes}, {"device:%d" % d["id"]: d["created"] for d in rows}

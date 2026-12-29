@@ -21,7 +21,7 @@ from .core import CannotTest, UserError
 from .early import Early
 from .sites import Sites
 from .uptime import availability, share
-from .parts import BASIC, ORDER, REPORTED, plain
+from .parts import BASIC, ORDER, REPORTED, VIRTUAL, plain
 from .store import FILE, Store, StoreError
 from .workers import Workers
 
@@ -138,6 +138,7 @@ class Monitor:
         self.on, self.alerts, self.early = False, Alerts(data), Early(self)          # on: the network of this installation is watched
         self.mind = None                                   # finds out what belongs together, see outages.py; set by the program around it
         self.trail = None                                  # writes down what has changed, see trail.py; set there as well
+        self.virtual = lambda: []                          # clusters, nodes and guests that are watched, in the same way
         self.awaited = frozenset                           # gives the numbers of imported devices that a scan may still find; set by the connections
         self.devices, self.sites = devices.Devices(self), Sites(self)
         self.open_store()
@@ -219,7 +220,7 @@ class Monitor:
 
     def _wanted(self, s):
         out = [("site:%d" % r["id"], r["name"], "site", "site", None) for r in self.store.all("SELECT id, name FROM site")] if self.store else []
-        out += self.ports()
+        out += self.ports() + self.virtual()
         if not s["monitor"]:
             return out
         out += [(key, name, key, icon, None) for key, name, icon in BASIC if key in s["monitor_parts"] and not (s["offline"] and key != "gateway")]
@@ -243,7 +244,7 @@ class Monitor:
 
     def sync(self, s, now):
         """Follow the settings, the saved services, the devices and the locations."""
-        if not s["monitor"] and not self.sites.reporting["on"] and not self.ports() and not (self.store and self.store.one("SELECT 1 AS x FROM site LIMIT 1")):
+        if not s["monitor"] and not self.sites.reporting["on"] and not self.ports() and not self.virtual() and not (self.store and self.store.one("SELECT 1 AS x FROM site LIMIT 1")):
             if self.running:
                 for t in list(self.targets.values()):
                     self._drop(t, now, False)
@@ -262,7 +263,7 @@ class Monitor:
             self.problem = None
         self.pool.limit = min(128, max(8, 4 + 5 * len(wanted) // s["monitor_interval"]))          # a device that does not answer keeps a thread busy for up to 5 seconds
         for key in set(self.targets) - {w[0] for w in wanted}:
-            self._drop(self.targets[key], now, s["monitor"] or key.startswith(("site:", "port:")))
+            self._drop(self.targets[key], now, s["monitor"] or key.startswith(("site:", "port:") + tuple(k + ":" for k in VIRTUAL)))
         opened = {(i["target"], i["kind"]): i for i in self.store.all("SELECT * FROM incident WHERE end IS NULL")} if first else {}
         for n, (key, name, kind, icon, what) in enumerate(wanted):
             t = self.targets.get(key)
@@ -390,9 +391,9 @@ class Monitor:
             elif t.down:
                 t.due = min(t.due, mono + 60)
 
-    def heard(self, t, ok, now, since, words, gap=900):
-        """Another location, or a port of a switch: a report arrived, or none has for too long. It is judged by its reports instead of tests."""
-        planned = bool(self.alerts.maintenance(t.key, now))
+    def heard(self, t, ok, now, since, words, gap=900, poor="", planned=False):
+        """Another location, or a port of a switch: a report arrived, or none has for too long. It is judged by its reports instead of tests. poor: it works, but not well."""
+        planned = planned or bool(self.alerts.maintenance(t.key, now))
         t.last, t.time, t.worked, t.begun = _result(ok, words), now, True, now
         self.store.add(t.id, now, ok, planned=planned, gap=gap)
         if ok and t.down:
@@ -403,6 +404,14 @@ class Monitor:
         elif not ok:
             t.down["seen"] = now
             self.store.write(("UPDATE incident SET seen = ? WHERE id = ?", (now, t.down["id"])))
+        if t.slow and (not ok or not poor):
+            self._end(t.slow, now, False)
+            t.slow = None
+        elif t.slow:
+            t.slow["seen"] = now
+            self.store.write(("UPDATE incident SET seen = ? WHERE id = ?", (now, t.slow["id"])))
+        elif ok and poor:
+            t.slow = self._begin(t, "slow", now, now, poor, planned)
 
     def _judge_speed(self, t, r, ok, s, now, planned):
         """Is it slow or lossy, on average over the last tests? One lost packet alone says nothing. A phone may doze: devices are not judged."""
@@ -450,7 +459,7 @@ class Monitor:
         """The watched parts that traffic to this target has to pass, nearest first."""
         if t.kind == "gateway":
             return []
-        keys = {"internet": ["gateway"], "dns": ["gateway", "internet"], "site": ["gateway", "internet"], "port": ["device:" + t.key.split(":")[1]] if t.kind == "port" else None}.get(t.kind)
+        keys = {"internet": ["gateway"], "dns": ["gateway", "internet"], "site": ["gateway", "internet"], "port": ["device:" + t.key.split(":")[1]] if t.kind == "port" else None}.get(t.kind, [] if t.kind in VIRTUAL else None)
         if keys is None:
             try:
                 ip = ipaddress.ip_address((t.ip or "").split("%")[0])

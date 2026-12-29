@@ -192,14 +192,16 @@ class Pve(Virtual):
             tags = sorted({text(t, 40) for t in re.split(r"[;, ]+", str(x.get("tags") or "")) if t})[:30]
             if data.get("node") and data["node"] != node:
                 data.update(before_node=data["node"], moved=now)
-            data.update(vmid=vmid, type=kind, node=node, template=bool(number(x.get("template"), 0)), maxcpu=number(x.get("maxcpu")), maxmem=number(x.get("maxmem")), maxdisk=number(x.get("maxdisk")), tags=tags, pool=text(x.get("pool"), 60), ha=sid if sid in ha["services"] else "")
+            data.update(vmid=vmid, type=kind, node=node, template=bool(number(x.get("template"), 0)), ha=sid if sid in ha["services"] or not ha["known"] and data.get("ha") else "")
+            if x.get("name") or not before:                # of a guest on a node that does not answer, Proxmox only knows the number
+                data.update(maxcpu=number(x.get("maxcpu")), maxmem=number(x.get("maxmem")), maxdisk=number(x.get("maxdisk")), tags=tags, pool=text(x.get("pool"), 60))
             state = text(x.get("status"), 20) or "unknown"
             live = {"status": state, "cpu": pct(x.get("cpu")), "mem": number(x.get("mem")), "disk": number(x.get("disk")), "uptime": number(x.get("uptime")), "lock": text(x.get("lock"), 30), "hastate": text(x.get("hastate"), 30),
                     "counters": [number(x.get(k)) for k in ("netin", "netout", "diskread", "diskwrite")], "wanted": True if state == "running" else was.get("wanted", False), "agent": was.get("agent"), "since": was.get("since", now) if was.get("status") == state else now}
             live["memory"] = share(live["mem"], data["maxmem"]) if state == "running" else None
             for k, a, b in zip(("netin", "netout", "read", "write"), live["counters"], was.get("counters") or [None] * 4):
                 live[k] = round((a - b) / gap, 1) if gap and a is not None and b is not None and a >= b and state == "running" == was.get("status") and data.get("moved") != now else None
-            out[ref] = (text(x.get("name"), 120) or "%s %d" % ("VM" if kind == "qemu" else "CT", vmid), data, live)
+            out[ref] = (text(x.get("name"), 120) or before and before["name"] or "%s %d" % ("VM" if kind == "qemu" else "CT", vmid), data, live)
         return out
 
     def storage(self, found):

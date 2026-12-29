@@ -453,6 +453,8 @@ class Connections:
         with self.lock:
             if self.pool:
                 self.pool.stop()
+        if self.virtual:
+            self.virtual.close()
         self.close()
 
     # --- the file
@@ -479,6 +481,8 @@ class Connections:
     def reload(self):
         """Files were replaced by a restore."""
         self.close()
+        if self.virtual:
+            self.virtual.reload()
         for x in self.all():
             x.load()
 
@@ -630,6 +634,8 @@ class Connections:
         if not active and not wants:
             for p in self.parts:
                 p.rest()
+            if self.virtual:
+                self.virtual.watch.tick(s, now)
             return None
         try:
             if not self.monitor._claim():
@@ -640,6 +646,8 @@ class Connections:
                         x.busy = True
                         self.submit(x.run)
                 x.also(now)
+            if self.virtual:
+                self.virtual.watch.tick(s, now)
             for p in self.parts:
                 if p.on:
                     p.tick(s, now)
@@ -660,6 +668,8 @@ class Connections:
             if born and r["device"] > 0 and born.get(r["device"]) != r["born"]:
                 db.write(("DELETE FROM link WHERE service = ? AND ref = ?", (r["service"], r["ref"])))
         db.write(("DELETE FROM problem WHERE end < ?", (old,)), ("DELETE FROM finding WHERE state != 'open' AND last < ?", (old,)), ("DELETE FROM change WHERE time < ?", (min(old, now - 730 * 86400),)))
+        if self.virtual:
+            self.virtual.clean_up(s, now)
         for x in self.all():
             x.clean_up(db, s, now, born) if hasattr(x, "clean_up") else None
         with db.lock:

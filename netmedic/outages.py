@@ -12,9 +12,9 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
-from . import devices, incidents, journal, localtime, notices, unify
+from . import devices, incidents, journal, localtime, notices, unify, virtwatch
 from .core import UserError
-from .parts import plain
+from .parts import VIRTUAL, plain
 from .reports import when
 
 SEVERITIES = [("critical", "Critical"), ("high", "High"), ("medium", "Medium"), ("low", "Low")]
@@ -65,10 +65,20 @@ class Outages:
         """The part of the map that a watched part is."""
         if key == "gateway" and key not in g.nodes:
             return next(iter(g.links.get("internet", {})), None)
+        if key.partition(":")[0] in VIRTUAL:
+            links = self.app.links
+            key = virtwatch.node_of(links.virtual, key)
         return key if key in g.nodes else None
 
     def target(self, node):
-        return self.monitor.targets.get(node) or (self.monitor.targets.get("gateway") if self.graph and self.node(self.graph, "gateway") == node else None)
+        return self.monitor.targets.get(node) or self.virtual(node) or (self.monitor.targets.get("gateway") if self.graph and self.node(self.graph, "gateway") == node else None)
+
+    def virtual(self, node):
+        """The watched part of a cluster that is this part of the map."""
+        for t in self.monitor.targets.values():
+            if t.kind in VIRTUAL and virtwatch.node_of(self.app.links.virtual, t.key) == node:
+                return t
+        return None
 
     def feeds(self, g, p, q):
         """p keeps q running, and p is only reached through q, such as a UPS and its switch. Both are silent: is it p that has failed?
@@ -95,6 +105,8 @@ class Outages:
         node, out = self.node(g, start), [k for k in keys if k.startswith("port:")]
         if not node:
             return keys
+        if t.kind in VIRTUAL and node in self.monitor.targets:
+            out.append(node)                               # the same computer, which is tested itself: one failure, not two
         for up in self.ways(g, node):
             x = self.target(up)
             if x and x is not t and x.key not in out and SURE[g.edge_basis(node, up) or "unknown"] >= s["outage_confidence"]:
@@ -522,7 +534,7 @@ class Outages:
         d, out = unify.stored_json(o["data"]), []
         if not o["confirmed"]:
             out.append("Suspected cause, not confirmed: %s (confidence %d %%)." % (o["root_name"], o["confidence"]))
-        elif o["suspect"] != o["begun"] and o["begun"] != "gateway":
+        elif o["suspect"] not in (o["begun"], "v:" + o["begun"].partition(":")[2] if o["part"] in VIRTUAL else "") and o["begun"] != "gateway":
             out.append("Cause: %s does not answer." % o["root_name"])
         if o["total"]:
             kinds = Counter(KIND.get(a["kind"], "device") for a in d["affected"] if a["kind"] != "business")
@@ -539,10 +551,11 @@ class Outages:
 def titles(c, o):
     """(title, meaning) of an incident from what is stored about it."""
     head, meaning = plain("down", c["part"], c["name"])
-    if o and o.get("root_name") and o.get("suspect") and o["suspect"] != c["root"] and c["part"] != "port" and c["root"] != "gateway":
+    itself = o and c["part"] in VIRTUAL and "v:" + c["root"].partition(":")[2]          # the same part, as the map calls it
+    if o and o.get("root_name") and o.get("suspect") and o["suspect"] not in (c["root"], itself) and c["part"] != "port" and c["root"] != "gateway":
         if o["confirmed"]:
             return "%s does not answer" % o["root_name"], "%s and %s that depend%s on it cannot be reached." % (o["root_name"], many(o["total"], "part"), "s" if o["total"] == 1 else "")
         return "Several parts behind %s do not answer" % o["root_name"], "%s was the first. All of them depend on %s, which is suspected to be the cause; that is not confirmed." % (c["name"], o["root_name"])
-    if o and (o.get("total") or 0) > 1 and c["part"] in ("device", "port"):
+    if o and (o.get("total") or 0) > 1 and c["part"] in ("device", "port") + VIRTUAL:
         meaning += " %s depend on it." % many(o["total"], "part")
     return head, meaning

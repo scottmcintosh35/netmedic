@@ -9,7 +9,7 @@ import time
 
 from . import localtime, reports, results, settings
 from .core import VERSION, UserError
-from .parts import plain
+from .parts import VIRTUAL, plain
 from .privacy import safe_note
 from .store import stored
 
@@ -158,7 +158,7 @@ def before(store, c):
 
 def elsewhere(store, c, now, names=None):
     """Other locations where the same kind of part was down at the same time. Services are only the same if they have the same name."""
-    if c["part"] in ("site", "device", "port") or c["planned"] or names is not None and len(names) < 2:          # nothing to compare it with
+    if c["part"] in ("site", "device", "port") + VIRTUAL or c["planned"] or names is not None and len(names) < 2:          # nothing to compare it with
         return []
     return store.all("SELECT site, name, start, end FROM cases WHERE site != ? AND part = ? AND planned = 0 AND start <= ? AND ifnull(end, ?) >= ?" + (" AND name = ? COLLATE NOCASE" if c["part"] == "service" else "") + " AND " + within(names) + " ORDER BY start",
                      *([c["site"], c["part"], (c["end"] or now) + 120, now, c["start"] - 120] + ([c["name"]] if c["part"] == "service" else [])))
@@ -231,7 +231,7 @@ def search(store, names, technical, text="", wanted="", site=None, part="", days
     return {"total": total, "page": max(0, page), "pages": (total + PAGE - 1) // PAGE, "incidents": [show(store, c, names, technical, now, known[c["id"]]) for c in rows]}
 
 
-WORDS = {"gateway": "router gateway", "internet": "internet connection", "dns": "dns name lookup", "site": "location site", "device": "device", "port": "switch port network uplink"}
+WORDS = {"gateway": "router gateway", "internet": "internet connection", "dns": "dns name lookup", "site": "location site", "device": "device", "port": "switch port network uplink", "vcluster": "proxmox cluster quorum virtualization", "vnode": "proxmox node host virtualization", "vceph": "ceph storage virtualization", "vstore": "storage datastore virtualization", "vguest": "virtual machine vm container guest", "vbackup": "proxmox backup server"}
 
 
 def recurring(store, names, now):

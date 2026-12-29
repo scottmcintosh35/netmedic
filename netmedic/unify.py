@@ -11,6 +11,7 @@ import zlib
 
 from . import devices, profiles, workflows
 from .core import UserError
+from .parts import VIRTUAL
 from .settings import host_name
 
 HOW = {"mac": "same hardware address", "address": "same address", "name": "same name", "serial": "same serial number", "import": "imported", "manual": "chosen by hand"}
@@ -210,12 +211,17 @@ def pair_by_hand(links, service, body, now):
 def devices_of(links, keys):
     """The devices that these parts of the monitoring belong to: {key: {numbers}}. A saved service belongs to the device with its address."""
     out, store = {}, links.monitor.store
-    where, services = None, None
+    from . import virtwatch                                # it needs this file
+    where, services, virtual = None, None, None
     for key in set(keys):
         kind, _, rest = str(key).partition(":")
         if kind in ("device", "port"):
             m = re.match(r"^\d+", rest)
             out[key] = {int(m.group())} if m else set()
+        elif kind in VIRTUAL:
+            if virtual is None:
+                virtual = virtwatch.devices(links.virtual) if links.virtual else {}
+            out[key] = {virtual[int(rest)]} if rest.isdigit() and int(rest) in virtual else set()
         elif kind in ("service", "gateway") and store:
             if where is None:
                 where = {}
