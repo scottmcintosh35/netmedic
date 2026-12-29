@@ -5,10 +5,10 @@ let ids = null;
 async function known(p) {
   if (ids) return ids;
   const one = async (path, name) => { const r = (await get(p, "virtual/" + path)).rows.find(r => r.name === name); if (!r) throw new Error("there is no " + name); return r.id; };
-  return ids = {cluster: await one("clusters", "main"), node: await one("nodes?q=node1&cluster=pve-1", "node1"), down: await one("nodes?q=node5", "node5"), vm: await one("guests?q=web-1", "web-1"), lxc: await one("guests?q=books-1", "books-1")};
+  return ids = {cluster: await one("clusters", "main"), node: await one("nodes?q=node1&cluster=pve-1", "node1"), down: await one("nodes?q=node5", "node5"), ceph: (await get(p, "virtual/ceph")).rows[0].id, vm: await one("guests?q=web-1", "web-1"), lxc: await one("guests?q=books-1", "books-1")};
 }
 /** Every page that is looked at in six widths. */
-export const pages = async p => { const x = await known(p); return ["virtual", "virtual/clusters", "virtual/clusters/" + x.cluster, "virtual/nodes", "virtual/nodes/" + x.node, "virtual/nodes/" + x.down, "virtual/vms", "virtual/guests/" + x.vm, "virtual/containers", "virtual/guests/" + x.lxc, "virtual/ha", "virtual/storage", "virtual/ceph", "virtual/backups", "virtual/protection", "virtual/tasks", "virtual/alerts", "virtual/history", "virtual/capacity", "virtual/review", "settings/connections?show=pve", "settings/connections?show=pbs", "settings/virtual", "map?virtual=1"]; };
+export const pages = async p => { const x = await known(p); return ["virtual", "virtual/clusters", "virtual/clusters/" + x.cluster, "virtual/nodes", "virtual/nodes/" + x.node, "virtual/nodes/" + x.down, "virtual/vms", "virtual/guests/" + x.vm, "virtual/containers", "virtual/guests/" + x.lxc, "virtual/ha", "virtual/storage", "virtual/ceph", "virtual/backups", "virtual/protection", "virtual/tasks", "virtual/alerts", "virtual/history", "virtual/capacity", "virtual/review", "settings/connections?show=pve", "settings/connections?show=pbs", "settings/virtual", "map?virtual=1", "boards/virtual", "reports/virt-week", "reports/virt-backup", "reports/virt-ceph", "dependencies/" + encodeURIComponent("v:" + x.ceph)]; };
 const SECRETS = /00000000-1111-2222-3333-444444444444/;
 
 export default ({open, post, must, has, sleep}) => {
@@ -58,7 +58,12 @@ export default ({open, post, must, has, sleep}) => {
       const p = await start("map"); await p.until('$$(".node").length > 5', "the map", 25); const n = await p.js('return $$(".node").length'); await p.click("#map-guests"); await p.until(`$$(".node").length > ${n} + 20`, "the guests"); await p.shot("virtual-map"); await p.click("#map-guests"); await p.until(`$$(".node").length === ${n}`, "without them"); return p;
     },
     async "a failed node: one outage with everything on it"() {
-      const p = await start("outages"); await p.until('$$("#main tbody tr").length', "the outages"); await p.js('$$("#main tbody a").find(a => /node5/.test(a.textContent)).click()'); await p.until('$("#outage-course")', "the outage"); await p.shot("virtual-outage"); has(await p.text(), "node5"); return p;
+      const p = await start("outages"); await p.until('$$("#main tbody tr").length', "the outages"); await p.js('$$("#main tbody a").find(a => /node5/.test(a.textContent)).click()'); await p.until('$("#outage-virtual")', "the outage"); await p.shot("virtual-outage"); const t = await p.text(); has(t, "node5"); has(t, "Started elsewhere by High Availability"); has(t, "Still down"); has(t, "Ceph"); return p;
+    },
+    async "a dashboard, a report, and what depends on a storage"() {
+      const p = await start("boards/virtual"); await p.until('/node1/.test($("#main").innerText) && $$("#main .statetiles li").length > 1', "the widgets", 20); await sleep(600); await p.shot("virtual-board"); must(!/could not be read/.test(await p.text()), "a widget failed");
+      await p.go("reports/virt-week"); await p.until('/main/.test($("#main").innerText) && $$("#main table").length > 0', "the report", 20); await p.shot("virtual-report");
+      await p.go("virtual/storage"); await p.until('$$("#main tbody a").some(a => a.textContent === "What depends on it")', "the storage"); await p.js('$$("#main tbody a").find(a => a.textContent === "What depends on it").click()'); await p.until('location.hash.startsWith("#/dependencies/") && $("#main h1")', "the dependencies"); await sleep(500); await p.shot("virtual-dependencies"); return p;
     },
     async "dark, and on a phone"() {
       for (const [name, hash] of [["overview", "virtual"], ["ceph", "virtual/ceph"], ["capacity", "virtual/capacity"]]) { const p = await start(hash, "technician", {dark: true}); await p.until('$$("#main .panel, #main .tile").length > 1', name); await sleep(500); await p.shot("virtual-dark-" + name); p.close(); }

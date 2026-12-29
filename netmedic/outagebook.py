@@ -7,7 +7,7 @@ import csv
 import io
 import re
 
-from . import incidents, permissions, reports, trail, unify
+from . import incidents, journal, permissions, reports, trail, unify, virtout
 from .core import UserError
 from .outages import KIND, RANK, SEVERITIES, many, titles, words_of
 
@@ -121,6 +121,11 @@ def detail(app, who, d, now):
     x["down"] = [t.key for t in list(app.monitor.targets.values()) if t.down and t.down.get("cid") == cid]
     x["course"] = course(app, c, o, now, technical)
     x["windows"] = WINDOWS
+    if technical and not d["site"] and permissions.allowed(who, "devices"):
+        try:
+            x["virtual"] = virtout.about(app, d, x.get("root") or c["root"], x.get("affected") or [], now)
+        except Exception:                                  # what the clusters say is an addition; the incident is shown without it
+            journal.trouble("the clusters of an incident")
     d["outage"] = x
     return d
 

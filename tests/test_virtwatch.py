@@ -8,8 +8,8 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from netmedic import settings, topology, virtual, virtwatch, web  # noqa: E402
-from netmedic.permissions import person  # noqa: E402
+from netmedic import incidents, outagebook, settings, topology, virtual, virtwatch, web  # noqa: E402
+from netmedic.permissions import Names, person  # noqa: E402
 from sim_virtual import SECRET, USER, Backup, Cluster  # noqa: E402
 from test_monitor import BAD, GOOD, START, Base  # noqa: E402
 from test_virtual import Box  # noqa: E402
@@ -100,10 +100,22 @@ class Outages(Whole):
         self.go(2)
         down = {r["name"] for r in self.m.store.all("SELECT t.name FROM incident i JOIN target t ON t.id = i.target WHERE i.end IS NULL AND i.kind = 'down'")}
         self.assertNotIn("vm-100", down, "it was recovered, the others were not")
+        x = self.outage(c["id"])
+        fate = {g["name"]: g["fate"] for g in x["guests"]}
+        self.assertEqual((fate["vm-100"], fate["vm-101"], x["count"]["down"], x["nodes"][0]["name"]), ("recovered", "down", 4, "node1"))
+        self.assertNotIn("other", fate, "it is on another node")
+        self.assertIn("No Proxmox Backup Server", x["backup"][0]["text"])
+        self.assertIn("Ceph", " ".join(s["text"] for s in x["storage"]))
         self.sim.nodes["node1"]["online"] = 1
         self.go(14)
         self.assertEqual(self.cases("end IS NULL"), [])
         self.assertEqual(len([m for m in self.mails() if "node1" in m]), 2, self.mails())
+        fate = {g["name"]: g["fate"] for g in self.outage(c["id"])["guests"]}
+        self.assertEqual((fate["vm-100"], fate["vm-101"]), ("recovered", "back"), "it can still be read afterwards")
+
+    def outage(self, cid, who=None):
+        d = incidents.load(self.m.store, cid, Names.of(self.m.names(), who or ADMIN), True)
+        return outagebook.detail(self.app, who or ADMIN, d, self.clock)["outage"].get("virtual")
 
     def test_a_node_in_maintenance_sends_nothing(self):
         self.sim.asked_care.add("node1")

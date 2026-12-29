@@ -7,10 +7,11 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from netmedic import reporting  # noqa: E402
+from netmedic import lookroutes, reporting  # noqa: E402
 from netmedic.core import UserError  # noqa: E402
 from netmedic.permissions import person  # noqa: E402
 from sim_virtual import SECRET, Backup, Cluster  # noqa: E402
+from test_virtpages import Call  # noqa: E402
 from test_virtwatch import ADMIN, Whole  # noqa: E402
 
 DAY, GB = 86400, 1 << 30
@@ -47,6 +48,25 @@ class Reports(Whole):
                 r, text = self.make(k, period=period)
                 self.assertNotRegex(text, r"\bNone\b|\bnan\b|%s|%d", k)
                 self.assertEqual(bool(r["values"]), offered[k]["csv"] and "Nothing" not in text and "No values" not in text and "No guest uses" not in text or bool(r["values"]), k)
+
+    def test_the_address_of_every_kind(self):
+        """What the browser asks for: once a rule about names refused the hyphen."""
+        for k in ALL:
+            c = Call(self.app, ADMIN, "/api/reports/" + k, {}, None, self.clock)
+            self.assertIn("sections", lookroutes._reports(c, "/" + k), k)
+        self.assertIs(lookroutes._reports(c, "/virt-nothing"), lookroutes.MISSING)
+
+    def test_they_are_sent_by_schedule(self):
+        m = self.app.mailing
+        offered = {k["id"]: k for k in m.view(self.clock)["kinds"]}
+        self.assertEqual([k for k in ALL if k not in offered], [])
+        for k in ALL:
+            m.save({"kind": k, "every": offered[k]["every"][0], "at": "07:00", "forms": ["html", "csv"] if offered[k]["csv"] else ["html"], "to": "", "site": None, "on": True}, self.clock)
+        for x in m.rows():
+            m.now(x["id"], self.clock)
+        sent = self.m.store.all("SELECT title, body FROM message WHERE kind = 'report'")
+        self.assertEqual(len(sent), len(ALL))
+        self.assertNotIn(SECRET, json.dumps(sent))
 
     def test_what_they_find(self):
         self.assertIn("without any backup", self.make("virt-backup")[1])

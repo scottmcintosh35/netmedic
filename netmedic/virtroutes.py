@@ -48,7 +48,7 @@ def _get(c, view, f, what, key):
         return dict(view.overview(f), choices=view.choices())
     if key and key.isdigit():
         n = int(key)
-        make = {"clusters": view.one_cluster, "nodes": view.one_node, "guests": view.one_guest, "part": view.where, "impact": lambda k: {"impact": view.impact(view.part(k)), "name": view.part(k)["name"]}}.get(what)
+        make = {"clusters": view.one_cluster, "nodes": view.one_node, "guests": view.one_guest, "part": view.where}.get(what)
         return make(n) if make else MISSING
     if key == "export" and what in ("guests", "protection"):
         if what == "guests":

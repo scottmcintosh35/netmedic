@@ -3,6 +3,7 @@ import {api, button, can, choose, confirmButton, duration, empty, errorLine, h, 
 import {testButton} from "/about.js";
 import {explain} from "/help.js";
 import {icon} from "/icons.js";
+import {eventRows, guestLink, kindName, mark} from "/virtparts.js";
 
 const BAD = {critical: "problem", high: "problem", medium: "attention", low: "info"}, NAMES = {critical: "Critical", high: "High", medium: "Medium", low: "Low"};
 export const severityBadge = s => h("span", {class: "badge " + (BAD[s] || "")}, icon(s === "low" ? "info" : BAD[s] || "info", 16), NAMES[s] || s);
@@ -37,6 +38,19 @@ function below(d, x) {
     h("dl", {class: "kv"}, [["Recovery", failed.length > 1 ? [`${back} of ${failed.length} that failed in a test of the monitoring work again`] : []], ["Services for people", x.services], ["Locations", x.places], ["Departments", x.departments]].filter(r => r[1].length).map(([k, v]) => [h("dt", null, k), h("dd", null, v.join(", "))])),
     x.tree ? h("details", {open: true}, h("summary", null, "As a tree"), tree(x.tree)) : null,
     x.affected.length ? h("details", null, h("summary", null, "As a table"), table(["Name", "Kind", "Location", "Department", "State", "Actions"], x.affected.map(a => [linked(a), a.kind_text, a.location || "–", a.department || "–", h("span", {class: "row nowrap"}, statusIcon(STATE[a.state][0], 18), STATE[a.state][1]), a.id.startsWith("device:") ? h("span", {class: "row"}, linkButton("Investigate", "search", "#/devices/" + a.id.slice(7), {class: "button small", "aria-label": "Investigate " + a.name}), live() && linkButton("Terminal", "tools", "#/terminal/" + a.id.slice(7), {class: "button small", "aria-label": "Terminal for " + a.name})) : ""]), {label: "What depends on it"})) : null);
+}
+
+/** What it means for clusters: every guest with its own state, storage, backups, and what else was reported. */
+function machines(d, v) {
+  const n = v.count, parts = [[n.down, "still down", "problem"], [n.unknown, "not known", "untested"], [n.recovered, "started elsewhere by High Availability", "healthy"], [n.moved, "moved to another node", "healthy"], [n.back, d.end ? "ran again" : "run again", "healthy"], [n.off, "stopped on purpose", "untested"], [n.untouched, "went on running", "healthy"]].filter(p => p[0]);
+  const said = (title, rows) => rows.length ? h("div", null, h("h3", null, title), h("ul", {class: "plainlist"}, rows.map(r => h("li", {class: "row nowrap start"}, statusIcon(r.status, 18), h("span", null, r.link ? h("a", {href: r.link}, r.text) : r.text))))) : null;
+  return h("section", {class: "panel", id: "outage-virtual"}, h("h2", null, "Virtual machines and containers"),
+    v.nodes.some(x => x.maintenance) && h("p", {class: "notebox"}, "The node is in maintenance: this was planned."),
+    v.total ? h("p", null, `${plural(v.vms, "virtual machine")} and ${plural(v.lxcs, "container")} belong to this incident.`) : h("p", null, "No guest belongs to this incident."),
+    parts.length ? h("div", {class: "row"}, parts.map(([k, text, status]) => mark(status, `${k} ${text}`))) : null,
+    v.total ? h("details", {open: v.total <= 12 || n.down > 0}, h("summary", null, "Each of them"), table(["Guest", "Kind", "State", "Node", "Down for"], v.guests.map(g => [guestLink(g), kindName(g.type), h("span", {class: "row nowrap"}, statusIcon(g.status, 18), g.text), g.before && g.before !== g.node ? `${g.node}, before: ${g.before}` : g.node || "–", g.since ? duration((g.end || d.now) - g.since) : "–"]), {label: "Guests of this incident"}), v.total > v.guests.length ? h("p", {class: "dim"}, `The first ${v.guests.length} of ${v.total}.`) : null) : null,
+    said("Storage", v.storage), said("Backups", v.backup), said("Warnings at about the same time", v.alerts.map(a => ({status: a.severity, text: a.title, link: a.link}))),
+    v.events.length ? h("details", null, h("summary", null, "What the cluster did"), eventRows(v.events, 30)) : null);
 }
 
 /** Who takes care of it, how bad it is, and what belongs together. */
@@ -76,14 +90,15 @@ function before(d, x) {
 
 /** The sections for the page of an incident. update(d) puts new values into them; what somebody is just filling in stays. */
 export function outageParts(send) {
-  const why = h("div"), what = h("div"), who = h("div"), how = h("div", {class: "stack"}), error = errorLine(); let known = {}, changes = null;
+  const why = h("div"), what = h("div"), guests = h("div"), who = h("div"), how = h("div", {class: "stack"}), error = errorLine(); let known = {}, changes = null;
   const put = (box, key, value, make) => { const now = JSON.stringify(value); if (known[key] === now || box.contains(document.activeElement) && box.querySelector("select:focus, input:focus")) return; known[key] = now; const open = [...box.querySelectorAll("details")].map(e => e.open); redraw(box, make()); [...box.querySelectorAll("details")].forEach((e, i) => { if (i in open && open.length === box.querySelectorAll("details").length) e.open = open[i]; }); };
   return {
-    parts: [why, who, what, how],
+    parts: [why, who, guests, what, how],
     update(d) {
       const x = d.outage; if (!x) return;
       put(why, "why", [x.root, x.confirmed, x.confidence, x.reasons, x.steps], () => [cause({...x, id: d.id}, error), error]);
       put(what, "what", [x.affected, x.tree, x.total, d.affected.map(p => p.end)], () => x.root_name && (x.total || x.tree) ? below(d, x) : null);
+      put(guests, "guests", x.virtual, () => x.virtual ? machines(d, x.virtual) : null);
       put(who, "who", [x.assignee, x.severity, x.severity_by, x.people, x.open, x.down, d.state, d.affected.map(p => p.key)], () => d.planned ? null : work(d, x, send));
       if (!changes && can("technical details")) changes = before(d, x);
       put(how, "how", x.course, () => [course(x), changes]);

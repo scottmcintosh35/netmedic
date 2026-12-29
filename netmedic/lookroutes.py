@@ -185,7 +185,7 @@ def _device(c, rest):
 
 def _reports(c, rest):
     """The kinds of reports and what can be chosen for them, or one report: for the page, or as a file."""
-    m = re.match(r"^/([a-z]{3,20})$", rest)
+    m = re.match(r"^/([a-z][a-z-]{2,19})$", rest)
     if c.method != "GET" or rest and not m:
         return MISSING
     c.store()

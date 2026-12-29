@@ -1,8 +1,7 @@
 """Widgets about clusters, nodes, guests, Ceph and backups. They read what the pages under "Virtualization" read, and ask no cluster themselves."""
 from . import protect, virtplan
 from .monitoring import PERIODS
-from .reportvirt import size
-from .virtview import View
+from .virtview import View, size
 from .widgets import RANK, off, widget, worst
 from .widgetsnet import MINUTE_TEXT
 
@@ -42,7 +41,7 @@ def clusters(r, f, o):
     if no:
         return no
     tiles = [{"name": c["name"], "status": c["status"], "words": c["state"], "text": c["place"], "link": "#/virtual/clusters/%d" % c["id"], "old": c["stale"], "asof": d.state(c["service"])["worked"],
-              "facts": [["Nodes online", "%s of %s" % (c["online"], c["nodes"])], ["Guests running", "%s of %s" % (c["running"] or 0, (c["running"] or 0) + (c["stopped"] or 0))], ["Processor", {"v": c["cpu"], "unit": "%"}], ["Memory", {"v": c["memory"], "unit": "%"}], ["Storage", {"v": c["storage"], "unit": "%"}]]}
+              "facts": [["Nodes online", "%s of %s" % (c["online"], c["nodes"])], ["Guests running", "%s of %s" % (c["running"] or 0, (c["vms"] or 0) + (c["lxcs"] or 0))], ["Processor", {"v": c["cpu"], "unit": "%"}], ["Memory", {"v": c["memory"], "unit": "%"}], ["Storage", {"v": c["storage"], "unit": "%"}]]}
              for c in d.overview(only)["clusters"]]
     return dict({"shape": "tiles", "tiles": sorted(tiles, key=lambda t: (RANK.get(t["status"], 2), t["name"].lower())), "empty": "Nothing was read from a cluster yet.", "link": "#/virtual"}, **aged(d, only))
 

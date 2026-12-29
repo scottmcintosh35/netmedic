@@ -429,6 +429,15 @@ def _watching():
     return settings.current()["monitor"]
 
 
+def size(n):
+    if n is None:
+        return "-"
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if abs(n) < 1024 or unit == "TiB":
+            return "%d B" % n if unit == "B" else "%.1f %s" % (n / 1.0, unit)
+        n = n / 1024.0
+
+
 def pct(a, b):
     return round(100.0 * a / b, 1) if a is not None and b else None
 

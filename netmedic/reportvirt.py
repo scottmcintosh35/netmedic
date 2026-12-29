@@ -10,6 +10,7 @@ from .reporting import Span, kind
 from .reportnet import coverage, numbers, times
 from .summaries import percent
 from .uptime import join, length
+from .virtview import size
 
 NEED = "devices"
 NOW = dict(asks=(), need=NEED, here=True)                          # reports about the present state
@@ -18,15 +19,6 @@ VIRTUAL = ("vcluster", "vnode", "vguest", "vstore", "vceph", "vbackup")
 yes = lambda v: "-" if v is None else "Yes" if v else "No"          # noqa: E731
 share = lambda v: "-" if v is None else "%g%%" % round(v, 1)          # noqa: E731
 when = lambda t: reports.when(t) if t else "-"          # noqa: E731
-
-
-def size(n):
-    if n is None:
-        return "-"
-    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
-        if abs(n) < 1024 or unit == "TiB":
-            return "%d B" % n if unit == "B" else "%.1f %s" % (n / 1.0, unit)
-        n = n / 1024.0
 
 
 def usable(app, who):
