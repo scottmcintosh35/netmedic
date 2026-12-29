@@ -9,7 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from netmedic import depends, incidents, localtime, outages, settings, web  # noqa: E402
+from netmedic import depends, incidents, localtime, outagebook, outages, settings, topology, web  # noqa: E402
 from netmedic.core import UserError  # noqa: E402
 from netmedic.permissions import Names, person  # noqa: E402
 from test_monitor import BAD, GOOD, START, Base  # noqa: E402
@@ -273,6 +273,119 @@ class Escalation(Net):
         self.run_for(5)
         self.run_for(40, ("pc1",))
         self.assertEqual(self.m.store.all("SELECT * FROM message WHERE kind = 'escalation'"), [])
+
+
+class Book(Net):
+    """What people do about an outage, and how it is shown."""
+
+    def setUp(self):
+        super().setUp()
+        self.run_for(5)
+        self.answer.update({n: False for n in ("a", "pc5")})
+        self.run_for(6, ("pc1", "pc2", "pc3", "pc4"))
+        self.down = ("pc1", "pc2", "pc3", "pc4")
+        self.names, self.cid = Names({0: "Here"}), self.cases()[0]["id"]
+
+    def act(self, cid=None, who=ADA, **body):
+        outagebook.act(self.app, cid or self.cid, who, body, self.clock)
+
+    def one(self, cid=None, who=ADA):
+        return json.loads(json.dumps(outagebook.detail(self.app, who, incidents.load(self.m.store, cid or self.cid, self.names, who is ADA, self.clock), self.clock)))
+
+    def list(self, **f):
+        return outagebook.overview(self.app, ADA, self.names, f, 0, self.clock)
+
+    def test_the_page_of_one(self):
+        d = self.one()
+        x = d["outage"]
+        self.assertEqual((d["title"], x["root_name"], x["confirmed"], x["total"], x["places"], x["departments"], x["severity"]), ("a does not answer", "a", True, 5, ["Hall"], ["Sales"], "high"))
+        self.assertEqual([u["name"] for u in x["tree"]["up"]], ["fw", "core"])
+        self.assertEqual((x["tree"]["down"]["state"], [(k["name"], k["state"]) for k in x["tree"]["down"]["children"]]), ("cause", [("pc%d" % n, "silent" if n < 5 else "expected") for n in (1, 2, 3, 4, 5)]))
+        self.assertEqual(x["course"][0]["kind"], "began")
+        self.assertEqual([e["time"] for e in x["course"]], sorted(e["time"] for e in x["course"]))
+        self.assertTrue(x["reasons"] and x["steps"])
+
+    def test_who_may_only_read_sees_the_plain_facts(self):
+        self.assertNotIn("outage", self.one(who=SAM))
+
+    def test_a_person_takes_it(self):
+        self.assertRaises(UserError, self.act, assign="nobody we know")
+        self.act(assign="ada")
+        self.act(severity="critical")
+        self.act(acknowledge=True)
+        self.act(note="The cable is loose")
+        self.run_for(2, self.down)
+        x = self.one()["outage"]
+        self.assertEqual((x["assignee"], x["severity"], x["severity_by"]), ("ada", "critical", "ada"), "what somebody has decided stays")
+        self.assertEqual([e["kind"] for e in x["course"] if e["who"] == "ada"], ["assigned", "severity", "acknowledged", "note"])
+        self.act(assign=None)
+        self.assertIsNone(self.one()["outage"]["assignee"])
+        for bad in ({"severity": "huge"}, {"assign": "ada", "severity": "low"}, {"x": 1}, {"reopen": True}, {"apart": []}, {"apart": ["device:99"]}, {"into": self.cid}, {"into": 999}, {"into": True}):
+            self.assertRaises(UserError, self.act, **bad)
+
+    def test_solved_and_opened_again(self):
+        self.answer.clear()
+        self.run_for(5)
+        self.act(resolution="New power supply")
+        self.assertEqual(self.one()["state"], "resolved")
+        self.act(reopen=True)
+        d = self.one()
+        self.assertEqual((d["state"], d["resolution"]), ("recovered", None))
+        self.assertIn("New power supply", d["note_list"][-1]["text"])
+        self.assertIn("reopened", [e["kind"] for e in d["outage"]["course"]])
+        self.assertIn("recovered", [e["kind"] for e in d["outage"]["course"]])
+
+    def test_taken_apart_and_put_together_by_hand(self):
+        self.act(apart=[self.key("pc4")])
+        self.run_for(5, self.down)
+        cases = self.cases()
+        self.assertEqual(len(cases), 2, "nothing puts it back by itself")
+        other = next(c["id"] for c in cases if c["cid"] != self.cid)
+        self.assertEqual([p["name"] for p in self.one(other)["affected"]], ["pc4"])
+        self.assertIn({"id": other, "title": self.one(other)["title"]}, self.one()["outage"]["open"])
+        self.act(other, into=self.cid)
+        self.run_for(5, self.down)
+        self.assertEqual([c["cid"] for c in self.cases()], [self.cid])
+        self.assertIn("by hand by ada", " ".join(t for _, t in self.events(self.cid)))
+
+    def test_the_overview(self):
+        d = self.list()
+        self.assertEqual((d["total"], d["sum"]["active"], d["sum"]["affected"], d["sum"]["places"], d["locations"], d["departments"]), (1, 1, 5, 1, ["Hall"], ["Sales"]))
+        r, = d["rows"]
+        self.assertEqual((r["title"], r["cause"], r["confirmed"], r["severity"], r["places"]), ("a does not answer", "a", True, "high", ["Hall"]))
+        found = lambda **f: self.list(**f)["total"]
+        self.assertEqual([found(q="pc2"), found(q="nothing"), found(location="Hall"), found(location="Cellar"), found(department="Sales"), found(severity="high"), found(severity="low"), found(assignee="-"), found(assignee="ada"), found(category="switch"), found(category="phone"), found(view="recent")], [1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 0])
+        self.assertEqual((found(q="#%d" % self.cid), found(q="%"), found(start=int(self.clock) - 9), found(end=1)), (1, 0, 1, 0))
+        for k in outagebook.SORTS:
+            self.assertEqual((found(sort=k), found(sort="-" + k)), (1, 1))
+        for bad in ({"sort": "1; DROP"}, {"view": "x"}, {"severity": "x"}):
+            self.assertRaises(UserError, self.list, **bad)
+        self.answer.clear()
+        self.run_for(5)
+        d = self.list(view="recent")
+        self.assertEqual((d["total"], d["sum"]["active"], d["sum"]["recent"]), (1, 0, 1))
+        self.assertGreater(d["sum"]["recover"], 60)
+        self.assertGreater(d["sum"]["detect"], 0)
+
+    def test_the_report_and_the_file(self):
+        paper = outagebook.report(self.one(), self.app, self.clock)
+        self.assertEqual([p["title"] for p in paper], ["Confirmed cause", "Reasons", "What depends on it", "Course"])
+        _, rows = outagebook.rows(self.app, self.names, {}, self.clock)
+        self.assertIn("a does not answer", outagebook.export(rows, self.clock))
+
+    def test_what_changed_before(self):
+        self.app.trail.add(self.clock - 1200, "firmware", "Firmware", "1", "2", "snmp", self.d["a"])
+        self.app.trail.add(self.clock - 1200, "place", "Location", "x", "y", "list", self.d["b1"])
+        d = outagebook.changes(self.app, self.cid, 3600, self.clock)
+        self.assertEqual([(r["part"], r["relation"]) for r in d["rows"]], [("Firmware", "The suspected cause itself"), ("Location", "Somewhere else")])
+        self.assertEqual(outagebook.changes(self.app, self.cid, 60, self.clock)["total"], 0)
+        self.assertEqual([e["text"] for e in self.one()["outage"]["course"] if e["kind"] == "change"], ["a: Firmware: 2, before: 1 (SNMP)"])
+
+    def test_the_map_knows_what_is_lost(self):
+        suspect, lost, _ = outagebook.touched(self.app, {"id": self.cid})
+        self.assertEqual((suspect, len(lost)), (self.key("a"), 6))
+        c, = topology.build(self.app, person("ada", "administrator"), self.clock)["incidents"]
+        self.assertEqual((c["suspect"], c["title"], self.key("pc5") in c["nodes"]), (self.key("a"), "a does not answer", True))
 
 
 if __name__ == "__main__":

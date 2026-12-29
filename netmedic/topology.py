@@ -275,14 +275,19 @@ def _way_out(r, rows, nodes, found):
 def _incidents(r, names):
     """The open incidents and which parts of the map they touch."""
     out = []
+    from . import outagebook                               # it needs the map itself
     for c in r.cases()[:100]:
+        suspect, title = None, plain("down", c["part"], c["name"])[0]
         if c["site"]:
             touched = {"site:%d" % c["site"]}
         else:
             keys = unify.keys_of(r.store, c)
             touched = {"device:%d" % d for ids in unify.devices_of(r.links, keys).values() for d in ids}
+            suspect, lost, o = outagebook.touched(r.app, c)
+            title = outagebook.titles(c, o)[0]
+            touched |= lost
             touched |= {k if k != "dns" else "" for k in keys if k in ("internet", "gateway")} | {k for k in keys if k.startswith("site:")}
-        out.append({"id": c["id"], "title": plain("down", c["part"], c["name"])[0], "start": c["start"], "nodes": sorted(t for t in touched if t in names)})
+        out.append({"id": c["id"], "title": title, "suspect": suspect if suspect in names else None, "start": c["start"], "nodes": sorted(t for t in touched if t in names)})
     return out
 
 

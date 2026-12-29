@@ -8,7 +8,7 @@ import re
 import time
 from urllib.parse import unquote
 
-from . import backup, bell, daybook, devices, early, incidents, inventory, journal, linkroutes, lookroutes, notices, permissions, profile, settings, sites, system, totp, wizard
+from . import backup, bell, daybook, depends, devices, early, incidents, inventory, journal, linkroutes, lookroutes, notices, outagebook, permissions, profile, settings, sites, system, totp, trail, wizard
 from .access import NUMBERS, SECOND
 from .core import UserError
 from .permissions import Names, allowed
@@ -59,14 +59,16 @@ def _incidents(c, rest):
         return MISSING
     cid = int(m.group(1))
     if c.method == "GET" and not m.group(2):
-        d = incidents.load(store, cid, names, c.technical, c.now)
+        d = outagebook.detail(c.app, c.who, incidents.load(store, cid, names, c.technical, c.now), c.now)
         if c.get("format") in ("", "json") and not c.get("download"):
             return d
-        return c.handler.send_report(incidents.report(d, c.technical), c.get("format", "json"), c.get("download") == "1")
+        paper = incidents.report(d, c.technical)
+        paper["sections"][2:2] = outagebook.report(d, c.app, c.now)
+        return c.handler.send_report(paper, c.get("format", "json"), c.get("download") == "1")
     c.need("incidents")
     incidents.visible(store, cid, names)
     if c.method == "POST" and not m.group(2):
-        incidents.change(store, cid, c.who["name"], c.body())
+        outagebook.act(c.app, cid, c.who, c.body(), c.now)
     elif c.method == "DELETE" and m.group(2):
         note = store.one("SELECT author FROM case_note WHERE id = ?", int(m.group(2)))
         if note and note["author"] != c.who["name"]:
@@ -74,7 +76,79 @@ def _incidents(c, rest):
         incidents.delete_note(store, cid, int(m.group(2)))
     else:
         return MISSING
-    return incidents.load(store, cid, names, c.technical, time.time())
+    if not store.one("SELECT 1 AS x FROM cases WHERE id = ?", cid):
+        return {"moved": True}                             # everything of it was put into another incident
+    return outagebook.detail(c.app, c.who, incidents.load(store, cid, names, c.technical, time.time()), time.time())
+
+
+def _outages(c, rest):
+    """The page Outages, and what was changed before an incident."""
+    c.need("incidents")
+    store, m = c.store(), re.match(r"^/(\d{1,12})/changes$", rest)
+    if c.method != "GET":
+        return MISSING
+    if m:
+        c.need("technical details")
+        incidents.visible(store, int(m.group(1)), c.names)
+        return dict(outagebook.changes(c.app, int(m.group(1)), c.number("minutes", 60, 1, 60 * 24 * 90) * 60, c.now), now=c.now)
+    f = {k: c.get(k) for k in ("q", "view", "location", "department", "category", "severity", "assignee", "sort")}
+    f.update(start=c.number("from"), end=c.number("to"))
+    if rest == "/export":
+        c.need("technical details")
+        _, found = outagebook.rows(c.app, c.names, f, c.now, 0, 5000)
+        return c.handler.send_file("outages.csv", "text/csv; charset=utf-8", outagebook.export(found, c.now).encode())
+    return outagebook.overview(c.app, c.who, c.names, f, c.number("page", 0, 0, 100000), c.now) if not rest else MISSING
+
+
+def _here(c, what):
+    """This is about the network of this installation, not for somebody who may only see others."""
+    c.need(what)
+    if not c.who.get("here", True):
+        raise c.handler.reply(403, {"error": "Your account may not do this."})
+
+
+def _trail(c, rest):
+    """The history of changes."""
+    _here(c, "devices")
+    store = c.store()
+    if c.method != "GET":
+        return MISSING
+    f = {k: c.get(k) for k in ("q", "kind", "basis", "source", "severity", "location", "department", "sort")}
+    f.update(start=c.number("from"), end=c.number("to"), device=c.number("device"))
+    if not rest:
+        return dict(trail.search(store, f, c.now, c.number("page", 0, 0, 1000000)), choices=trail.choices(store))
+    if rest == "/export":
+        kind = c.get("format", "csv")
+        if kind not in ("csv", "json"):
+            raise UserError("bad request")
+        found = trail.search(store, f, c.now, 0, 20000)["rows"]
+        return c.handler.send_file("changes." + kind, {"csv": "text/csv; charset=utf-8", "json": "application/json"}[kind], trail.export(found, kind).encode())
+    return MISSING
+
+
+def _dependencies(c, rest):
+    """What depends on what."""
+    _here(c, "devices")
+    c.store()
+    if not c.app.look.usable():
+        raise UserError(c.app.look.problem or "this cannot be shown at the moment")
+    m = re.match(r"^/(\d{1,12})$", rest)
+    if c.method == "GET":
+        if not rest:
+            return dict(depends.listing(c.app, c.get("q")[:200], c.number("page", 0, 0, 100000), by_hand=c.get("hand") == "1"), now=c.now, may=allowed(c.who, "map"))
+        return dict(depends.look(c.app, rest[1:]), now=c.now, may=allowed(c.who, "map"))
+    c.need("map")
+    if c.method == "POST" and rest == "/refresh":
+        c.body()
+        c.app.look.shelf.clear()
+        c.app.depends.renew(c.now)
+    elif c.method == "POST" and (not rest or m):
+        depends.save(c.app, c.who, c.body(), c.now, int(m.group(1)) if m else None)
+    elif c.method == "DELETE" and m:
+        depends.remove(c.app, int(m.group(1)), c.now)
+    else:
+        return MISSING
+    return {"ok": True}
 
 
 def _notices(c, rest):
@@ -434,7 +508,7 @@ def _setup(c, rest):
     return c.app.wizard.view()
 
 
-ROUTES = {"incidents": _incidents, "notices": _notices, "warnings": _warnings, "devices": _devices, "calendar": _calendar, "sites": _sites, "backup": _backup, "system": _system, "setup": _setup, "access": _access, "me": _me}
+ROUTES = {"incidents": _incidents, "outages": _outages, "trail": _trail, "dependencies": _dependencies, "notices": _notices, "warnings": _warnings, "devices": _devices, "calendar": _calendar, "sites": _sites, "backup": _backup, "system": _system, "setup": _setup, "access": _access, "me": _me}
 ROUTES.update(linkroutes.ROUTES)
 ROUTES.update(lookroutes.ROUTES)
 
