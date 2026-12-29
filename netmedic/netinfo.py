@@ -39,7 +39,7 @@ def state(d, status, s, conflict):
     if status == "offline":
         return "offline"
     reach = d["address"] or d["ip"]
-    if reach and not s["monitor"]:
+    if reach and not s["monitor"] and status != "located":
         return "disabled"
     if status == "never" and d["checked"]:
         return "unreachable"
@@ -84,7 +84,8 @@ def build(app, r, shown, now, line_to):
                 known.add(x["ip"])
                 second.append({"ip": x["ip"], "interface": x.get("interface", ""), "mac": x.get("mac", ""), "vlan": _vlans(x.get("vlans")), "subnet": addresses.subnet(x["ip"], x.get("mask")), "source": SOURCES[source]})
     fact = book.facts.get(key, {}).get("mac") if book else None
-    mac_source = "glpi" if fact and fact["value"] == d["mac"] and fact["source"] == "glpi" and not seen else "scan" if d["mac"] and seen else "hand" if d["mac"] else ""
+    theirs = {n["mac"] for n in a["nics"]} if a and not seen else set()
+    mac_source = "glpi" if d["mac"] in theirs or fact and fact["value"] == d["mac"] and fact["source"] == "glpi" and not seen else "scan" if d["mac"] and seen else "hand" if d["mac"] else ""
     mac = pick(s, "mac", dict({mac_source: d["mac"]} if d["mac"] else {}, **{k: v for k, v in dict({x: others[x]["macs"][0] for x in others if others[x].get("macs")}, **({"glpi": row["glpi_mac"]} if row and row["glpi_mac"] else {})).items() if k != mac_source}))
 
     # its names
@@ -131,7 +132,7 @@ def build(app, r, shown, now, line_to):
     return {"ip": ip, "ip_source": SOURCES.get(ip_source, ""), "observed": observed, "configured": [x["ip"] for x in some], "second": second[:40], "mac": mac[0], "mac_source": SOURCES.get(mac[1], ""), "mac_others": mac[2], "host": host[0], "host_source": SOURCES.get(host[1], ""), "host_others": host[2], "fqdn": fqdn,
             "interface": best["interface"] if best else "", "vlan": vlan[0], "vlan_source": SOURCES.get(vlan[1], ""), "vlan_others": vlan[2], "subnet": addresses.subnet(ip, best["mask"]) if best else "", "gateway": best["gateway"] if best else "",
             "switch": switch[0], "switch_id": switch_id, "port": port_at.get(switch[1], ""), "switch_source": SOURCES.get(switch[1], ""), "switch_others": [["%s" % x, "%s, %s" % (v, port_at.get(k, ""))] for k in says for x, v in switch[2] if SOURCES[k] == x],
-            "synced": info.get("worked") if info and a else None, "sync_problem": info.get("problem") if info and a else "", "discovered": d["last"], "checked": d["checked"], "state": st, "state_text": STATES[st], "conflict": conflict, "advice": row["text"] if row and row["state"] in ("repair", "review") else "", "repair": bool(row and row["state"] in ("repair", "review")),
+            "synced": (info.get("worked") if info else g.state().get("worked")) if a else None, "sync_problem": info.get("problem") if info and a else "", "discovered": d["last"], "checked": d["checked"], "state": st, "state_text": STATES[st], "conflict": conflict, "advice": row["text"] if row and row["state"] in ("repair", "review") else "", "repair": bool(row and row["state"] in ("repair", "review")),
             "badges": badges, "url": url, "own_url": net["url"], "choose": choose[:40], "manual": bool(d["address"]), "glpi": bool(a), "now": now}
 
 

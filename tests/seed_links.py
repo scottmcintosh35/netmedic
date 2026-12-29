@@ -219,8 +219,8 @@ def main():
                 d.wait = int(words[1]) or None
             elif words[0] == "glpi":                       # the access of an hour is over
                 g.expire()
-            elif words[0] == "asset":                      # GLPI has a new one: the kind, the name, the serial number
-                g.asset(words[1], words[2], maker="Example Networks", serial=words[3], location="Warehouse", type="Switch" if words[1] == "NetworkEquipment" else "Laptop")
+            elif words[0] == "asset":                      # GLPI has a new one: the kind, the name, the serial number, and the addresses at its port
+                g.asset(words[1], words[2], maker="Example Networks", serial=words[3], location="Warehouse", type={"NetworkEquipment": "Switch", "Computer": "Laptop"}.get(words[1], ""), nics=[("LAN", words[5], [words[4]])] if len(words) > 5 else [])
             elif words[0] == "over":                       # every problem in Zabbix is over
                 for k in [k for k, e in z.events.items() if e.get("r_eventid") == "0"]:
                     z.recover(k)

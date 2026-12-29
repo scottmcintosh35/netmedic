@@ -9,6 +9,7 @@
 .aboutrows th { font-weight: 400; color: var(--dim); width: 34%; }
 .aboutrows td:last-child { padding-right: 0; }
 .aboutrows tr:last-child > * { border-bottom: 0; }
+.mac { white-space: nowrap; }
 .perfs { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
 .perf { display: flex; flex-direction: column; gap: 10px; }
 .perf .chart.fit { height: 190px; }

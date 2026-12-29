@@ -1,6 +1,7 @@
 // The pages of the connections in a real browser: ports, Zabbix, NetBox, GLPI, Zoho Desk and traps, against simulated ones.
 // Started by   node tests/browser.mjs --links [WORD]
-export const PAGES = ["glpi", "glpi?kind=possible", "glpi?kind=missing", "glpi?kind=conflict", "glpi?kind=absent", "glpi?kind=unseen", "glpi?kind=synced", "glpi/history", "glpi/import", "glpi/import?do=ask", "glpi/pair?bothsides", "glpi/pair?onlyasset", "settings/connections?show=glpi", "devices?show=new", "", "zabbix", "zabbix?state=past", "zabbix/problem", "netbox", "netbox/difference", "netbox/inventory", "traps", "tickets", "tickets?state=all", "tickets/1", "tickets/new?kind=case&ref=5", "devices", "devices/1", ...["performance", "ports", "ports?port=busy", "connections", "incidents", "diagnostics", "monitoring", "tickets", "inventory", "maintenance?plan=1", "notes", "history"].map(x => "devices/1/" + x), "devices/ups/ports", "devices/storage/ports", "devices/7", "devices/7/ports", "incidents/4", "incidents/1", "warnings", "settings/connections", ...["zabbix", "netbox", "desk", "snmp", "traps"].map(x => "settings/connections?show=" + x), "settings/system", "settings/backup"];
+import repair from "./browser_repair.mjs";
+export const PAGES = ["glpi", "glpi?kind=possible", "glpi?kind=missing", "glpi?kind=conflict", "glpi?kind=absent", "glpi?kind=unseen", "glpi?kind=synced", "glpi/history", "glpi/import", "glpi/import?do=ask", "glpi/repair", "glpi/repair?state=review", "glpi/networks", "changes/addresses?q=192", "devices/1/addresses", "glpi/pair?bothsides", "glpi/pair?onlyasset", "settings/connections?show=glpi", "devices?show=new", "", "zabbix", "zabbix?state=past", "zabbix/problem", "netbox", "netbox/difference", "netbox/inventory", "traps", "tickets", "tickets?state=all", "tickets/1", "tickets/new?kind=case&ref=5", "devices", "devices/1", ...["performance", "ports", "ports?port=busy", "connections", "incidents", "diagnostics", "monitoring", "tickets", "inventory", "maintenance?plan=1", "notes", "history"].map(x => "devices/1/" + x), "devices/ups/ports", "devices/storage/ports", "devices/7", "devices/7/ports", "incidents/4", "incidents/1", "warnings", "settings/connections", ...["zabbix", "netbox", "desk", "snmp", "traps"].map(x => "settings/connections?show=" + x), "settings/system", "settings/backup"];
 const SECRETS = /test-refresh|sign-in-secret|encrypt-secret|test-community|user-token-for-tests|client-secret-for-tests/;
 
 export default ({open, post, must, has, sleep, sim}) => {
@@ -13,6 +14,7 @@ export default ({open, post, must, has, sleep, sim}) => {
   const port = async (p, n) => { await p.js(`$$("#main .port[data-port]")[${n}].scrollIntoView({block: "center"})`); const {id} = await face(p, n); await p.click(`.port[data-port="${id}"]`); await p.until('$("#port h2")', "the details of the port"); return id; };
 
   return {
+    ...repair({open, post, must, has, sleep, sim, get, settings, device}),
     async "connections: the list, a test, and what a wrong token says"() {
       const p = await open(); await p.go("settings/connections"); await p.until('$$("#main .panel, #main .card").length >= 5', "the list");
       has(await p.text(), "Zabbix", "NetBox", "GLPI", "Zoho Desk", "SNMP traps", "3 devices are read", "Everything here is optional");

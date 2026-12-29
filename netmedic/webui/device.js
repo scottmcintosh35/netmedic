@@ -4,6 +4,7 @@ import {aboutDevice, testButton} from "/about.js";
 import {launch} from "/advanced.js";
 import {dropdown} from "/boards.js";
 import {timeline} from "/charts.js";
+import {addressTab, networkPanel} from "/devicenet.js";
 import {badge, form, PIC, place, planText} from "/devices.js";
 import {titled} from "/frame.js";
 import {icon} from "/icons.js";
@@ -12,7 +13,7 @@ import {portsPage} from "/ports.js";
 import {ticketBox, ticketLink, tickets} from "/tickets.js";
 import {amount, content, foot} from "/widgets.js";
 
-const TABS = [["", "Overview"], ["performance", "Performance"], ["ports", "Interfaces"], ["connections", "Connections"], ["incidents", "Incidents"], ["diagnostics", "Diagnostics"], ["monitoring", "Monitoring"], ["tickets", "Tickets"], ["inventory", "Inventory"], ["maintenance", "Maintenance"], ["notes", "Notes"], ["history", "History"]];
+const TABS = [["", "Overview"], ["performance", "Performance"], ["ports", "Interfaces"], ["connections", "Connections"], ["incidents", "Incidents"], ["diagnostics", "Diagnostics"], ["monitoring", "Monitoring"], ["tickets", "Tickets"], ["inventory", "Inventory"], ["maintenance", "Maintenance"], ["notes", "Notes"], ["history", "History"], ["addresses", "Addresses"]];
 const ADDED = {manual: " by hand", csv: " from a CSV file", found: " by a scan", zabbix: " from Zabbix", netbox: " from NetBox", glpi: " from GLPI"};
 const outside = (href, text) => h("a", {class: "button", href, target: "_blank", rel: "noopener noreferrer"}, icon("arrow", 18), h("span", null, text));
 const panel = (title, ...inside) => h("section", {class: "panel"}, title && h("h2", null, title), ...inside);
@@ -44,12 +45,12 @@ export async function devicePage(main, id, query, part = "") {
       h("div", {class: "row"}, badge(x), going && h("span", {class: "badge maintenance"}, statusIcon("maintenance", 16), "Maintenance"), d.counts.incidents ? h("a", {class: "badge problem", href: `#/devices/${id}/incidents`}, statusIcon("problem", 16), plural(d.counts.incidents, "open incident")) : null, x.important && h("span", {class: "badge running"}, "Important"))),
       d.badges.length ? h("div", {id: "about-marks"}, marks(d.badges)) : null,
       h("div", {class: "row quick" + (whole ? " whole" : ""), role: "group", "aria-label": "What you can do"}, live && linkButton("Terminal", "tools", "#/terminal/" + id),
-        quick("ping", "Ping", "pulse"), quick("trace", "Traceroute", "map"), target && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(x.ip || target) && outside("https://" + (x.ip || target), "Web interface"),
+        quick("ping", "Ping", "pulse"), quick("trace", "Traceroute", "map"), d.network.url && outside(d.network.url, "Web interface"),
         linkButton("Monitoring", "pulse", "#/devices/" + id + "/performance"),
         link("glpi") && outside(link("glpi").link, "GLPI"),
         target && d.may.test && testButton(target, x.name, failed, "Diagnostics", {class: "primary"}), d.may.ticket && ticketLink("device", id), ...rarer, all),
       h("label", {class: "tabchoice"}, h("span", null, "Show"), h("select", {id: "device-show", onchange: ev => { location.hash = `#/devices/${id}${ev.target.value ? "/" + ev.target.value : ""}`; }}, TABS.filter(t => t[0] !== "tickets" || tickets()).map(([key, text]) => h("option", {value: key, selected: key === here}, text)))),
-      h("nav", {class: "tabs devicetabs", "aria-label": x.name}, TABS.filter(t => t[0] !== "tickets" || tickets()).map(([key, text]) => { const n = {incidents: d.counts.incidents, tickets: d.counts.tickets, notes: d.counts.notes}[key]; return h("a", {href: `#/devices/${id}${key ? "/" + key : ""}`, "aria-current": key === here ? "page" : null}, text, n ? h("span", {class: "count"}, String(n)) : null); })));
+      h("nav", {class: "tabs devicetabs", "aria-label": x.name}, TABS.filter(t => t[0] === "tickets" ? tickets() : t[0] !== "addresses" || here === "addresses").map(([key, text]) => { const n = {incidents: d.counts.incidents, tickets: d.counts.tickets, notes: d.counts.notes}[key]; return h("a", {href: `#/devices/${id}${key ? "/" + key : ""}`, "aria-current": key === here ? "page" : null}, text, n ? h("span", {class: "count"}, String(n)) : null); })));
   }
   async function load() {
     const x = await api("/api/device/" + id);
@@ -67,11 +68,12 @@ export async function devicePage(main, id, query, part = "") {
 // --- the tabs: each returns {parts, draw(d) for new values of the head, stop} --------------------------------------------------------------------
 
 function overview({id, failed, load}) {
-  const facts = h("div"), now = h("div"), notes = h("div"), [others, stop] = aboutDevice(id, ["ports"]);
-  return {parts: [h("div", {class: "widgets"}, h("div", {class: "stack"}, now, others), h("div", {class: "stack"}, facts, notes))], stop, draw(d) {
+  const facts = h("div"), now = h("div"), notes = h("div"), net = networkPanel(id, load), [others, stop] = aboutDevice(id, ["ports"]);
+  return {parts: [h("div", {class: "widgets"}, h("div", {class: "stack"}, now, others), h("div", {class: "stack"}, facts, net.box, notes))], stop, draw(d) {
+    net.draw(d);
     const target_ = x => x.address || x.ip || x.mac, lookFor = x => button("Look for it now", "search", async ev => { const b = ev.currentTarget; b.disabled = true; try { say((await api(`/api/devices/${id}/look`, {body: {}, patience: 30000})).said || "Done"); await load(); } catch (e) { failed(e); b.disabled = false; } });
     const x = d.device, target = x.address || x.ip, next = d.windows.find(w => !w.now), going = d.windows.find(w => w.now);
-    redraw(facts, panel("About this device", h("table", {class: "aboutrows"}, h("thead", {class: "offscreen"}, h("tr", null, ["What", "Value", "Known from"].map(t => h("th", {scope: "col"}, t)))), h("tbody", null, [...d.rows, {label: "Address", value: target, mono: true}, {label: "Hardware address", value: x.mac, mono: true, source: x.vendor || ""}].map(r => h("tr", null, h("th", {scope: "row"}, r.label), h("td", {class: r.mono && r.value ? "mono" : null}, r.value || h("span", {class: "dim"}, "Not known")), h("td", {class: "dim small"}, r.source)))))));
+    redraw(facts, panel("About this device", h("table", {class: "aboutrows"}, h("thead", {class: "offscreen"}, h("tr", null, ["What", "Value", "Known from"].map(t => h("th", {scope: "col"}, t)))), h("tbody", null, [...d.rows, ...(x.vendor ? [{label: "Maker of the network card", value: x.vendor}] : [])].map(r => h("tr", null, h("th", {scope: "row"}, r.label), h("td", {class: r.mono && r.value ? "mono" : null}, r.value || h("span", {class: "dim"}, "Not known")), h("td", {class: "dim small"}, r.source)))))));
     redraw(now, panel("Now", h("p", {class: "row nowrap start"}, statusIcon(x.status_text === "Did not answer just now" ? "attention" : {online: "healthy", offline: "problem"}[x.status] || "untested", 22), h("span", null, h("b", null, x.status_text))), !x.last && target_(x) ? h("div", {class: "row"}, lookFor(x)) : null,
       kv([["Last successful check", d.checked ? h("span", {title: when(d.checked)}, ago(d.checked, d.now) + (d.checked_by ? `, ${d.checked_by}` : "")) : "Never"], ["Running for", d.up !== null ? h("span", null, duration(d.up), h("span", {class: "dim"}, d.up_from === "Monitoring" ? " (reachable without an interruption)" : " (says the device)")) : h("span", {class: "dim"}, "Not known")], ["Expected to be on", planText(x.schedule)], ["Maintenance", going ? `${going.name}, until ${when(going.end)}` : next ? `${next.name}, ${when(next.start)}` : "None is planned"],
         ["First seen", x.first ? when(x.first) : "Never"], ["Last seen", x.last ? `${when(x.last)} (${ago(x.last, d.now)})` : "Never"], ["Added", when(x.created) + (ADDED[x.source] || "")], ["Messages", x.important ? x.tell ? "Sent when it fails" : "Not sent" : "Only for important devices"]])));
@@ -133,7 +135,7 @@ const tests = ({id, d, failed}) => {
   const target = d.device.address || d.device.ip, [box, stop] = happened(id, "test", failed, "This device has not been tested yet."), tool = (name, text, pic, key = "target") => linkButton(text, pic, `#/run/${name}` + queryText({[key]: target}));
   return {parts: [panel("Test it", target ? [h("p", null, `The tests run on the NetMedic server ${state.me.host || ""}. They show how the device can be reached from there, not from the computer of the person who has a problem.`), h("div", {class: "row"}, d.may.test && testButton(target, d.device.name, failed, "Run diagnostics", {class: "primary"}), can("tools") && [tool("ping", "Ping", "gauge", "targets"), tool("trace", "Way to it", "map"), tool("port", "Open ports", "local")])] : h("p", {class: "dim"}, "It has no address, so it cannot be tested. Choose \"Change\" to enter one.")), panel("Tests so far", box)], stop};
 };
-const history = ({id, failed}) => { const choice = h("div", {class: "segments", role: "group", "aria-label": "What"}), [box, stop] = happened(id, "", failed, "Nothing has happened yet.", choice); return {parts: [choice, panel("History", box)], stop}; };
+const history = ({id, failed}) => { const choice = h("div", {class: "segments", role: "group", "aria-label": "What"}), [box, stop] = happened(id, "", failed, "Nothing has happened yet.", choice); return {parts: [choice, panel("History", box), h("div", {class: "row"}, linkButton("Address history", "local", `#/devices/${id}/addresses`))], stop}; };
 
 function monitoring({id, failed, change}) {
   const box = h("div"), [others, stop] = aboutDevice(id, ["monitoring", "traps"]);
@@ -190,4 +192,4 @@ function ports({id, query, body}) {
   state.leave = leave;
   return {stop};
 }
-const SHOW = {"": overview, performance, ports, connections, incidents, diagnostics: tests, monitoring, tickets: ticketsTab, inventory, maintenance, notes, history};
+const SHOW = {"": overview, performance, ports, connections, incidents, diagnostics: tests, monitoring, tickets: ticketsTab, inventory, maintenance, notes, history, addresses: addressTab};

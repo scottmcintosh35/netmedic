@@ -2,6 +2,7 @@
 import {ago, api, badge, button, can, confirmButton, errorLine, h, monitorTabs, say, state, statusIcon, table, when} from "/api.js";
 import {explain} from "/help.js";
 import {changeTabs, historyPart} from "/changelog.js";
+import {addressPart} from "/devicenet.js";
 import {icon} from "/icons.js";
 
 const SIGN = {problem: "problem", attention: "attention", info: "info"};
@@ -10,6 +11,10 @@ export async function changesPage(main, part, query) {
   if (part === "history" && can("devices")) {
     main.append(h("div", {class: "pagehead"}, h("h1", null, "What Changed?"), h("p", {class: "lead"}, "Each difference that NetMedic has seen, and each change that somebody has made here. Who has made an observed change is not known.")), monitorTabs("changes"), changeTabs("changes/history"));
     return historyPart(main, query);
+  }
+  if (part === "addresses" && can("devices")) {
+    main.append(h("div", {class: "pagehead"}, h("h1", null, "What Changed?"), h("p", {class: "lead"}, "Which device has or had an IP address, since when, and why it changed.")), monitorTabs("changes"), changeTabs("changes/addresses"));
+    return addressPart(main, query);
   }
   const error = errorLine(), result = h("div", {class: "stack"}), saved = h("div", {class: "stack"}), tech = can("baselines");
   main.append(h("div", {class: "pagehead"}, h("h1", null, "What Changed?"), h("p", {class: "lead"}, "NetMedic compares the network now with a known good baseline: a picture of the network that was saved while everything worked.")), monitorTabs("changes"), changeTabs("changes"), error, result, saved);

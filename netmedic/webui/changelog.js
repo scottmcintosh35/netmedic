@@ -4,7 +4,7 @@ import {icon} from "/icons.js";
 import {chosenFilters, dayField, kit} from "/tablekit.js";
 
 const KEYS = ["q", "kind", "basis", "source", "severity", "location", "department", "device", "from", "to", "sort", "page"], SIGN = {problem: "problem", attention: "attention", information: "info"};
-export const changeTabs = here => can("devices") ? h("nav", {class: "tabs second", "aria-label": "What Changed?"}, [["changes", "Compared with a good time"], ["changes/history", "History of changes"]].map(([p, t]) => h("a", {href: "#/" + p, "aria-current": p === here ? "page" : null}, t))) : "";
+export const changeTabs = here => can("devices") ? h("nav", {class: "tabs second", "aria-label": "What Changed?"}, [["changes", "Compared with a good time"], ["changes/history", "History of changes"], ["changes/addresses", "Addresses"]].map(([p, t]) => h("a", {href: "#/" + p, "aria-current": p === here ? "page" : null}, t))) : "";
 
 export async function historyPart(main, query) {
   const {f, keep} = chosenFilters("changes", KEYS, query), error = errorLine(), filters = h("div", {class: "filters", role: "search"}), above = h("div"), rows = h("div", {class: "stack"}, loading("Reading the history…"));

@@ -20,7 +20,7 @@ SURE = {"manual": 100, "import": 100, "mac": 98, "serial": 95, "name": 80}      
 AUTO, HIGH = 75, 90                                    # so sure must a repair be to happen by itself; what is called high confidence
 RECENT = 86400                                         # what was seen within this time is not replaced by what GLPI says
 PAGE, CHUNK, MOST, LISTED = 50, 400, 20000, 500
-FLAGS = ("missing_ip", "missing_mac", "conflict", "multiple", "duplicate")
+FLAGS = ("missing", "complete", "missing_ip", "missing_mac", "conflict", "multiple", "duplicate")
 SORTS = ("name", "category", "maker", "model", "location", "department", "now_ip", "glpi_ip", "now_mac", "glpi_mac", "confidence", "state")
 OUTCOMES = ("repaired", "skipped", "failed")
 UPSERT = "INSERT OR REPLACE INTO device_net (device, born, given, time, url) VALUES (?, ?, ?, ?, ifnull((SELECT url FROM device_net WHERE device = ? AND born = ?), ''))"
@@ -323,12 +323,16 @@ def plan(links, now):
     return g.planned[2]
 
 
+def _whole(r):
+    return bool(r["now_ip"] and r["now_mac"]) and not r["conflict"]
+
+
 def narrow(rows, f):
     """The rows that fit what somebody has chosen on the page."""
     q = (f.get("q") or "").strip().lower()[:200]
     if f.get("state") and f["state"] not in dict(STATES) or f.get("flag") and f["flag"] not in FLAGS or f.get("group") and f["group"] not in addresses.NAMES:
         raise UserError("bad request")
-    fits = lambda r: (not f.get("state") or r["state"] == f["state"]) and (not f.get("flag") or f["flag"] in r["flags"]) and (not f.get("group") or r["group"] == f["group"]) and (not f.get("location") or r["location"] == f["location"]) and (not f.get("high") or r["confidence"] >= HIGH) and \
+    fits = lambda r: (not f.get("state") or r["state"] == f["state"]) and (not f.get("flag") or f["flag"] in r["flags"] or f["flag"] == "missing" and bool({"missing_ip", "missing_mac"} & set(r["flags"])) or f["flag"] == "complete" and _whole(r)) and (not f.get("group") or r["group"] == f["group"]) and (not f.get("location") or r["location"] == f["location"]) and (not f.get("high") or r["confidence"] >= HIGH) and \
         (not q or q in " ".join([r[k] or "" for k in ("name", "maker", "model", "location", "department", "now_ip", "found_ip", "now_mac", "glpi_mac")] + r["glpi_ips"]).lower())          # noqa: E731
     return [r for r in rows if fits(r)]
 
@@ -339,7 +343,7 @@ def sums(plan):
     has = lambda f: sum(f in r["flags"] for r in rows)          # noqa: E731
     fixed = db.one("SELECT count(DISTINCT device) AS n FROM enrich WHERE undone IS NULL AND field IN ('ip', 'mac', 'address', 'fold')")["n"]
     state = lambda k: sum(r["state"] == k for r in rows)          # noqa: E731
-    return {"assets": len(plan.book.assets), "linked": len(rows), "complete": sum(bool(r["now_ip"] and r["now_mac"]) and not r["conflict"] for r in rows), "missing_ip": has("missing_ip"), "missing_mac": has("missing_mac"), "conflict": has("conflict"), "multiple": has("multiple"), "duplicate": has("duplicate"),
+    return {"assets": len(plan.book.assets), "linked": len(rows), "complete": sum(map(_whole, rows)), "missing_ip": has("missing_ip"), "missing_mac": has("missing_mac"), "conflict": has("conflict"), "multiple": has("multiple"), "duplicate": has("duplicate"),
             "repair": state("repair"), "review": state("review"), "fixed": fixed, "cannot": state("cannot"), "ignored": state("ignored")}
 
 
