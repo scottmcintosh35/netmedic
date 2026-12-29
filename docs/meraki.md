@@ -86,7 +86,7 @@ If something is refused, everything else goes on. The Integration Health Center 
 
 **A switch** is drawn with its ports. The color and a sign say how a port is: connected, disconnected, turned off, warning, error, not known; a lightning bolt means that it gives power, a blue corner is an uplink, and **T** a trunk. The same is in a table below it. Choose a port to see its settings, what is connected, traffic, power, neighbors and history. **Ask now** reads the counted packets, errors and drops of this port at that moment.
 
-**An access point** shows its clients, channels and how busy they are, and at which step devices fail to connect: joining, signing in, getting an address, or resolving names. **Look at the signals** asks for the signal of the clients that use the most.
+**An access point** shows its clients, channels and how busy they are, and at which step devices fail to connect: joining, signing in, getting an address, or resolving names. Under **Signal of the clients**, choose **Ask now** to read the signal of the 20 clients that use the most.
 
 **A pair of appliances** shows which one is meant to work, which one is the spare, and which one carries the traffic. Meraki does not say the last one directly: NetMedic concludes it from the uplinks and the VPN, and says so.
 
