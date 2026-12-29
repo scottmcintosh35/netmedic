@@ -238,8 +238,8 @@ class Boards(Look):
         for path in ("/api/boards/999999", "/api/boards/nothere"):
             self.refused("GET", path)
 
-    def test_the_six_templates(self):
-        self.assertEqual([p["name"] for p in boardplans.PLANS], ["Simple", "Help Desk", "Network Administrator", "Multi-Site", "Management", "Server Room"])
+    def test_the_templates(self):
+        self.assertEqual([p["name"] for p in boardplans.PLANS], ["Simple", "Help Desk", "Network Administrator", "Multi-Site", "Management", "Server Room", "Virtualization"])
         for p in boardplans.PLANS:
             self.assertFalse({w["kind"] for w in p["widgets"]} - set(widgets.KINDS), p["name"])
             self.assertGreater(len(boards.plan(person("a", "administrator"), p["id"])["data"]["widgets"]), 3)

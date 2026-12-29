@@ -14,6 +14,7 @@ import threading
 import time
 
 from .core import UserError
+from .parts import VIRTUAL
 
 try:
     import sqlite3
@@ -74,10 +75,12 @@ DELETE FROM %s WHERE target IN (SELECT id FROM every WHERE id IS NOT NULL) AND %
 # What "delete the history" deletes. The devices, the locations and the journal stay.
 DATA_TABLES = ("sample", "slot", "span", "incident", "message", "report", "target", "cases", "case_note", "notice", "notice_read", "warning", "certificate", "port", "speed", "day", "outage", "outage_hand", "case_event", "trail")
 
+OTHERS = ("port",) + VIRTUAL                           # kinds that older versions do not know
+
 
 def stored(kind):
     """The kind as it is written into the file: see Store.all."""
-    return "device" if kind == "port" else kind
+    return "device" if kind in OTHERS else kind
 
 
 class StoreError(UserError):
@@ -292,10 +295,11 @@ class Store(Database):
         """The ports of switches are written as devices, because version 1.6.0 knows no other kind; their keys tell them apart."""
         rows = super().all(sql, *values)
         for r in rows:
-            if str(r.get("key") or r.get("root") or "").startswith("port:"):
+            kind = str(r.get("key") or r.get("root") or "").partition(":")[0]
+            if kind in OTHERS:
                 for field in ("kind", "part"):
                     if r.get(field) == "device":
-                        r[field] = "port"
+                        r[field] = kind
         return rows
 
     # --- what is watched, and what each test found ------------------------------------------------------

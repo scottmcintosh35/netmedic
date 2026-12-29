@@ -876,6 +876,20 @@ In the browser, the map of 5,000 devices opened in 0.3 seconds; saving all of it
 
 The list takes up to 5,000 devices. On a small server everything takes longer; a test from the network itself, such as looking which devices are there, depends on how many answer.
 
+### Clusters
+
+Measured for 1.12.0 with 3 simulated clusters (20 nodes, 500 guests, 150 disks of Ceph), 2 backup servers with 5 datastores and 830 groups of backups, together with 5,000 devices, 300 of them watched:
+
+| | |
+|---|---|
+| Read a cluster of 12 nodes, 330 guests and 100 disks | 1.2 seconds, in the background |
+| Read a backup server | 0.1 to 0.2 seconds, in the background |
+| Overview, list of guests, page of a guest, Ceph, backup protection | 70 to 110 ms |
+| Capacity planning over 90 days | 54 ms |
+| Dashboard *Virtualization* | 141 ms |
+| `virt.db` with 14 days of hours and 90 days | 124 MB |
+| Memory of the program | 108 MB |
+
 ### From 1.7.0 to 1.7.1
 
 Measured with 1,000 devices, 200 of them watched, 10 locations and a history of 60 days (70 MB) on one ordinary computer, both versions with the same data and one after the other. The time is that until the whole answer has arrived, on the server itself:
@@ -936,6 +950,8 @@ From 1.7.1 or any earlier version, nothing has to be converted by hand. Everythi
 2. Reload the page in the browser and sign in with the same password as before.
 3. What you turned on before stays on, and everything new that contacts somebody or sends something is off: speed test, scans, scheduled backups, summaries, quiet hours, other locations, connections.
 
+**Coming from 1.11.0**: nothing has to be done, and no file is converted. There is a new entry in the menu only after you have connected a [Proxmox cluster or backup server](virtualization.md); until then nothing new runs. The file `virt.db` is made with the first connection.
+
 **Coming from 1.9.2 or any 1.8 or 1.9**: nothing has to be done. `monitor.db`, `dash.db` and `connect.db` get additional tables at the first start and keep their format; nothing that is there is converted. The first reading of each connection is the beginning of the history of changes, so it reports no changes. The search for a common cause is on; the escalation is off.
 
 **Coming from 1.7.1**: nothing has to be done. What you will notice:
@@ -977,7 +993,9 @@ docker run --rm -v netmedic_data:/data -v "$PWD:/copy:ro" alpine sh -c 'find /da
 docker start netmedic
 ```
 
-**To go back to an earlier version**, set `NETMEDIC_VERSION` of the stack to it, for example `1.9.2`, and update the stack with **Re-pull image** on. The volume stays. What to know about each version:
+**To go back to an earlier version**, set `NETMEDIC_VERSION` of the stack to it, for example `1.11.0`, and update the stack with **Re-pull image** on. The volume stays. What to know about each version:
+
+**To go back to 1.11.0**, set `NETMEDIC_VERSION` to `1.11.0`. Everything goes on. Clusters and backup servers are not read there, and their files (`pve-*.json`, `pbs-*.json`, `virt.db`, `protection.json`, `virtual.json`) stay in the volume for your return. Incidents of clusters that are open end there, because nobody watches them. Dashboards show empty places where the new widgets are. 1.11.0 cannot restore a backup made by 1.12.0 that contains a connection to Proxmox; one without can be restored.
 
 **To go back to 1.9.2**, set `NETMEDIC_VERSION` to `1.9.2`. Everything goes on. Dependencies entered by hand, the history of changes, technicians and severities of outages and regular reports are not shown there, and are back when you return. What happened in between is missing in the history of changes. A dashboard shows an empty place where 1.9.2 does not know the widget.
 
@@ -1086,6 +1104,10 @@ Python 3.8 or later and the standard library, nothing else; `cryptography` is op
 | `glpi.py`, `glpi_api.py`, `glpi_net.py`, `glpi_oauth.py`, `glpi_import.py` | GLPI: settings and rounds, both of its APIs, ports and addresses, Connect to GLPI, importing assets |
 | `matching.py`, `inventory.py` | which asset is which device; comparing, taking over, undoing |
 | `snmp.py`, `mibs.py`, `ports.py`, `traps.py` | the protocol, what devices report and the profiles of manufacturers, ports with their history, the receiver |
+| `virtual.py`, `proxmox.py`, `cephread.py`, `pbs.py`, `virtstore.py` | connections to clusters and backup servers, what is read from them, explanations for Ceph, `virt.db` |
+| `virtevents.py`, `virtwatch.py`, `virtout.py` | what happened and whether somebody ordered it; what is watched, warnings, devices and map; what an incident means for guests |
+| `protect.py`, `virtplan.py`, `virtview.py`, `virtroutes.py` | which guests have a good backup; capacity; what the pages show; their addresses |
+| `reportvirt.py`, `widgetsvirt.py` | their reports and widgets |
 | `unify.py`, `about.py`, `profile.py` | which entries belong to which device, and the page that shows them together, with its history and notes |
 | `dashstore.py`, `lookroutes.py`, `lookbackup.py` | `dash.db`; the addresses of dashboards, wallboards, map, branding and status page; their part of a backup |
 | `boards.py`, `boardplans.py` | dashboards with sharing, export and import; the templates |

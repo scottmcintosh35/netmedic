@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Every page in a real browser: what people click on, six screen widths in all three modes, both themes, and nothing loaded from outside.
-//   node tests/browser.mjs [--links | --look | --outage] [WORD in the test name, or !WORD that is not in it]
+//   node tests/browser.mjs [--links | --look | --outage | --virtual] [WORD in the test name, or !WORD that is not in it]
 // --links: the pages of Zabbix, NetBox, Zoho Desk, SNMP and traps instead, against simulated ones (browser_links.mjs).
 // --look: dashboards, wallboards, the network map, the page of a device and the status page (browser_look.mjs), with the same simulated systems.
 // --outage: outages, the history of changes and dependencies (browser_outage.mjs), with a switch that has failed.
+// --virtual: clusters, guests, Ceph and backups (browser_virtual.mjs), with a node that has failed.
 // Needs Node 22 and Chrome, Chromium or Edge; no packages. It starts a NetMedic of its own with made-up history on this
 // computer. NETMEDIC_URL uses a running one instead (password in NETMEDIC_PASSWORD), CHROME another browser, and
 // SCREENSHOTS a folder for pictures of the pages, and PART=2/3 runs only the second third of the tests. NETMEDIC_SIM is the folder of the data of a running one with --links.
@@ -25,14 +26,14 @@ const found = [process.env.CHROME, "google-chrome", "chromium", "chromium-browse
 if (!found) { console.error("no Chrome, Chromium or Edge was found; set CHROME to its path"); process.exit(2); }
 
 // --- the server and the browser -----------------------------------------------------------------------------
-const linked = ["--links", "--look", "--outage"].includes(process.argv[2]), data = process.env.NETMEDIC_SIM || join(work, "data");
+const linked = ["--links", "--look", "--outage", "--virtual"].includes(process.argv[2]), data = process.env.NETMEDIC_SIM || join(work, "data");
 let server, others, received = [];
 const hook = createServer((q, r) => { let b = ""; q.on("data", x => { b += x; }); q.on("end", () => { received.push(b); r.end(); }); });
 if (own) {
   const env = {...process.env, NETMEDIC_PASSWORD: PASSWORD, PYTHONDONTWRITEBYTECODE: "1"}, seeded = spawnSync("python3", [join(ROOT, "tests/seed_history.py"), join(work, "data")], {env, encoding: "utf8"});
   if (seeded.status) { console.error(seeded.stderr); process.exit(2); }
   if (linked) {                                              // the simulated systems; they say where Zoho Desk is
-    others = spawn("python3", [join(ROOT, process.argv[2] === "--outage" ? "tests/seed_outage.py" : "tests/seed_links.py"), data, "900"], {env, stdio: ["ignore", "pipe", "inherit"]});
+    others = spawn("python3", [join(ROOT, {"--outage": "tests/seed_outage.py", "--virtual": "tests/seed_virtual.py"}[process.argv[2]] || "tests/seed_links.py"), data, "900"], {env, stdio: ["ignore", "pipe", "inherit"]});
     await new Promise((ok, no) => { let text = ""; others.stdout.on("data", x => { text += x; if (!/^ready$/m.test(text)) return; for (const [, k, v] of text.matchAll(/^(NETMEDIC_\w+)=(.*)$/gm)) env[k] = v; ok(); }); others.on("exit", () => no(new Error("the simulated systems did not start"))); });
   }
   server = spawn("python3", ["-m", "netmedic", "web", "-p", String(port), "--data", join(work, "data")], {cwd: ROOT, env, stdio: ["ignore", "ignore", "inherit"]});
@@ -118,7 +119,7 @@ const ids = $$("[id]").map(e => e.id), twice = ids.filter((x, i) => ids.indexOf(
 /** Let something happen in the simulated systems. */
 const sim = async (...lines) => { const file = join(data, "sim-commands"); writeFileSync(file + ".new", lines.join("\n")); renameSync(file + ".new", file); for (let i = 0; existsSync(file); i++) { if (i > 80) throw new Error("the simulated systems do not answer"); await sleep(100); } };
 let jobs = [], worst = "";
-const links = linked && await import({"--look": "./browser_look.mjs", "--outage": "./browser_outage.mjs"}[process.argv[2]] || "./browser_links.mjs"), TESTS = {
+const links = linked && await import({"--look": "./browser_look.mjs", "--outage": "./browser_outage.mjs", "--virtual": "./browser_virtual.mjs"}[process.argv[2]] || "./browser_links.mjs"), TESTS = {
   async "a wrong password is refused, the right one opens Home"() {
     const p = await open({session: false});
     await p.fill("#password", "not the password"); await p.click("#login button");
@@ -366,7 +367,7 @@ Object.assign(TESTS, {
     await p.click("#main button", "Add a group"); await p.fill(".grouprow input", "CN=IT,DC=example,DC=test"); await p.js(`const s = $(".grouprow select"); s.value = [...s.options].find(o => o.textContent === ${JSON.stringify(role)}).value`); await p.js('$("#d-on").click()'); await p.click("#main button", "Save directory"); await p.until('$("#main .savebar .saved").textContent === "Saved"', "saved while it is off"); has(await p.text(), "It is stored. Leave this empty"); await p.shot("access-directory");
     for (const width of [375, 768, 1366]) { await p.cmd("Emulation.setDeviceMetricsOverride", {width, height: 900, deviceScaleFactor: 1, mobile: width < 700}); await sleep(200); const bad = await p.js(LAYOUT); must(!bad.length, `a filled form at ${width} pixels: ${bad.join(" | ")}`); await p.shot("access-directory-" + width); }
     await p.click("#main button", "Test it"); await p.until('$("#main .i-problem, #main [role=status] li")', "the test names the problem", 25); has(await p.text(), "dc1.example.test cannot be used");
-    await p.js("location.reload()"); await p.until('$("#d-servers") && $("#d-servers").value === "dc1.example.test"', "the settings after loading again"); must(await p.js('return $("#d-password").value === "" && $("#main").innerText.includes("It is stored. Leave this empty")'), "the stored password is not described, or it is shown");
+    await p.js("window.before = true; location.reload()"); await p.until('!window.before && $("#d-servers") && $("#d-servers").value === "dc1.example.test"', "the settings after loading again"); must(await p.js('return $("#d-password").value === "" && $("#main").innerText.includes("It is stored. Leave this empty")'), "the stored password is not described, or it is shown");
     await p.go("settings/accounts?show=sso"); await p.fill("#o-address", "https://netmedic.example.test"); await p.until('$("#main code").textContent === "https://netmedic.example.test/sso/answer"', "the redirect address"); await p.fill("#o-issuer", "https://login.microsoftonline.com/common/v2.0"); await p.click("#main button", "Save single sign-on"); await p.until('/your own tenant/.test($("#main .savebar .error").textContent)', "the wrong tenant is explained"); await p.shot("access-sso");
     await p.go("settings/accounts?show=rules"); await p.fill("#u-idle_hours", "8"); await p.click("#main button", "Save rules"); await p.until('$("#main .savebar .saved").textContent === "Saved"', "the rules"); await p.fill("#u-idle_hours", "12"); await p.click("#main button", "Save rules"); await p.until('$("#main .savebar .saved").textContent === "Saved"', "the rules as before"); await p.shot("access-rules");
     await p.js('const post = b => fetch("/api/access/directory", {method: "POST", headers: {"X-Netmedic": "1"}, body: JSON.stringify(b)}); await post({groups: [], servers: [], user: "", password: null, base: ""})');

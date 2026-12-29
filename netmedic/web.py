@@ -46,8 +46,8 @@ from .mailing import Mailing
 from .trail import Trail
 from .wizard import Wizard
 
-SCRIPTS = ["terminal", "app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "reporting", "mailings", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "outages", "outageview", "depend", "changelog", "tablekit", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "glpiimport", "importpreview", "columns", "importer", "tickets", "termview", "termlink", "termpanes", "termguide", "termready", "termssh", "pdf", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "known", "techhome", "statusview", "statuspage", "status", "map", "mapdraw", "mapmany", "mapside", "maplayout"]
-STYLES = ["style", "frame", "boards", "wall", "map", "device", "status", "reports", "terminal"]
+SCRIPTS = ["terminal", "app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "reporting", "mailings", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "outages", "outageview", "depend", "changelog", "tablekit", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "glpiimport", "importpreview", "virt", "virtparts", "virtguests", "virtha", "virtceph", "virtsave", "virtplan", "virtset", "columns", "importer", "tickets", "termview", "termlink", "termpanes", "termguide", "termready", "termssh", "pdf", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "known", "techhome", "statusview", "statuspage", "status", "map", "mapdraw", "mapmany", "mapside", "maplayout"]
+STYLES = ["style", "frame", "boards", "wall", "map", "device", "status", "reports", "terminal", "virt"]
 VENDOR = {"xterm.mjs": "text/javascript; charset=utf-8", "xterm-fit.mjs": "text/javascript; charset=utf-8", "xterm-search.mjs": "text/javascript; charset=utf-8", "xterm-links.mjs": "text/javascript; charset=utf-8", "xterm.css": "text/css; charset=utf-8", "xterm-license.txt": "text/plain; charset=utf-8"}          # xterm.js, unchanged; only the Live Terminal loads it
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/wall": ("wall.html", "text/html; charset=utf-8"), "/status": ("status.html", "text/html; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
 ASSETS.update({"/%s.js" % n: (n + ".js", "text/javascript; charset=utf-8") for n in SCRIPTS})
@@ -332,7 +332,7 @@ SSO_PAGE = """<!DOCTYPE html>
 """
 SSO_DONE = (SSO_PAGE % ('<meta http-equiv="refresh" content="0; url=/">', "You are signed in", "One moment, NetMedic opens.", "/")).encode()
 ONLY_ASKS = ("/api/terminal", "/api/widgets", "/api/notices/read", "/api/brand/try", "/api/map/layout")        # sent often, and nothing changes that others see
-HERE = tuple("/api/" + x for x in ("solve", "status", "jobs", "commands", "overview", "favorites", "files", "monitor", "changes", "baselines", "warnings", "devices", "device", "map", "services", "system", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "tickets", "about", "trail", "dependencies", "mailings"))       # what is about this installation itself
+HERE = tuple("/api/" + x for x in ("solve", "status", "jobs", "commands", "overview", "favorites", "files", "monitor", "changes", "baselines", "warnings", "devices", "device", "map", "services", "system", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "tickets", "about", "trail", "dependencies", "mailings", "virtual"))       # what is about this installation itself
 
 
 class App:
@@ -359,6 +359,7 @@ class App:
         self.links.ports.told, self.monitor.alerts.letterhead = Recorder(self.look), self.letterhead
         self.depends = Depends(self)
         self.monitor.mind = Outages(self)
+        self.links.virtual.app = self
         self.monitor.trail = self.links.trail = self.trail = Trail(self)
         self.mailing = Mailing(self)
         self.terminal = terminal.Terminal(self)

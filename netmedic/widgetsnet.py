@@ -9,7 +9,7 @@ from .parts import plain
 from .permissions import Names
 from .widgets import RANK, off, widget, worst
 
-CRITICAL = ("gateway", "internet", "dns", "site", "port")
+CRITICAL = ("gateway", "internet", "dns", "site", "port", "vcluster", "vnode", "vceph", "vstore", "vbackup")
 WHERE = ("site",)
 OVER_TIME = ("service", "device", "range")
 NO_WATCH = "Nothing is watched yet. Turn on monitoring to see this."

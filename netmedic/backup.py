@@ -6,6 +6,7 @@ done by the library "cryptography" (scrypt and Fernet); where it is not installe
 
 Before anything is restored, the whole file is checked, the page shows what would change, and the present state is saved as a
 safety backup. That one stays on the server: it holds the passwords, so that a restore can be undone completely.
+Logins of the Live Terminal and tokens of clusters are in it as they are on the disk, sealed with the key of this server.
 """
 import base64
 import hashlib
@@ -21,7 +22,7 @@ import threading
 import time
 import zipfile
 
-from . import alerts, connections, devices, journal, localtime, lookbackup, notices, permissions, profiles, settings, sites, termstore
+from . import alerts, connections, devices, journal, localtime, lookbackup, notices, permissions, profiles, settings, sites, termstore, virtstore
 from .core import VERSION, UserError
 from .dashstore import Dash
 from .settings import write_json
@@ -33,19 +34,20 @@ try:
 except ImportError:                                        # optional; everything else works without it
     Fernet = None
 
-FORMAT, MAGIC = 5, b"NETMEDIC ENCRYPTED BACKUP 1\n"
+FORMAT, MAGIC = 6, b"NETMEDIC ENCRYPTED BACKUP 1\n"
 NAME = re.compile(r"^netmedic-(manual|auto|safety|upload)-\d{8}-\d{6}(?:-\d{1,3})?\.(zip|nmb)$")
 KINDS = {"manual": "Made by hand", "auto": "Made by schedule", "safety": "Made before a restore", "upload": "Uploaded"}
 PARTS = [("settings", "Settings"), ("services", "Saved services"), ("devices", "Devices and their maintenance history"), ("sites", "Locations"), ("alerts", "Email, webhook and maintenance windows"), ("accounts", "Accounts, roles and ways to sign in"), ("connections", "Connections to other systems"), ("baselines", "Known good baselines"),
          ("favorites", "Favorites")] + lookbackup.PARTS + [("terminal", "SSH connections, their logins and the presets of the Live Terminal"), ("history", "Monitoring history, incidents, notifications, stored runs, traffic of ports and tickets")]
 FILES = {"settings": r"settings\.json", "services": r"services\.json", "devices": r"(?:devices|look/remarks)\.json", "sites": r"(?:sites|reporting)\.json", "alerts": r"alerts\.json", "accounts": r"(?:accounts|access)\.json", "baselines": r"baselines/[0-9a-f]{12}\.json", "favorites": r"favorites\.json", "connections": r"connections\.json",
-         "history": r"history/(?:monitor\.db|connect\.db|dash\.db|runs/[0-9a-f]{16}\.json)"}
+         "history": r"history/(?:monitor\.db|connect\.db|dash\.db|virt\.db|runs/[0-9a-f]{16}\.json)"}
 FILES.update(lookbackup.FILES, terminal=r"terminal\.json")
 MAX_JSON, MAX_TOTAL, MAX_FILES, MAX_SEALED = 20 << 20, 6 << 30, 20000, 200 << 20         # MAX_SEALED: Fernet needs the whole file in memory
 WAYS = {"rules": "Rules for signing in", "blocked": "Blocked names", "directory": "Signing in with a directory", "sso": "Single sign-on"}
 KEEP_SAFETY, KEEP_UPLOADS, RETRY = 5, 3, 3600
 DEVICE = ("id",) + devices.FIELDS + ("ip", "state", "source", "created", "first", "last")
-DATABASES = ("history/" + FILE, "history/" + connections.FILE, lookbackup.HISTORY)
+VIRT = "history/" + virtstore.FILE
+DATABASES = ("history/" + FILE, "history/" + connections.FILE, lookbackup.HISTORY, VIRT)
 _busy = threading.Lock()
 
 
@@ -155,15 +157,19 @@ class Backups:
             _key(password, b"0" * 16)                      # refuse a short password before any work
         with _busy:
             name, where = self._place(kind, "nmb" if password else "zip")
-            part, temp, other, load = where + ".part", None, None, None
+            part, temp, other, load, virt = where + ".part", None, None, None, None
             try:
                 files, term = self.collect(history, private), self.app.terminal.store
                 if term and kind == "safety" or term and password and private and "terminal" in files:
                     files["terminal"] = {"terminal.json": term.for_backup(True, bool(password))}          # a safety backup also says that there was nothing
+                if kind == "safety" and "connections" in files:          # it is not encrypted: the tokens of clusters stay sealed in it, as they are on the disk
+                    for x in self.app.links.virtual.all():
+                        if x.name in files["connections"]["connections.json"]["services"]:
+                            files["connections"]["connections.json"]["services"][x.name] = x.for_backup(True, True)
                 store = self.app.monitor.store
                 if history and store:
                     links, look = self.app.links, self.app.look
-                    if shutil.disk_usage(self.folder).free < 3 * (store.size() + (links.db.size() if links.used() else 0) + (look.db.size() if look.usable() else 0)) + (50 << 20):
+                    if shutil.disk_usage(self.folder).free < 3 * (store.size() + (links.db.size() if links.used() else 0) + (look.db.size() if look.usable() else 0) + (links.virtual.db.size() if links.virtual.used() else 0)) + (50 << 20):
                         raise UserError("There is not enough free disk space for a backup with the history.")
                     temp = where + ".db.part"
                     store.copy(temp)
@@ -179,7 +185,11 @@ class Backups:
                         load = where + ".look.db.part"
                         lookbackup.copy_gauges(look.db, load)
                         files["history"][lookbackup.HISTORY] = load
-                manifest = {"format": FORMAT if "terminal" in files else _format(files.get("connections", {}).get("connections.json"), other, load or lookbackup.REMARKS in files.get("devices", {}) or any(p in files for p, _ in lookbackup.PARTS)), "program": "netmedic", "version": VERSION, "schema": SCHEMA, "links": connections.Links.schema, "look": Dash.schema, "created": time.time(), "host": socket.gethostname(), "name": settings.current()["site_name"], "kind": kind, "private": private, "files": {}, "parts": [k for k, _ in PARTS if k in files]}
+                    if links.virtual.used():
+                        virt = where + ".virt.db.part"
+                        links.virtual.db.copy(virt)
+                        files["history"][VIRT] = virt
+                manifest = {"format": FORMAT if virt or "virtual" in files.get("connections", {}).get("connections.json", {}) else 5 if "terminal" in files else _format(files.get("connections", {}).get("connections.json"), other, load or lookbackup.REMARKS in files.get("devices", {}) or any(p in files for p, _ in lookbackup.PARTS)), "program": "netmedic", "version": VERSION, "schema": SCHEMA, "links": connections.Links.schema, "look": Dash.schema, "virt": virtstore.Virt.schema, "created": time.time(), "host": socket.gethostname(), "name": settings.current()["site_name"], "kind": kind, "private": private, "files": {}, "parts": [k for k, _ in PARTS if k in files]}
                 with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f, zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
                     for content in files.values():
                         for inner, value in content.items():
@@ -196,7 +206,7 @@ class Backups:
             except OSError as e:
                 raise UserError("the backup could not be written: %s" % (e.strerror or e))
             finally:
-                for x in (part, temp, other, load):
+                for x in (part, temp, other, load, virt):
                     if x and os.path.exists(x):
                         os.unlink(x)
         self.tidy()
@@ -313,8 +323,8 @@ class Backups:
         if names != ["manifest.json"]:
             raise UserError("The backup contains something that does not belong there: %s" % next(n for n in names if n != "manifest.json")[:60])
         if "history" in parts and "history/" + FILE in parts["history"]:
-            schema, others, look = m.get("schema"), m.get("links", 1), m.get("look", 1)
-            if any(isinstance(x, bool) or not isinstance(x, int) for x in (schema, others, look)) or schema > SCHEMA or others > connections.Links.schema or look > Dash.schema:
+            schema, others, look, virt = m.get("schema"), m.get("links", 1), m.get("look", 1), m.get("virt", 1)
+            if any(isinstance(x, bool) or not isinstance(x, int) for x in (schema, others, look, virt)) or schema > SCHEMA or others > connections.Links.schema or look > Dash.schema or virt > virtstore.Virt.schema:
                 raise UserError("The history in this backup was written by a newer NetMedic (%s). Update this one first." % m["version"][:20])
         return m, self._clean(parts, notes), notes
 
@@ -439,6 +449,12 @@ class Backups:
                 load.close()
                 if damaged:
                     raise UserError("The history in the backup is damaged.")
+            if VIRT in parts["history"]:
+                virt = virtstore.Virt(folder)
+                damaged = virt.note_text
+                virt.close()
+                if damaged:
+                    raise UserError("The history in the backup is damaged.")
             r = s.one("SELECT min(start) AS a, max(end) AS b FROM span")
             return {"from": r["a"], "to": r["b"], "incidents": s.one("SELECT count(*) AS n FROM cases")["n"]}
         finally:
@@ -483,11 +499,16 @@ class Backups:
             links, now = self.app.links, now or {"links": [], "agents": [], "ports": []}
             if new.get("left_out"):                        # these stay as they are
                 now = dict(now, **{k: [r for r in now.get(k, []) if r["field"] not in new["left_out"]] for k in ("facts", "ignored")})
+            stay = {x.name for x in links.virtual.all()} if links.virtual and "virtual" not in new else ()          # a backup from before 1.12.0 does not know them
             for x in links.all():
                 stored = new["services"].get(x.name)
-                if stored is not None or os.path.exists(x.path):
+                if x.name not in stay and (stored is not None or os.path.exists(x.path)):
                     then = x.fitting(stored or {})[0]
                     lines += ["%s: %s" % (x.title, "turned on" if then["on"] and not x.on else "turned off" if x.on and not then["on"] else "changed")] * x.differs(stored or {})
+            fresh = [k for k in new["services"] if not links.named(k)]
+            lines += ["%s: new" % links.meant(k, new["services"][k]).title for k in fresh]
+            if "virtual" in new and new["virtual"] != now.get("virtual"):
+                lines.append("Policies of the backups of guests, and which guest has which: changed")
             lines += ["%s: %d, now %d" % (words, len(new[k]), len(now.get(k, []))) for k, words in (("links", "Devices joined with entries of other systems"), ("agents", "Devices read with SNMP"), ("ports", "Ports with settings of their own"), ("facts", "Information about devices from GLPI"), ("ignored", "Differences to GLPI left as they are")) if k in new and [dict(r, time=0, synced=0) for r in new[k]] != [dict(r, time=0, synced=0) for r in now.get(k, [])]]
             warn += ["%s: %s to be entered again, because the backup does not contain %s." % (name, "%d passwords or tokens have" % len(m) if len(m) > 1 else "a password or token has", "them" if len(m) > 1 else "it") for name, m in links.missing(new).items()]
         elif part == "devices":
@@ -523,6 +544,8 @@ class Backups:
                 lines.append("The recorded history is replaced: %s, now %s" % (show(old["from"], old["to"]), show(have["a"], have["b"])))
                 if "history/" + connections.FILE in new:
                     lines.append("The recorded traffic of ports, traps and tickets are replaced as well")
+                if VIRT in new:
+                    lines.append("The recorded history of clusters, guests, Ceph and backups is replaced as well")
                 if lookbackup.HISTORY in new:
                     lines.append("The recorded processor and memory load of devices is replaced as well")
                 warn.append("Everything that was recorded after the backup is lost, unless you restore the safety backup.")
@@ -651,6 +674,8 @@ class Backups:
                 app.links.swap(other)
             else:
                 app.links.other_history()
+            if files.get(VIRT):
+                app.links.virtual.swap(files[VIRT])
         folder = app.history.folder
         for n, r in files.items():
             if n.startswith("history/runs/"):

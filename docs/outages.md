@@ -28,6 +28,7 @@ A device that has two ways to the network counts as affected only when both are 
 | From | What |
 |---|---|
 | SNMP | Which device is at which port of a switch, neighbors (LLDP and CDP), access points and phones behind them |
+| [Proxmox VE](virtualization.md) | On which node a guest runs now, which storage its disks are on, which nodes and disks belong to Ceph. A guest that moves is moved here as well. |
 | NetBox | Cables, and on which computer a virtual machine runs |
 | Zabbix, GLPI | Which device it is, its location and department. Not what it is connected to |
 | The [network map](network-map.md) | Connections entered by hand |

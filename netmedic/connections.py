@@ -250,12 +250,20 @@ class Service:
         self.set, self.damaged = {f[1]: f[3] for f in self.fields}, False
         try:
             with open(self.path, encoding="utf-8") as f:
-                stored = json.load(f)
+                stored = self.inward(json.load(f))
             self.set = self.check(dict(self.set, **{k: v for k, v in stored.items() if k in self.set}))
         except FileNotFoundError:
             pass
         except (OSError, ValueError, AttributeError, TypeError, UserError):
             self.damaged = True                            # as if it were off, until somebody saves it again
+
+    def inward(self, stored):
+        """What the file says, as settings. A connection may keep its secrets encrypted on the disk."""
+        return stored
+
+    def outward(self, values):
+        """The settings as they are written to the file."""
+        return values
 
     def check(self, s):
         """Raise UserError if these settings do not fit together. Returns them."""
@@ -279,7 +287,7 @@ class Service:
     def keep(self, out):
         """Store settings that were checked, and use them from now on."""
         with self.lock:
-            settings.write_json(self.path, {k: v for k, v in out.items() if v != {f[1]: f[3] for f in self.fields}[k]})
+            settings.write_json(self.path, self.outward({k: v for k, v in out.items() if v != {f[1]: f[3] for f in self.fields}[k]}))
             moved = [out[k] for k in self.where] != [self.set[k] for k in self.where]
             self.set, self.damaged = out, False
         if self.links.used() or self.on:
@@ -371,14 +379,18 @@ class Service:
         """One synchronization. Returns what is worth knowing about the other side, as a dictionary."""
         raise NotImplementedError
 
+    def marks(self):
+        """{record: a mark of its content}, to count what a round has changed."""
+        return linkhealth.marks(self.links.db, self.name)
+
     def run(self):
         """One round, and what came of it. Never raises."""
         now = time.time()
         try:
-            before = linkhealth.marks(self.links.db, self.name)
+            before = self.marks()
             info = self.round(now) or {}
             self.links.db.write(("INSERT OR REPLACE INTO service (name, tried, worked, error, fails, next, info) VALUES (?, ?, ?, NULL, 0, ?, ?)", (self.name, now, time.time(), now + self.every(), json.dumps(info))))
-            linkhealth.wrote(self.links.db, self.name, now, time.time() - now, before)
+            linkhealth.wrote(self.links.db, self.name, now, time.time() - now, before, after=self.marks())
             if self.links.trail:
                 self.links.trail.safely(self.links.trail.read, self.name, now, info)
         except UserError as e:
@@ -424,6 +436,7 @@ class Connections:
     def __init__(self, monitor, data, log=None):
         self.monitor, self.data, self.log, self._db, self.lock, self.pool, self.cleaned = monitor, data, log, None, threading.RLock(), None, 0.0
         self.services, self.parts = {}, []                 # parts: what else has a tick(settings, now)
+        self.virtual = None                                # the clusters and backup servers, see virtual.py
         self.ports = self.traps = self.trail = None        # trail: writes down what has changed, see trail.py; set by web.py
         self.notes = None                                  # tells if somebody has written a note about a device; set by web.py
         self._awaited = (0.0, frozenset())
@@ -440,6 +453,8 @@ class Connections:
         with self.lock:
             if self.pool:
                 self.pool.stop()
+        if self.virtual:
+            self.virtual.close()
         self.close()
 
     # --- the file
@@ -466,6 +481,8 @@ class Connections:
     def reload(self):
         """Files were replaced by a restore."""
         self.close()
+        if self.virtual:
+            self.virtual.reload()
         for x in self.all():
             x.load()
 
@@ -487,7 +504,14 @@ class Connections:
                     out[key] = [r for r in rows if private or r["field"] not in PEOPLE]
                     if not private:
                         out["left_out"] = list(PEOPLE)
+        extra = self.virtual.for_backup() if self.virtual else None
+        if extra:
+            out["virtual"] = extra
         return out
+
+    def meant(self, name, stored=None):
+        """The connection that a backup means: that of now, or one like it if there is none."""
+        return self.named(name) or (self.virtual.absent(name, stored) if self.virtual else None)
 
     def checked(self, content):
         """The same after a look at every value. Raises UserError, KeyError, TypeError or ValueError."""
@@ -504,11 +528,13 @@ class Connections:
             if not isinstance(json.loads(r["setup"]), dict):
                 self._bad()
         for name, stored in content["services"].items():
-            x = self.named(name)
+            x = self.meant(name, stored)
             if not x or not isinstance(stored, dict) or not isinstance(stored.get("left_out", []), list):
                 self._bad()
             x.fitting(stored)
             out["services"][name] = stored
+        if "virtual" in content:
+            out["virtual"] = self.virtual.checked(content["virtual"])
         return out
 
     @staticmethod
@@ -517,13 +543,16 @@ class Connections:
 
     def missing(self, content):
         """{name of a connection: [the secrets that somebody has to enter again]} after a restore of this."""
-        return {self.named(k).title: m for k, m in ((k, self.named(k).fitting(v)[1]) for k, v in content["services"].items()) if m}
+        return {x.title: m for x, m in ((x, x.fitting(v)[1]) for x, v in ((self.meant(k, v), v) for k, v in content["services"].items())) if m}
 
     def restore(self, content):
         """Put the settings of a backup in the place of those of now. Devices that do not exist any more are left out."""
+        ours = {x.name for x in self.virtual.all()} if self.virtual else set()
         for x in self.all():
-            if x.name in content["services"] or os.path.exists(x.path):
+            if x.name not in ours and (x.name in content["services"] or os.path.exists(x.path)):
                 x.restore(content["services"].get(x.name))
+        if self.virtual:
+            self.virtual.restore(content)
         if self.used() or content["links"] or content["agents"] or content.get("facts") or content.get("ignored"):
             born, db = self.born(), self.db
             mine = lambda rows: [r for r in rows if born.get(r["device"]) == r["born"]]
@@ -617,6 +646,8 @@ class Connections:
         if not active and not wants:
             for p in self.parts:
                 p.rest()
+            if self.virtual:
+                self.virtual.watch.tick(s, now)
             return None
         try:
             if not self.monitor._claim():
@@ -627,6 +658,8 @@ class Connections:
                         x.busy = True
                         self.submit(x.run)
                 x.also(now)
+            if self.virtual:
+                self.virtual.watch.tick(s, now)
             for p in self.parts:
                 if p.on:
                     p.tick(s, now)
@@ -647,6 +680,8 @@ class Connections:
             if born and r["device"] > 0 and born.get(r["device"]) != r["born"]:
                 db.write(("DELETE FROM link WHERE service = ? AND ref = ?", (r["service"], r["ref"])))
         db.write(("DELETE FROM problem WHERE end < ?", (old,)), ("DELETE FROM finding WHERE state != 'open' AND last < ?", (old,)), ("DELETE FROM change WHERE time < ?", (min(old, now - 730 * 86400),)))
+        if self.virtual:
+            self.virtual.clean_up(s, now)
         for x in self.all():
             x.clean_up(db, s, now, born) if hasattr(x, "clean_up") else None
         with db.lock:
@@ -668,12 +703,14 @@ def installed(monitor, data, log=None):
     from .netbox import NetBox
     from .ports import Ports
     from .traps import Traps
+    from .virtual import Virtuals
     from .zabbix import Zabbix
     links = Connections(monitor, data, log)
     links.services = {x.name: x for x in (Zabbix(links), NetBox(links), Glpi(links), Desk(links))}
     links.ports = Ports(links)
     links.traps = Traps(links, links.ports)
     links.parts += [links.ports, links.traps]
+    Virtuals(links)
     monitor.awaited = links.awaited
     return links
 

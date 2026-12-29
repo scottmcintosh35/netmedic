@@ -23,7 +23,7 @@ CHANGES = [(m, re.compile("^/api/" + p + "$"), a, t) for m, p, a, t in (
     ("POST", "(terminal|login.*|logout|sso/.*|solve|favorites|alerts/test|backup/check|sites/report|setup/test|me/second/begin|notices/.*|access/(directory|sso)/test|jobs(/\\w+/(stop|again|note))?|jobs|incidents/\\d+|warnings/\\d+|devices/import/check|connections/\\w+/(test|try|now|preview|import)|zabbix/\\d+|netbox/[0-9a-f]+|tickets(/link|/\\d+)?|ports/\\d+/read)", "", ""),
     ("POST", "settings", "settings", "Settings changed"), ("POST", "alerts", "settings", "Email or webhook changed"), ("POST", "mailings/\\d+/send", "settings", "Regular report sent now"), ("POST", "mailings.*", "settings", "Regular report entered or changed"), ("DELETE", "mailings/.*", "settings", "Regular report removed"), ("POST", "alerts/windows", "settings", "Maintenance window saved"), ("DELETE", "alerts/windows/.*", "settings", "Maintenance window deleted"),
     ("POST", "sites/reporting", "settings", "Connected to a main NetMedic"), ("DELETE", "sites/reporting", "settings", "Disconnected from the main NetMedic"), ("POST", "sites.*", "settings", "Location saved"), ("DELETE", "sites/.*", "settings", "Location removed"),
-    ("POST", "connections/snmp/profiles.*", "settings", "SNMP access saved"), ("DELETE", "connections/snmp/profiles/.*", "settings", "SNMP access deleted"), ("POST", "connections/.*", "settings", "Connection changed"), ("DELETE", "connections/.*", "settings", "Connection and its settings deleted"),
+    ("POST", "connections/snmp/profiles.*", "settings", "SNMP access saved"), ("DELETE", "connections/snmp/profiles/.*", "settings", "SNMP access deleted"), ("POST", "connections/try/.*", None, ""), ("POST", "connections/new/.*", "settings", "Connection added"), ("POST", "virtual/protection/.*", "settings", "Backup protection changed"), ("POST", "virtual/guests/\\d+/policy", "data", "Backup policy of a guest changed"), ("POST", "virtual/(guests|nodes)/\\d+/device", "data", "Guest or node joined with a device"), ("POST", "virtual/review/import", None, ""), ("POST", "connections/.*", "settings", "Connection changed"), ("DELETE", "connections/.*", "settings", "Connection and its settings deleted"),
     ("POST", "ports/\\d+", "settings", "SNMP of a device set up"), ("DELETE", "ports/\\d+", "settings", "SNMP of a device turned off"), ("POST", "ports/.*", "data", "Settings of a switch port changed"),
     ("POST", "setup.*", "settings", "Setup assistant"), ("POST", "accounts", "account", "Account saved"), ("DELETE", "accounts/.*", "account", "Account deleted"), ("POST", "me/password", "account", "Changed their own password"), ("POST", "me/second/confirm", "account", "Turned on the second step"), ("POST", "me/second/off", "account", "Turned off the second step"),
     ("POST", "me/second/codes", "account", "Made new recovery codes"),
@@ -58,7 +58,7 @@ def change_of(method, path, sent):
         if isinstance(sent.get(k), (str, int)) and not isinstance(sent.get(k), bool) and str(sent[k]) not in detail:
             detail.append(str(sent[k])[:100])
             break
-    if path.startswith(("/api/ports/", "/api/about/")):
+    if path.startswith(("/api/ports/", "/api/about/", "/api/virtual/")):
         detail.append("/".join(rest))
     if method == "POST" and path.startswith("/api/connections/") and "/profiles" not in path:
         detail.append(rest[0])

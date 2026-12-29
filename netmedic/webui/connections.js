@@ -7,6 +7,8 @@ const PARTS = {
   zabbix: ["Zabbix", "gauge", "Show its problems here, take over its hosts, and send the measurements of NetMedic to it."],
   netbox: ["NetBox", "archive", "Take over devices from your inventory, and see where it differs from what is really there."],
   glpi: ["GLPI", "folder", "Compare your devices with the assets of your company, and take over who uses them, their model and their serial number."],
+  pve: ["Proxmox VE", "server", "See your clusters, nodes, virtual machines, containers and Ceph. NetMedic only reads."],
+  pbs: ["Proxmox Backup Server", "history", "See your backups, and which guest has none. NetMedic only reads."],
   desk: ["Zoho Desk", "mail", "Make tickets from incidents and test results, and see how far they are."],
   snmp: ["SNMP", "local", "Read the ports and the health of switches, routers, UPSs and servers."],
   traps: ["SNMP traps", "bell", "Receive messages that devices send by themselves."],
@@ -86,10 +88,11 @@ export function fieldsForm(d, devices = [], after = {}) {
 export async function connections(box, query) {
   const wanted = query.get("show") || "", here = wanted in PARTS ? wanted : "", body = h("div", {class: "stack"}, loading()), error = errorLine();
   box.append(h("nav", {class: "tabs second", "aria-label": "Connections"}, [["", ["Overview"]], ...Object.entries(PARTS)].map(([id, [text]]) => h("a", {href: "#/settings/connections" + (id ? "?show=" + id : ""), "aria-current": id === here ? "page" : null}, text))), error, body);
-  try { await (here ? one(body, here) : overview(body)); } catch (e) { if (e.status !== 401) { error.textContent = e.message; body.replaceChildren(); } }
+  try { await (here === "pve" || here === "pbs" ? EXTRA[here](body) : here ? one(body, here) : overview(body)); } catch (e) { if (e.status !== 401) { error.textContent = e.message; body.replaceChildren(); } }
 }
 async function overview(box) {
-  const d = await api("/api/connections/health"), known = Object.fromEntries(d.rows.map(x => [x.id, x])), used = d.rows.filter(x => x.on && x.syncs);
+  const d = await api("/api/connections/health"), known = Object.fromEntries(d.rows.map(x => [x.id, x])), worst = kind => { const mine = d.rows.filter(x => x.id.startsWith(kind + "-")); return mine.find(x => x.on && x.status === "problem") || mine.find(x => x.on && x.status === "attention") || mine.find(x => x.on) || {id: kind, on: mine.length > 0, status: "untested", text: "Turned off"}; }, used = d.rows.filter(x => x.on && x.syncs);
+  known.pve = worst("pve"); known.pbs = worst("pbs");
   box.replaceChildren(h("p", null, "Everything here is optional and turned off until you set it up. NetMedic only reads from other systems until you allow it to write as well."),
     used.length ? h("section", {class: "panel", id: "linkhealth"}, h("h2", null, "Integration Health Center"), h("p", {class: "dim"}, "How each connection works right now, and what helps if it does not."), h("div", {class: "stack"}, used.map(x => healthOf(x, d, () => overview(box))))) : null,
     h("ul", {class: "linkcards"}, Object.entries(PARTS).filter(([id]) => known[id]).map(([id, [name, pic, text]]) => h("li", {class: "panel"}, h("div", {class: "row nowrap start"}, icon(pic, 26), h("div", {class: "stack tight grow"}, h("h2", null, name), h("p", {class: "dim"}, text), stateLine(known[id], d.now), h("div", {class: "row"}, linkButton(known[id].on ? "Settings" : "Set up", "settings", "#/settings/connections?show=" + id, {"aria-label": `${known[id].on ? "Settings" : "Set up"}: ${name}`}))))))));

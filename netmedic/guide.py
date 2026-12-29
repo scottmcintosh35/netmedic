@@ -267,6 +267,27 @@ OPTIONS = {
 
 # word: (short explanation, longer explanation, what it means when something is wrong)
 GLOSSARY = {
+    "Virtual machine": ("A computer that exists only as a program: several of them share one real computer.",
+                        "The real computer is called a node or host. A container (LXC) is similar, but lighter: it shares the core of the operating system with its node.",
+                        "If the node fails, all of its virtual machines stop with it, unless something starts them elsewhere."),
+    "Cluster": ("Several servers that work together and are managed as one.",
+                "Virtual machines can move from one node of a cluster to another while they run.",
+                "If too many nodes fail or cannot see each other, the rest stops making changes, to be safe."),
+    "Quorum": ("The majority: more than half of the nodes of a cluster see each other.",
+               "Only with a majority may a cluster start or move something. That way, two halves never do the same thing at once.",
+               "Without quorum, what runs goes on running, but nothing can be started, changed or recovered."),
+    "High Availability": ("A cluster starts a virtual machine on another node when its own node has failed.",
+                          "It takes some minutes, and the machine starts as after a power cut. It is no replacement for a backup.",
+                          "If there is not enough room on the other nodes, or its disks are only on the failed node, it stays off."),
+    "Ceph": ("Storage that is spread over the disks of several servers, with several copies of everything.",
+             "A single disk is called an OSD. If one fails, Ceph makes the missing copies again on the others, by itself.",
+             "If too many disks fail or they are full, writing stops for everything on it."),
+    "Datastore": ("The place on a backup server where backups are stored.",
+                  "The same data is stored only once, even if it is in many backups. This is called deduplication.",
+                  "If it is full, new backups fail."),
+    "Verification of a backup": ("The backup server reads a backup again and checks that nothing in it is damaged.",
+                                 "It does not say whether a computer starts from it. Only a restore that was tried shows that.",
+                                 "A damaged backup cannot be restored completely. A new one is needed."),
     "IP Address": ("The number by which a device is found on a network, like a phone number.",
                    "An older one looks like 192.168.1.20, a newer one like 2001:db8::20. Inside a company or home, addresses usually begin with 192.168., 10. or 172.16. to 172.31.; they are not visible from the internet.",
                    "Without an address, a device cannot talk to anybody. If two devices have the same one, both work only sometimes."),
@@ -393,6 +414,9 @@ TOPICS = [
                                      "never deletes anything in NetBox, and never closes a ticket."),
     ("Ports of a switch", "NetMedic can ask switches about their ports with SNMP. Green: connected. Gray: nothing is connected, or the port is turned off. Amber: it works, but something is not right, for example errors or too much traffic. Red: a confirmed fault. A blue mark is an uplink, which leads to another switch or router. "
                           "Each square also has a sign, and there is a table with the same content. What a device does not report is named; nothing is guessed."),
+    ("Virtualization", "An administrator can connect NetMedic with Proxmox VE clusters and Proxmox Backup Servers, under Settings, Connections. A guide there shows how to make a token that can only read. The menu then has the entry Virtualization: clusters, nodes, virtual machines, containers, storage, Ceph and backups. "
+                       "NetMedic only reads. It never starts, stops, moves or deletes anything. If a node fails, you get one incident that lists every guest: still down, started elsewhere, or running again. Whoever stops a guest in Proxmox on purpose causes no incident."),
+    ("Are the backups good?", "The page Backup protection compares every virtual machine and container with its backups. Protected means that the last backup worked and is recent enough for its policy. Policies say how old a backup may be; an administrator can change them. A verified backup is intact, but only a restore that was tried shows that it works."),
     ("Tickets", "Technicians can send what NetMedic has found to Zoho Desk as a ticket. The text is written for them, and they can change it before it is sent. If there is a ticket about the same problem already, NetMedic shows that one instead of making another. Passwords are always taken out."),
     ("What Changed?", "NetMedic compares the network with a known good baseline, and explains every difference in plain words, the most important one first. It shows what is different, not who changed it. If nothing is different although something does not work, the reason is probably outside this server."),
     ("Messages when something fails", "An administrator can have NetMedic send a message by email or to a chat when something stops working and when it works again. One cause makes one message: if the router fails, you are not told about everything behind it. Nothing is sent during planned maintenance, and quiet hours keep messages back until they are over."),

@@ -82,7 +82,7 @@ class Reports(Helpers):
         return {k["id"]: k for k in self.ok("GET", "/api/reports", cookie=cookie)["kinds"]}
 
     def test_every_kind_in_every_period_and_form(self):
-        self.assertEqual(list(reporting.kinds()), KINDS)
+        self.assertEqual([k for k in reporting.kinds() if not k.startswith("virt-")], KINDS)          # those have a test file of their own
         mine = self.kinds()
         self.assertEqual(sorted(mine), sorted(KINDS))
         for key, k in mine.items():

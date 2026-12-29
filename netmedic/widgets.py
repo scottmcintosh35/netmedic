@@ -21,7 +21,7 @@ from .monitoring import PERIODS
 from .permissions import Names, allowed
 
 KINDS = {}                                             # {id: about}, in the order of the list for adding one
-SECTIONS = ["Overview", "Incidents and warnings", "Performance", "Locations", "Devices and ports", "Connected systems", "History", "For everybody", "NetMedic itself"]
+SECTIONS = ["Overview", "Incidents and warnings", "Performance", "Locations", "Devices and ports", "Connected systems", "Virtualization", "History", "For everybody", "NetMedic itself"]
 RANGES = [(k, v[0]) for k, v in PERIODS.items()]
 SEVERITIES = [("problem", "Only problems"), ("attention", "Warnings and problems")]
 NETWORK = ("switch", "router", "access_point")
@@ -228,4 +228,4 @@ def answer(r, wanted, common=None, have=None):
     return out
 
 
-from . import widgetsnet, widgetslink, widgetsown          # noqa: E402,F401 -- they register their kinds; the order is that of the list
+from . import widgetsnet, widgetslink, widgetsvirt, widgetsown          # noqa: E402,F401 -- they register their kinds; the order is that of the list

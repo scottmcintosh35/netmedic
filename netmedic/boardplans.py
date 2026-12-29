@@ -1,4 +1,4 @@
-"""The six dashboards that come with NetMedic. They can be used as they are, or copied and changed."""
+"""The seven dashboards that come with NetMedic. They can be used as they are, or copied and changed."""
 
 W = lambda kind, w=None, h=None, title="", filter=None, **options: {"kind": kind, "w": w, "h": h, "title": title, "filter": filter or {}, "options": options}          # noqa: E731
 PLANS = [
@@ -15,6 +15,8 @@ PLANS = [
         W("health", 6, 3), W("score", 3, 3), W("recovery", 3, 3), W("uptime", 6, 4), W("totals", 6, 4, filter={"range": "90d"}), W("reliability", 12, 4), W("latency", 6, 4, "Response time over 90 days", {"range": "90d"}), W("departments", 6, 4), W("calendar", 4, 5), W("siteuptime", 8, 5)]},
     {"id": "servers", "name": "Server Room", "text": "For the room with the machines: servers, power, temperature and storage.", "icon": "server", "refresh": 30, "widgets": [
         W("incidents", 6, 4, "Critical infrastructure incidents", what="critical"), W("availability", 6, 4, "Important servers", {"group": "server"}), W("devices", 6, 4, "Network equipment", {"group": "network"}, show="all"), W("ups", 6, 4), W("temperatures", 6, 4), W("storage", 6, 4)]},
+    {"id": "virtual", "name": "Virtualization", "text": "For Proxmox: clusters, guests, High Availability, Ceph, storage and backups.", "icon": "server", "refresh": 30, "widgets": [
+        W("virtual", 12, 5), W("vguests", 4, 4), W("vbackups", 4, 4), W("vha", 4, 4), W("vceph", 4, 4), W("vnodes", 4, 4), W("vstorage", 4, 4), W("vload", 6, 4), W("vevents", 6, 4), W("vcapacity", 6, 4), W("vload", 6, 4, "Memory of the clusters", what="memory")]},
 ]
 BY_ID = {p["id"]: p for p in PLANS}
 

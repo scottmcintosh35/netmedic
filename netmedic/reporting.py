@@ -32,7 +32,13 @@ ADVICE = {"gateway": "Check the router: its power, its cables, and its own log a
           "service": "Ask whoever runs %s what happened at these times.",
           "device": "Check the power, the cable and the network port of %s.",
           "port": "Check the cable of %s, and what it leads to.",
-          "site": "Check the network and the NetMedic there: %s."}
+          "site": "Check the network and the NetMedic there: %s.",
+          "vcluster": "Check the network between the nodes of the cluster %s.",
+          "vnode": "Check the power, the network and the log of the node %s.",
+          "vceph": "Read the explanation of the warnings of %s on its page.",
+          "vstore": "Check %s and the network to it.",
+          "vguest": "Look at the last tasks and the log of %s.",
+          "vbackup": "Check the power, the network and the log of the backup server %s."}
 
 
 def kind(id, label, text, icon, asks=("period",), periods=BROAD, need="read", here=False, csv=True):
@@ -44,7 +50,7 @@ def kind(id, label, text, icon, asks=("period",), periods=BROAD, need="read", he
 
 
 def kinds():
-    from . import reportdev, reportnet, reportout                     # noqa: F401 - they register their kinds
+    from . import reportdev, reportnet, reportout, reportvirt         # noqa: F401 - they register their kinds
     return KINDS
 
 
@@ -291,6 +297,9 @@ def catalog(app, who, now, wanted=""):
         mine = [k for k in mine if k["id"] != "tickets"]
     if not (r.links.ports and r.links.ports.on and r.links.used()):
         mine = [k for k in mine if k["id"] != "interfaces"]
+    from .reportvirt import usable
+    if not usable(app, who):
+        mine = [k for k in mine if not k["id"].startswith("virt-")]
     out = {"now": now, "kinds": [{f: k[f] for f in ("id", "label", "text", "icon", "asks", "periods", "csv")} for k in mine], "periods": PERIODS, "sites": [{"id": k, "name": v or "This location"} for k, v in r.names.items()],
            "appendix": r.technical, "hide": bool(settings.current()["redact_reports"]) if r.technical else None, "today": localtime.parts(now).strftime("%Y-%m-%d"), "problem": app.monitor.problem if not app.monitor.store else None}
     asks = next((k["asks"] for k in mine if k["id"] == wanted), [])

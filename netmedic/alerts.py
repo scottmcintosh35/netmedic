@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 
 from . import incidents, journal, localtime, notices, settings
 from .core import VERSION, UserError
-from .parts import ORDER, plain
+from .parts import ORDER, VIRTUAL, plain
 from .privacy import safe_text
 from .reports import when
 from .settings import host_name, web_url, write_json
@@ -404,7 +404,7 @@ class Alerts:
 
     def hold(self, monitor, t, i, s, now):
         """Why no message is sent about this open problem yet, or None. Also notes the part that caused it."""
-        if self.maintenance(t.key, now):
+        if self.maintenance(t.key, now) or t.kind in VIRTUAL and i["planned"]:
             return "maintenance"
         if t.kind in ("device", "port") and not t.what["tell"]:
             return "not wanted"
@@ -497,7 +497,7 @@ class Alerts:
         where = lambda i: {"site": int(i["key"][5:]) if i["part"] == "site" else 0, "device": int(i["key"].split(":")[1]) if i["part"] in ("device", "port") else None}
         causes = {i["id"]: monitor.blame(t, i, s) for t, i in open_now}
         for t, i in open_now:
-            if i["noticed"] or self.maintenance(t.key, now) or any(causes[i["id"]]):        # something else is the cause, or it is too early to tell
+            if i["noticed"] or self.maintenance(t.key, now) or t.kind in VIRTUAL and i["planned"] or any(causes[i["id"]]):        # something else is the cause, or it is too early to tell
                 continue
             head, meaning = plain(i["kind"], t.kind, t.name)
             also = [x.name for x, j in open_now if x is not t and j["kind"] == "down" and (j["cause"] == t.key or j["cid"] and j["cid"] == i["cid"])] if i["kind"] == "down" else []

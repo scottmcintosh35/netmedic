@@ -1581,7 +1581,7 @@ class Backup(Base):
                 f.write(bad)
             self.assertRaises(UserError, b.preview, os.path.basename(where))
         self.refused(self.forge(name, lambda m: m["files"]["settings.json"].update(sha256="0" * 64)), "settings.json is not as it was")
-        self.refused(self.forge(name, lambda m: m.update(format=6, version="9.0")), "NetMedic 9.0, which is newer")
+        self.refused(self.forge(name, lambda m: m.update(format=7, version="9.0")), "NetMedic 9.0, which is newer")
         self.refused(self.forge(name, lambda m: m["files"].pop("settings.json")), "not complete")
         self.refused(self.forge(name, lambda m: m.update(program="x")), "not a backup of NetMedic")
         for strange in ("../../etc/passwd", "/etc/passwd", "password", "baselines/../x.json", "history/runs/x.json", "SETTINGS.json"):

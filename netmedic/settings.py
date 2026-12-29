@@ -20,7 +20,7 @@ PARTS = [("gateway", "Router"), ("internet", "Internet"), ("dns", "Name lookup")
 
 GROUPS = [("general", "General"), ("diagnostics", "Diagnostics"), ("limits", "Thresholds"), ("privacy", "Privacy"),
           ("monitoring", "Monitoring"), ("early", "Early warnings"), ("devices", "Devices"), ("sites", "Locations"), ("storage", "How long the history is kept"), ("backup", "Backups by schedule"), ("alerts", "When to send a message"),
-          ("quiet", "Quiet hours"), ("digest", "Summaries"), ("outages", "Finding the common cause"), ("flapping", "Parts that come and go"), ("escalation", "When nobody reacts"), ("changes", "History of changes")]
+          ("quiet", "Quiet hours"), ("digest", "Summaries"), ("outages", "Finding the common cause"), ("flapping", "Parts that come and go"), ("escalation", "When nobody reacts"), ("changes", "History of changes"), ("virtual", "Virtualization")]
 # What the history of changes can record: (key, label)
 CHANGES = [("address", "IP and hardware addresses"), ("name", "Names of devices"), ("port", "Which switch port a device uses"), ("vlan", "VLANs of ports"), ("wireless", "Which access point a device uses"), ("link", "Speed and duplex of ports, and ports turned on or off"), ("poe", "Power over Ethernet"),
            ("firmware", "Firmware versions"), ("model", "Manufacturer, model and serial number"), ("place", "Location and department"), ("inventory", "Other details of the inventory (GLPI and NetBox)"), ("dns", "Name lookup of saved services"), ("gateway", "Router and way to the internet"),
@@ -137,6 +137,17 @@ SCHEMA += [
     ("changes", "change_kinds", "many", [k[0] for k in CHANGES], "What is recorded", "Only what a source reports: SNMP, NetBox, GLPI, Zabbix, the scan of the network, and what people change in NetMedic.", CHANGES),
     ("changes", "change_tell", "many", [], "What appears in the notification center", "Each kind that you choose here gives an entry when it changes. Several changes at the same time are one entry.", CHANGES),
     ("changes", "change_mail", "flag", False, "Send these also by email and webhook", "Only what is chosen above.", None),
+    ("virtual", "virt_cpu", "number", 90, "Node: warn when the processors are busier than (%)", "On average over more than an hour.", (10, 100)),
+    ("virtual", "virt_memory", "number", 92, "Node: warn when the memory is fuller than (%)", "On average over more than an hour.", (10, 100)),
+    ("virtual", "virt_wait", "number", 20, "Node: warn when processors wait for disks longer than (%)", "Proxmox calls it I/O delay.", (1, 100)),
+    ("virtual", "virt_storage", "number", 85, "Storage, pool or datastore: warn when it is fuller than (%)", "", (10, 99)),
+    ("virtual", "virt_osd", "number", 80, "Disk of Ceph: warn when it is fuller than (%)", "Ceph itself warns at 85% and stops writing at 95%.", (10, 94)),
+    ("virtual", "virt_stuck", "number", 15, "High Availability: a guest is stuck after (minutes)", "For example, while it is being moved.", (2, 1440)),
+    ("virtual", "virt_flaps", "number", 3, "High Availability: warn after so many unexpected moves in 24 hours", "", (2, 50)),
+    ("virtual", "virt_backup", "flag", True, "Warn about guests without a good backup", "It follows the policies on the page Backup protection. It needs a connection to Proxmox Backup Server.", None),
+    ("virtual", "virt_hours", "number", 14, "Keep values of each hour for (days)", "", (2, 90)),
+    ("virtual", "virt_long", "number", 730, "Keep values of each day for (days)", "Needed for forecasts and long reports.", (30, 1900)),
+    ("virtual", "virt_tasks", "number", 90, "Keep the tasks for (days)", "", (7, 730)),
     ("changes", "change_days", "number", 365, "Keep the changes for (days)", "Longer than the measurements, because they need little space.", (7, 3650)),
     ("changes", "change_gone", "number", 3, "A record counts as removed after so many complete readings without it", "One reading that failed or stopped in the middle never removes anything.", (2, 20)),
 ]

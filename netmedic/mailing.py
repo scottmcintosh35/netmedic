@@ -89,10 +89,11 @@ class Mailing:
         return [dict(json.loads(r["data"]), id=r["id"], last=r["last"], sent=r["sent"], error=r["error"]) for r in self.store.all("SELECT * FROM mailing ORDER BY id")]
 
     def view(self, now):
+        from . import reportvirt                           # it registers its kinds after the others
         kinds, names = {k["id"]: k for k in usable()}, self.app.monitor.names()
         rows = [dict(r, label=kinds.get(r["kind"], {}).get("label", r["kind"]), site_name=names.get(r["site"], ""), next=due_at(r["every"], r["at"], now)[1] if r["on"] else None) for r in self.rows()]
         email = self.app.monitor.alerts.email
-        return {"now": now, "rows": rows, "kinds": list(kinds.values()), "every": EVERY, "forms": FORMS, "sites": [{"id": k, "name": v or "This location"} for k, v in names.items()] if len(names) > 1 else [], "email": bool(email["on"]), "usual": email["to"]}
+        return {"now": now, "rows": rows, "kinds": [k for k in kinds.values() if not k["id"].startswith("virt-") or reportvirt.usable(self.app, person(MAIN, "administrator"))], "every": EVERY, "forms": FORMS, "sites": [{"id": k, "name": v or "This location"} for k, v in names.items()] if len(names) > 1 else [], "email": bool(email["on"]), "usual": email["to"]}
 
     def save(self, data, now, key=None):
         x = clean(data, self.app.monitor.names())

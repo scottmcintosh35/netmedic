@@ -1,6 +1,6 @@
 // Where the things on the network map are drawn. Only arithmetic: no page, no server, so that it can be tested alone.
 export const NODE = {w: 166, h: 60}, CELL = {w: 186, h: 104}, HEAD = 46, PAD = 18;
-const ORDER = {internet: 0, firewall: 1, router: 2, core: 3, switch: 4, hypervisor: 5, access_point: 5, storage: 6, server: 6, backup: 6, vm: 7, ups: 7, site: 8, other: 8, phone: 9, printer: 9, camera: 9, workstation: 10}, SURE = {verified: 0, defined: 1, inferred: 2, unknown: 3};
+const ORDER = {internet: 0, firewall: 1, router: 2, core: 3, switch: 4, hypervisor: 5, cluster: 4, container: 7, access_point: 5, storage: 6, server: 6, backup: 6, vm: 7, ups: 7, site: 8, other: 8, phone: 9, printer: 9, camera: 9, workstation: 10}, SURE = {verified: 0, defined: 1, inferred: 2, unknown: 3};
 const byOrder = (a, b) => (ORDER[a.kind] ?? 8) - (ORDER[b.kind] ?? 8) || a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1);
 
 /** Blocks {w, h, put(x, y, way)} side by side, in as many rows as look well. each(block, x, y, row): called when their places are known. */

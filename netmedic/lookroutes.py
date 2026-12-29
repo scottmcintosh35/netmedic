@@ -4,7 +4,7 @@ import json
 import re
 import time
 
-from . import boards, branding, finder, known, linkroutes, profile, reporting, settings, statuspage, topology, wallboards, widgets
+from . import boards, branding, finder, known, linkroutes, profile, reporting, settings, statuspage, topology, virtroutes, wallboards, widgets
 from .core import UserError
 from .dashstore import only
 from .permissions import allowed
@@ -185,7 +185,7 @@ def _device(c, rest):
 
 def _reports(c, rest):
     """The kinds of reports and what can be chosen for them, or one report: for the page, or as a file."""
-    m = re.match(r"^/([a-z]{3,20})$", rest)
+    m = re.match(r"^/([a-z][a-z-]{2,19})$", rest)
     if c.method != "GET" or rest and not m:
         return MISSING
     c.store()
@@ -245,6 +245,7 @@ def status(handler, app, who):
 
 
 ROUTES = {"reports": _reports, "known": _known, "page": _page, "map": _map, "device": _device, "brand": _brand, "search": _search, "boards": _boards, "widgets": _widgets, "walls": _walls}
+ROUTES.update(virtroutes.ROUTES)
 
 
 def public(handler, app, path):
