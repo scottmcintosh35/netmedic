@@ -154,8 +154,6 @@ class Glpi(Service):
         if isinstance(data, dict) and "phone_ips" in data:          # the name of this setting up to version 1.12.0
             data = dict({k: v for k, v in data.items() if k != "phone_ips"}, **({} if "net_on" in data else {"net_on": data["phone_ips"]}))
         out, old = super().cleaned(data), self.set
-        if isinstance(data, dict) and "net_on" not in data and not old["url"] and self.reads_all(out):
-            out["net_on"] = True                           # a new connection with the older API alone tells all addresses, as ever
         if out["client_id"] != old["client_id"]:           # another client: its secret and its access are other ones too
             out["refresh"] = ""
             if not (isinstance(data.get("client_secret"), str) and data["client_secret"].strip()):
@@ -226,7 +224,8 @@ class Glpi(Service):
         out = super().view()
         if not s["url"]:                                   # a new connection: it is proposed, and everybody can see it and turn it off
             for f in out["fields"]:
-                f["value"] = True if f["key"] == "net_on" else f["value"]
+                if f["key"] == "net_on":
+                    f["value"] = True
         return dict(out, callback=glpi_oauth.CALLBACK, redirect=glpi_oauth.redirect(s), connected=bool(s["refresh"]), protected=not s["address"] or glpi_oauth.protected(s))
 
     def try_settings(self, data):

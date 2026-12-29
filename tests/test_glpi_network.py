@@ -602,6 +602,12 @@ class Updating(Net):
         self.assertFalse(self.g.set["net_on"])
         self.assertNotIn("phone_ips", self.g.stored())
 
+    def test_a_new_connection_proposes_it(self):
+        shown = lambda: next(f["value"] for f in self.g.view()["fields"] if f["key"] == "net_on")          # noqa: E731
+        self.assertTrue(shown())
+        self.connect(net_on=False)
+        self.assertFalse(shown())
+
     def test_nobody_gets_something_new_unasked(self):
         self.assertFalse(self.file(client_id="c", client_secret="s", refresh="r")["net_on"])
         self.assertFalse(self.file(client_id="c", client_secret="s", refresh="r", user_token="t")["net_on"])

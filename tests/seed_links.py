@@ -179,7 +179,7 @@ def glpi(links, now):
     g.asset("Phone", "TEL-101", user=kim, group="Administration", maker="Example Voice", model="V45", serial="EXV45F", location="Main office > Reception", nics=[("LAN", "00:00:5e:00:53:07", ["192.0.2.71"])])
     g.asset("NetworkEquipment", "SW-WAREHOUSE", group="IT", maker="Example Networks", model="ES-8", serial="EXS8G", type="Switch", location="Warehouse")
     x = links.services["glpi"]
-    x.save({"on": True, "url": "http://localhost:%d" % g.port, "user_token": sim_glpi.TOKEN})          # another name than that of NetMedic, so that for a browser it is another website
+    x.save({"on": True, "url": "http://localhost:%d" % g.port, "user_token": sim_glpi.TOKEN, "net_on": True})          # another name than that of NetMedic, so that for a browser it is another website
     x.run()
     if x.state()["error"]:
         raise SystemExit("GLPI: " + x.state()["error"])
