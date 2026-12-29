@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.12.0
+
+NetMedic now knows Proxmox VE clusters, Ceph and Proxmox Backup Server. It only reads there. All data and settings stay as they are. The guide, with the steps to make a token: [Virtualization](docs/virtualization.md).
+
+### New
+
+* **Several clusters, single servers and backup servers**, each with addresses for failover, an API token that is stored encrypted, its own authority, location and intervals. The test names every right that is missing. SSH is not needed.
+* **Virtualization** in the menu: clusters, nodes, virtual machines, containers, High Availability, storage, Ceph, backups, tasks, alerts, curves and capacity planning, over all clusters or one.
+* **One incident for a failed node.** It lists every guest: still down, started elsewhere by High Availability, runs again. It says what the failure means for storage and backups. Planned moves, shutdowns in Proxmox and maintenance are no incidents.
+* **Warnings** for load, disks and storage that fill up, High Availability that gives up, is stuck or moves a guest again and again, and a cluster without quorum.
+* **Ceph in plain words**: each warning with its meaning and what to look at. Raw space and really usable space are kept apart.
+* **Backup protection**: which guest has a good and recent backup, by policies that you can change. A verified backup is not a tested restore, and the page says so.
+* **Capacity planning**: when something will be full, whether the guests of the largest node fit elsewhere, and guests that got far too much or too little. Estimates are called estimates.
+* **Thirteen reports**, also by email, **ten widgets** and a dashboard *Virtualization*. Guests are a layer of the network map that can be opened node by node.
+* Guests are joined with devices from GLPI, NetBox and Zabbix, never made twice. What is not clear, you decide.
+
+### Good to know
+
+* Nothing new runs until you connect a cluster. The new file `virt.db` is made then; no other file is converted.
+* No new package, port or right for the container is needed. The server of NetMedic has to reach port 8006 of the nodes and 8007 of the backup servers.
+* A backup of NetMedic with a connection to Proxmox cannot be restored in 1.11.0 or earlier.
+* It was tested with simulated clusters, not with real ones. See [Limits](docs/virtualization.md#limits).
+
 ## 1.11.0
 
 NetMedic now finds what is behind several failures, and remembers what was changed in the network. All data and settings stay as they are. There is no version 1.10. The guide: [Outages](docs/outages.md).

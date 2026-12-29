@@ -2,6 +2,8 @@
 """Clusters and backup servers, against simulated ones. Nothing here talks to a real one."""
 import json
 import os
+import shutil
+import subprocess
 import sys
 import time
 import unittest
@@ -329,6 +331,52 @@ class Happenings(Virtual):
         self.sim.broken = {"/ceph/": (500, "got timeout")}
         self.read(self.x)
         self.assertEqual(self.part("ceph", "Ceph")["live"]["status"], "unread", "a Ceph that does not answer does not disappear")
+
+
+class Certificates(Virtual):
+    """Certificates as Proxmox makes them for itself: once without the extension that strict programs ask for, and a backup server without any authority."""
+
+    def made(self, name, *more):
+        run = lambda *a: subprocess.run(("openssl",) + a, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)          # noqa: E731
+        at = lambda n: os.path.join(self.links.data, name + "-test." + n)          # noqa: E731
+        text = lambda n: open(at(n), encoding="ascii").read()          # noqa: E731
+        return run, at, text
+
+    @unittest.skipUnless(shutil.which("openssl"), "openssl is not installed")
+    def test_a_cluster_with_its_own_authority(self):
+        for name, more in (("old", ()), ("new", ("-addext", "keyUsage=critical,keyCertSign,cRLSign"))):
+            run, at, text = self.made(name)
+            run("req", "-batch", "-days", "2", "-new", "-x509", "-nodes", "-newkey", "rsa:2048", *more, "-keyout", at("ca.key"), "-out", at("ca.pem"), "-subj", "/CN=Proxmox Virtual Environment/OU=0123/O=PVE Cluster Manager CA/")
+            run("req", "-batch", "-new", "-nodes", "-newkey", "rsa:2048", "-keyout", at("key"), "-out", at("csr"), "-subj", "/OU=PVE Cluster Node/O=Proxmox Virtual Environment/CN=node1")
+            with open(at("ext"), "w", encoding="ascii") as f:
+                f.write("basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1,IP:::1,DNS:localhost,DNS:node1\n")
+            run("x509", "-req", "-in", at("csr"), "-days", "2", "-CA", at("ca.pem"), "-CAkey", at("ca.key"), "-CAcreateserial", "-extfile", at("ext"), "-out", at("pem"))
+            with open(at("both"), "w", encoding="ascii") as f:
+                f.write(text("pem") + text("key"))
+            sim = Cluster(cert=at("both"))
+            self.addCleanup(sim.close)
+            x = self.v.add("pve", {"label": name, "on": True, "urls": sim.urls, "user": USER, "secret": SECRET})
+            x.run()
+            self.assertIn("certificate", x.state()["error"], name)
+            self.assertEqual(self.v.db.parts("node", x.name), [], "nothing was read, and the token was not sent")
+            x.save({"ca": text("ca.pem")})
+            x.run()
+            self.assertEqual((x.state()["error"] or "", len(self.v.db.parts("node", x.name))), ("", 3), name)
+
+    @unittest.skipUnless(shutil.which("openssl"), "openssl is not installed")
+    def test_a_backup_server_without_an_authority(self):
+        run, at, text = self.made("pbs")
+        with open(at("cnf"), "w", encoding="ascii") as f:
+            f.write("[req]\ndistinguished_name=d\nx509_extensions=e\nprompt=no\n[d]\nO=Proxmox Backup Server\nCN=backup\n[e]\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1,IP:::1,DNS:localhost,DNS:backup\n")
+        run("req", "-batch", "-new", "-x509", "-days", "2", "-nodes", "-newkey", "rsa:2048", "-config", at("cnf"), "-keyout", at("key"), "-out", at("pem"))
+        with open(at("both"), "w", encoding="ascii") as f:
+            f.write(text("pem") + text("key"))
+        sim, x = self.backup(Backup(cert=at("both")))
+        x.run()
+        self.assertIn("certificate", x.state()["error"])
+        x.save({"ca": text("pem")})
+        x.run()
+        self.assertFalse(x.state()["error"])
 
 
 class Backups(Virtual):

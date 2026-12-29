@@ -4,7 +4,7 @@
 # It uses a container and a volume of its own, and removes both at the end.
 set -eu
 export MSYS_NO_PATHCONV=1                                  # Git for Windows: leave /data alone
-NEW=$1 OLD=${2:-ghcr.io/scottmcintosh35/netmedic:1.9.2} NAME=netmedic-persistence-$$
+NEW=$1 OLD=${2:-ghcr.io/scottmcintosh35/netmedic:1.11.0} NAME=netmedic-persistence-$$
 trap 'docker rm -f "$NAME" > /dev/null 2>&1 || true; docker volume rm "$NAME" > /dev/null 2>&1 || true' EXIT INT TERM
 
 replace() {
@@ -79,6 +79,18 @@ def causes():                                              # what 1.11.0 stores:
     assert [r["label"] for r in call("/api/mailings")["rows"]] == ["Outage report"]
     r = next(x for x in call("/api/outages?view=all")["rows"] if x["cause"] == "Ledger")
     assert (r["assignee"], r["severity"]) == ("administrator", "critical"), r
+def clusters():                                            # what 1.12.0 stores: a cluster whose token is encrypted, and the policies of backups
+    import glob, os, sys
+    c = [x for x in call("/api/connections")["connections"] if x["id"].startswith("pve-")]
+    assert [(x["id"], x["on"]) for x in c] == [("pve-1", True)], c
+    d = call("/api/connections/pve-1")
+    f = {x["key"]: x for x in d["fields"]}
+    assert (f["urls"]["value"].split(), f["user"]["value"], f["secret"].get("set")) == (["https://127.0.0.1:9"], "netmedic@pve!monitoring", True), f
+    assert "local-test-cluster-secret" not in json.dumps(d) and not [p for p in glob.glob("/data/**", recursive=True) if os.path.isfile(p) and b"local-test-cluster-secret" in open(p, "rb").read()], "a token lies readable on the disk"
+    sys.path.insert(0, "/usr/local/bin/netmedic")
+    from netmedic import termstore
+    assert "local-test-cluster-secret" in json.dumps(termstore.Vault("/data").open(json.load(open("/data/pve-1.json"))["secret"]["sealed"]))
+    assert call("/api/system")["rows"] and call("/api/virtual")["pve"] == 1
 def shown():
     return call("/api/monitor?period=24h")
 HTTPS, inside = {"X-Netmedic": "1", "X-Forwarded-For": "127.0.0.2", "X-Forwarded-Proto": "https"}, [""]
@@ -154,7 +166,9 @@ ssh_kept()
 call("/api/incidents/%d" % case["id"], {"note": "Seen after the update"})
 call("/api/devices", {"name": "Test switch", "category": "switch", "address": "192.0.2.2"})
 assert not any(c["on"] for c in call("/api/connections")["connections"]), "a connection is on after the update"
-assert not os.path.exists("/data/connect.db"), "there is a file that nobody needs yet"
+assert not os.path.exists("/data/connect.db") and not os.path.exists("/data/virt.db"), "there is a file that nobody needs yet"
+call("/api/connections/new/pve", {"label": "Lab", "on": True, "urls": "https://127.0.0.1:9", "user": "netmedic@pve!monitoring", "secret": "local-test-cluster-secret"})
+clusters()
 call("/api/connections/zabbix", {"on": True, "url": "http://127.0.0.1:9", "plain": True, "token": "local-test-token"})
 key = call("/api/connections/snmp/profiles", {"name": "Switches", "version": "3", "user": "reader", "auth": "sha256", "auth_password": "local-test-token-1", "priv": "aes", "priv_password": "local-test-token-2"})["saved"]
 call("/api/connections/snmp", {"on": True, "timeout": 1, "tries": 1})
@@ -200,7 +214,7 @@ assert {"branding", "boards", "map", "statuspage"} <= {p["part"] for p in call("
 replace "$NEW"
 ask "a killed and replaced container: the history goes on" '
 before("Hanna", "Bert", "Lea")
-linked(), looks(), ssh_kept(), causes()
+linked(), looks(), ssh_kept(), causes(), clusters()
 assert refused("Bert", "local-test-bert-1") and call("/api/access")["rules"]["idle_hours"] == 8 and any(e["text"] == "Role saved" for e in call("/api/access/log")["events"])
 began, had = float(open("/data/expected").read()), points()
 wait(lambda: points() > had, 45)
@@ -216,7 +230,7 @@ assert r["restored"]["parts"] and [d["name"] for d in call("/api/devices")["devi
 looks(), causes()                                          # the note and the line on the map belong to the device again
 call("/api/connections/zabbix", method="DELETE")
 r = call("/api/backup/restore", {"name": made, "parts": ["connections"], "password": "local-test-backup"})
-linked()'
+linked(), clusters()'
 replace "$OLD"
 ask "back to the version before: it works, and lets nobody in whom it would not limit" '
 version = tuple(map(int, call("/api/session")["version"].split(".")))
@@ -244,7 +258,7 @@ before("Hanna", "Bert", "Lea")
 assert refused("Bert", "local-test-bert-1") and call("/api/login", {"name": "Lea", "password": "local-test-lea-1"}, cookie=[""])["ok"]
 assert shown()["on"] and history()[1]["start"] == float(open("/data/expected").read()) and [b["name"] for b in call("/api/baselines")] == ["First"]
 assert [d["name"] for d in call("/api/devices")["devices"] if d["name"] != "SSH router"] == ["Test switch"] and len(call("/api/backup")["files"]) >= 2
-linked(), looks(), ssh_kept(), causes()
+linked(), looks(), ssh_kept(), causes(), clusters()
 role = next(r for r in call("/api/access")["roles"] if r["label"] == "Help desk")
 assert "wallboards" in role["chosen"], role
 print("the history file has %d KB" % (shown()["size"] / 1024))'

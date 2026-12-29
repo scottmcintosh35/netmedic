@@ -27,7 +27,7 @@ def split(ref):
 class Pbs(Virtual):
     kind, scheme, port, sort = "pbs", "PBSAPIToken", 8007, "Proxmox Backup Server"
     groups = [("read", "Connection", "One backup server. NetMedic only reads."), ("how", "What is read, and how often", "")]
-    fields = [tuple(f[:5]) + ({"urls": "For example https://192.0.2.20:8007. Several lines only if the same server has several addresses.", "user": "For example netmedic@pbs!monitoring. The guide shows how to make it, step by step.",
+    fields = [tuple(f[:5]) + ({"urls": "For example https://backup.example.net:8007. Several lines only if the same server has several addresses.", "user": "For example netmedic@pbs!monitoring. The guide shows how to make it, step by step.",
                               "ca": "Only if the server does not have a certificate of a public authority. Proxmox Backup Server makes its own: paste the content of /etc/proxmox-backup/proxy.pem."}.get(f[1], f[5]), f[6]) for f in ACCESS] + [
         ("how", "every", "number", 5, "Read the state every (minutes)", "", (1, 60)),
         ("how", "details", "number", 20, "Read the list of backups every (minutes)", "The list is long if there are many backups.", (5, 1440)),

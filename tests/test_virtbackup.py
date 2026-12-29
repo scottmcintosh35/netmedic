@@ -6,11 +6,14 @@ import shutil
 import sys
 import unittest
 import zipfile
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from netmedic import protect, web  # noqa: E402
+from netmedic.core import UserError  # noqa: E402
 from sim_virtual import SECRET, Backup, Cluster  # noqa: E402
+from test_virtual import Box  # noqa: E402
 from test_virtwatch import Whole  # noqa: E402
 
 PASSWORD = "a password for the backup"
@@ -50,6 +53,25 @@ class Kept(Whole):
         os.makedirs(app.backups.folder, exist_ok=True)
         shutil.copy(os.path.join(self.app.backups.folder, name), os.path.join(app.backups.folder, name))
         return app
+
+    def test_the_safety_backup_keeps_the_tokens_sealed(self):
+        name = self.app.backups.make("manual", False, True, PASSWORD)
+        safety = self.app.backups.restore(name, ["connections"], PASSWORD, "Ada")["safety"]
+        for root, _, files in os.walk(self.app.links.data):
+            for f in files:
+                path = os.path.join(root, f)
+                texts = [open(path, "rb").read()]
+                if zipfile.is_zipfile(path):
+                    with zipfile.ZipFile(path) as z:
+                        texts += [z.read(n) for n in z.namelist()]
+                self.assertFalse([t for t in texts if SECRET.encode() in t], "the token lies readable in " + f)
+        self.x.save({"on": False, "urls": "https://192.0.2.1:8006", "secret": "something else"})
+        self.app.backups.restore(safety, ["connections"], None, "Ada")
+        self.assertEqual([(x.on, x.set["secret"], x.addresses()) for x in self.v.all()], [(True, SECRET, self.a.urls.split()), (True, SECRET, self.p.urls.split())], "and it undoes everything")
+        app = self.other(safety)                          # with another key it is not to be opened: somebody has to enter it again
+        with mock.patch.object(Box, "open", side_effect=UserError("made with another key")):
+            app.backups.restore(safety, ["connections"], None, "Ada")
+        self.assertEqual([(x.on, x.set["secret"]) for x in app.links.virtual.all()], [(False, ""), (False, "")])
 
     def test_on_another_server_with_the_password(self):
         name = self.app.backups.make("manual", True, True, PASSWORD)

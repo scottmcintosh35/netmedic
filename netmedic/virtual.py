@@ -248,6 +248,19 @@ class Virtual(Service):
             db.write(*[("DELETE FROM %s WHERE %s = ?" % t, (self.name,)) for t in (("link", "service"), ("remote", "service"), ("service", "name"), ("sync_round", "service"), ("certificate", "service"))])
         self.links.virtual.forget(self.name)
 
+    def for_backup(self, private, sealed=False):
+        """sealed: the secret as it lies on the disk, for a file that stays on this server."""
+        out = super().for_backup(private)
+        return self.outward(out) if sealed else out
+
+    def fitting(self, stored):
+        if isinstance(stored.get("secret"), dict):
+            try:
+                stored = self.inward(stored)
+            except (UserError, KeyError, ValueError, TypeError, AttributeError):          # made with another key: somebody has to enter it again
+                stored = dict({k: v for k, v in stored.items() if k != "secret"}, left_out=list(stored.get("left_out", [])) + ["secret"])
+        return super().fitting(stored)
+
     def restore(self, stored):
         try:
             super().restore(stored)

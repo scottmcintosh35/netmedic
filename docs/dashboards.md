@@ -17,7 +17,7 @@ Everybody who can sign in may have dashboards of their own, and each widget show
 
 ## Templates
 
-**Dashboards** in the menu lists six that are ready to use:
+**Dashboards** in the menu lists seven that are ready to use:
 
 | Template | For |
 |---|---|
@@ -27,6 +27,7 @@ Everybody who can sign in may have dashboards of their own, and each widget show
 | Multi-Site | All locations: state, comparison, availability, outages, last reports |
 | Management | Availability, incidents, average recovery time, reliability and trends, departments |
 | Server Room | Important servers, network equipment, UPS batteries, temperatures, storage alerts |
+| Virtualization | [Proxmox](virtualization.md): clusters, guests, High Availability, Ceph, storage, backups, forecast |
 
 A template cannot be changed. **Make it mine** makes a copy of it that you can. A widget of a connection that is not set up says so; remove it from your copy if you do not need it.
 
@@ -88,6 +89,7 @@ Widgets that this version does not know are left out and named, and filters for 
 | Locations | Location status, Multi-site comparison, Site availability, Affected locations, Last reports, Department summaries |
 | Devices and ports | Device availability, Device inventory summary, Device search, SNMP switch health, Switch port utilization, UPS battery status, Device temperatures |
 | Connected systems | Recent SNMP traps, Zabbix problems, NetBox discrepancies, Zoho Desk open tickets, Storage alerts |
+| Virtualization | Clusters, Load of the nodes, Virtual machines and containers, Load of the clusters, High Availability, Ceph, Storage of clusters and backups, Backups of guests, Changes in the clusters, Capacity forecast |
 | History | Network health calendar, Monthly uptime, Incident totals, Average recovery time, Service reliability |
 | For everybody | Known interruptions, Common troubleshooting options, Recent diagnostic results, Contact IT, Submit a support ticket, Text |
 | NetMedic itself | System resource usage, Last successful backup, Configuration changes |

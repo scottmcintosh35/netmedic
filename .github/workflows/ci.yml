@@ -59,6 +59,9 @@ jobs:
           - {name: links-pages, set: --links, tests: "every page", part: 1/1}
           - {name: outage-flows, set: --outage, tests: "!every page", part: 1/1}
           - {name: outage-pages, set: --outage, tests: "every page", part: 1/1}
+          - {name: virtual-flows, set: --virtual, tests: "!every page", part: 1/1}
+          - {name: virtual-pages-1, set: --virtual, tests: "every page", part: 1/2}
+          - {name: virtual-pages-2, set: --virtual, tests: "every page", part: 2/2}
           - {name: look-flows, set: --look, tests: "!every page", part: 1/1}
           - {name: look-pages-1, set: --look, tests: "every page", part: 1/2}
           - {name: look-pages-2, set: --look, tests: "every page", part: 2/2}
