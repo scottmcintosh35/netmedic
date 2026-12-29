@@ -233,7 +233,7 @@ progress::-moz-progress-bar { background: var(--accent); }
 .scroll { overflow-x: auto; max-width: 100%; }
 table { border-collapse: collapse; width: 100%; font-size: .9375rem; }
 th { text-align: left; font-weight: 600; color: var(--dim); font-size: .875rem; white-space: nowrap; }
-th .sort { border: 0; background: none; box-shadow: none; color: inherit; font: inherit; padding: 4px 0; min-height: 0; text-align: inherit; cursor: pointer; } th .sort:hover { text-decoration: underline; } th[aria-sort="ascending"], th[aria-sort="descending"] { color: inherit; }
+th .sort { border: 0; background: none; box-shadow: none; color: inherit; font: inherit; padding: 0; min-height: 0; text-align: inherit; cursor: pointer; } th .sort:hover { text-decoration: underline; } th[aria-sort="ascending"], th[aria-sort="descending"] { color: inherit; }
 table.wide td { white-space: nowrap; }
 table.numbers th { white-space: normal; vertical-align: bottom; } table.numbers th, table.numbers td { padding-left: 4px; padding-right: 4px; min-width: 0; } table.numbers th { font-size: .8125rem; } table.numbers td:first-child a { white-space: nowrap; } @media (max-width: 1200px) { table.numbers .num { width: 1%; } table.numbers th { hyphens: auto; } }
 th, td { padding: 9px 16px 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }

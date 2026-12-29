@@ -5,7 +5,7 @@ from collections import Counter
 from . import incidents, localtime, reports, trail
 from .localtime import lasting
 from .outagebook import middle
-from .outages import RANK, SEVERITIES
+from .outages import RANK, SEVERITIES, titles
 from .reporting import Span, date_text, kind
 from .reportnet import coverage, numbers, nothing, times
 from .settings import CHANGES
@@ -24,6 +24,12 @@ def extra(p, cases):
         for o in p.store.all("SELECT cid, suspect, root_name, root_kind, confirmed, confidence, severity, assignee, detected, total, flaps, places, departments FROM outage WHERE cid IN (%s)" % ",".join(map(str, ids[i:i + 500]))):
             out[o["cid"]] = o
     return out
+
+
+def called(p, c, known):
+    """An outage in a few words. A confirmed cause gives it its name, as on its page."""
+    o = known.get(c["id"])
+    return "%s%s" % (p.where(c) + ": " if p.where(c) and c["part"] != "site" else "", titles(c, o)[0]) if o and o["confirmed"] and not c["site"] else p.named(c)
 
 
 def seconds_of(p, cases):
@@ -99,20 +105,20 @@ def outages(p):
     if unsure:
         p.cover("The cause of %s is only suspected, not confirmed. For these, the part that failed first is counted, not the suspected cause." % times(unsure, "outage"))
     for c in [c for c in cases if c["end"] is None][:6]:
-        p.finding("problem", "%s. It still goes on, since %s." % (p.named(c), reports.when(c["start"])), p.advice(c))
+        p.finding("problem", "%s. It still goes on, since %s." % (called(p, c, known), reports.when(c["start"])), p.advice(dict(c, part="device", name=known[c["id"]]["root_name"]) if called(p, c, known) != p.named(c) and str(known[c["id"]]["suspect"]).startswith("device:") else c))
     p.table("The least reliable parts", ["Part", "Outages", "Down for", "Between two failures"], [[n, k, lasting(t), lasting((p.span.seconds - t) / k) if k > 1 else "-"] for n, _, k, t in who[:25]], note="Between two failures: how long it worked on average, if it failed more than once.")
     table_places(p, cases, known)
     rows = []
     for c in sorted(cases, key=lambda c: (RANK.get((known.get(c["id"]) or {}).get("severity"), 9), -c["start"])):
         o = known.get(c["id"]) or {}
-        rows.append(["#%d" % c["id"], p.named(c), dict(SEVERITIES).get(o.get("severity"), "-"), reports.when(c["start"]), lasting((c["end"] or p.now) - c["start"]) + ("" if c["end"] else " so far"), o.get("total") or "-", "-" if p.hide else o.get("assignee") or "-"])
+        rows.append(["#%d" % c["id"], called(p, c, known), dict(SEVERITIES).get(o.get("severity"), "-"), reports.when(c["start"]), lasting((c["end"] or p.now) - c["start"]) + ("" if c["end"] else " so far"), o.get("total") or "-", "-" if p.hide else o.get("assignee") or "-"])
     p.table("The outages, the worst first", ["No.", "What", "How bad", "Began", "Lasted", "Affected", "Technician"], rows[:60], note="The first 60 of %d. The table for spreadsheets has all of them." % len(rows) if len(rows) > 60 else None)
     iso = lambda t: localtime.parts(t).strftime("%Y-%m-%d %H:%M:%S") if t else None          # noqa: E731
     values = []
     for c in cases:
         o = known.get(c["id"]) or {}
         since = lambda t: round(t - c["start"]) if t and t >= c["start"] else None          # noqa: E731,B023
-        values.append([c["id"], p.r.names.get(c["site"], ""), p.named(c), o.get("root_name") or c["name"], "yes" if o.get("confirmed") else "no", o.get("severity"), iso(c["start"]), iso(c["end"]), round((c["end"] or p.now) - c["start"]), since(o.get("detected")), since(c["acked"]), o.get("total"), ", ".join(split(o.get("places"))), ", ".join(split(o.get("departments"))), None if p.hide else o.get("assignee"), incidents.state(c)])
+        values.append([c["id"], p.r.names.get(c["site"], ""), called(p, c, known), o.get("root_name") or c["name"], "yes" if o.get("confirmed") else "no", o.get("severity"), iso(c["start"]), iso(c["end"]), round((c["end"] or p.now) - c["start"]), since(o.get("detected")), since(c["acked"]), o.get("total"), ", ".join(split(o.get("places"))), ", ".join(split(o.get("departments"))), None if p.hide else o.get("assignee"), incidents.state(c)])
     p.table_of_values(["Incident", "Location", "What", "Cause", "Confirmed", "Severity", "Began", "Ended", "Seconds", "Seconds until noticed", "Seconds until acknowledged", "Parts affected", "Locations", "Departments", "Technician", "State"], values)
     p.cover("Outages during planned maintenance are left out.", "An outage is noticed after several failed tests in a row, as set under Monitoring. How long it had really gone on before the first failed test is not known.")
 

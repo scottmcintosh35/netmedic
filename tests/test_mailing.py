@@ -116,6 +116,7 @@ class Sent(Helpers):
         self.assertIn("only suspected", json.dumps(self.section(r, "What this report is based on")))
         rows = list(csv.reader(io.StringIO(self.text("outages", period="30d", format="csv", hide=0).lstrip("\ufeff"))))
         one = dict(zip(rows[0], next(x for x in rows if x[0] == "1")))
+        self.assertEqual(one["What"].rpartition(": ")[2], "Switch A does not answer")
         self.assertEqual((one["Cause"], one["Confirmed"], one["Seconds"], one["Seconds until noticed"], one["Seconds until acknowledged"]), ("Switch A", "yes", "3600", "120", "300"))
 
     def test_the_report_about_changes(self):
