@@ -20,7 +20,11 @@ PARTS = [("gateway", "Router"), ("internet", "Internet"), ("dns", "Name lookup")
 
 GROUPS = [("general", "General"), ("diagnostics", "Diagnostics"), ("limits", "Thresholds"), ("privacy", "Privacy"),
           ("monitoring", "Monitoring"), ("early", "Early warnings"), ("devices", "Devices"), ("sites", "Locations"), ("storage", "How long the history is kept"), ("backup", "Backups by schedule"), ("alerts", "When to send a message"),
-          ("quiet", "Quiet hours"), ("digest", "Summaries")]
+          ("quiet", "Quiet hours"), ("digest", "Summaries"), ("outages", "Finding the common cause"), ("flapping", "Parts that come and go"), ("escalation", "When nobody reacts"), ("changes", "History of changes")]
+# What the history of changes can record: (key, label)
+CHANGES = [("address", "IP and hardware addresses"), ("name", "Names of devices"), ("port", "Which switch port a device uses"), ("vlan", "VLANs of ports"), ("wireless", "Which access point a device uses"), ("link", "Speed and duplex of ports, and ports turned on or off"), ("poe", "Power over Ethernet"),
+           ("firmware", "Firmware versions"), ("model", "Manufacturer, model and serial number"), ("place", "Location and department"), ("inventory", "Other details of the inventory (GLPI and NetBox)"), ("dns", "Name lookup of saved services"), ("gateway", "Router and way to the internet"),
+           ("device", "Devices added or removed"), ("restart", "Restarts"), ("monitoring", "What is watched, and how"), ("connection", "Connections to other systems"), ("admin", "Other settings and accounts"), ("vm", "Virtual machines that move to another host"), ("backup", "State of backups"), ("storage", "State of storage")]
 # (group, key, kind, default, label, help, choices or (lowest, highest))
 SCHEMA = [
     ("general", "site_name", "line", "", "Name of this installation", "For example Main office. It is shown on the pages and in messages.", None),
@@ -114,6 +118,28 @@ SCHEMA = [
     ("alerts", "alert_weekly", "flag", False, "Send the weekly report by email", "", None),
     ("alerts", "alert_monthly", "flag", False, "Send the monthly report by email", "", None),
 ]
+SCHEMA += [
+    ("outages", "outage_detect", "flag", True, "Look for the common cause of several failures", "If 48 devices stop answering because their switch is off, you get one incident about the switch, not 48. Each device is still tested and recorded by itself.", None),
+    ("outages", "outage_least", "number", 2, "How many parts must fail together before NetMedic suspects something above them", "Only for causes that nobody watches. A watched switch that does not answer is always the cause of what hangs on it.", (2, 50)),
+    ("outages", "outage_window", "number", 10, "Failures belong together if they begin within (minutes)", "A longer time finds slow failures, for example when batteries run empty, but may join things that have nothing to do with each other.", (1, 60)),
+    ("outages", "outage_confidence", "number", 60, "How sure NetMedic must be before it names a cause (%)", "Below this, the failures stay separate incidents and each of them is told. A suspicion is always shown as one.", (30, 95)),
+    ("outages", "outage_suppress", "flag", True, "Send one message for one cause", "Nothing is hidden: the message lists what else is affected. Failures that do not depend on the cause always get their own message.", None),
+    ("outages", "recovery_together", "flag", True, "Tell that it is over only when everything works again", "One message for the whole incident instead of one for each part.", None),
+    ("outages", "outage_grace", "number", 5, "What is still down so many minutes after its cause works again becomes an incident of its own", "So a device that did not come back after a power failure is not overlooked. 0: never.", (0, 240)),
+    ("flapping", "flap_count", "number", 4, "A part counts as unstable after so many failures", "They stay one incident instead of many short ones.", (3, 50)),
+    ("flapping", "flap_minutes", "number", 60, "Within (minutes)", "", (10, 1440)),
+    ("flapping", "flap_quiet", "number", 10, "It counts as working again when it was quiet for (minutes)", "Only for unstable parts. The message that it works again waits until then.", (1, 240)),
+    ("escalation", "escalate_after", "number", 0, "First step: tell somebody else when nobody has acknowledged an incident for (minutes)", "0 turns it off. A maintenance window stops it.", (0, 10080)),
+    ("escalation", "escalate_to", "emails", [], "First step: email addresses", "Empty: the usual receivers. The webhook gets the message as well.", None),
+    ("escalation", "escalate_again", "number", 0, "Second step after (minutes)", "Counted from the beginning of the incident as well. 0 turns it off.", (0, 10080)),
+    ("escalation", "escalate_again_to", "emails", [], "Second step: email addresses", "", None),
+    ("escalation", "escalate_least", "choice", "high", "Only for incidents that are at least", "NetMedic estimates how bad an incident is from what has failed and how much depends on it. Everybody who may work on incidents can change that.", [("critical", "Critical"), ("high", "High"), ("medium", "Medium"), ("low", "Low, so all of them")]),
+    ("changes", "change_kinds", "many", [k[0] for k in CHANGES], "What is recorded", "Only what a source reports: SNMP, NetBox, GLPI, Zabbix, the scan of the network, and what people change in NetMedic.", CHANGES),
+    ("changes", "change_tell", "many", [], "What appears in the notification center", "Each kind that you choose here gives an entry when it changes. Several changes at the same time are one entry.", CHANGES),
+    ("changes", "change_mail", "flag", False, "Send these also by email and webhook", "Only what is chosen above.", None),
+    ("changes", "change_days", "number", 365, "Keep the changes for (days)", "Longer than the measurements, because they need little space.", (7, 3650)),
+    ("changes", "change_gone", "number", 3, "A record counts as removed after so many complete readings without it", "One reading that failed or stopped in the middle never removes anything.", (2, 20)),
+]
 DEFAULTS = {key: default for _, key, _, default, _, _, _ in SCHEMA}
 
 
@@ -199,6 +225,11 @@ def _clean(kind, value, extra, label):
         if not extra[0] <= number <= extra[1]:
             raise UserError("%s must be between %d and %d" % (label, extra[0], extra[1]))
         return int(number)
+    if kind == "emails":
+        value = [v for v in re.split(r"[\s,;]+", value) if v] if isinstance(value, str) else value
+        if not isinstance(value, list) or len(value) > 20 or not all(isinstance(v, str) and re.match(r"^[^@\s,;<>\x00-\x1f]{1,64}@[A-Za-z0-9.-]{1,190}$", v) for v in value):
+            raise UserError("%s: enter addresses such as it@example.com, one in each line" % label)
+        return list(dict.fromkeys(value))
     if kind == "ids":
         if not isinstance(value, list) or len(value) > 1000 or not all(isinstance(v, str) and re.match(r"^[0-9a-f]{12}$", v) for v in value):
             raise UserError("bad choice for %s" % label)

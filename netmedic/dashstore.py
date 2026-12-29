@@ -33,6 +33,12 @@ CREATE TABLE gauge (device INTEGER NOT NULL, part TEXT NOT NULL, start INTEGER N
 CREATE TABLE remark (id INTEGER PRIMARY KEY, device INTEGER NOT NULL, born REAL NOT NULL, time REAL NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL);
 CREATE TABLE snooze (user TEXT NOT NULL, tag TEXT NOT NULL, until REAL NOT NULL, PRIMARY KEY (user, tag)) WITHOUT ROWID;
 """]
+# Came with version 1.11. The number of the schema stays, so that an older version can still open the file; it does not look at these tables.
+# dependency: what somebody has entered or turned off. trace: how a device was connected when a switch saw it last, because a switch forgets a device that is off.
+MORE = """
+CREATE TABLE IF NOT EXISTS dependency (id INTEGER PRIMARY KEY, child TEXT NOT NULL, parent TEXT NOT NULL, way TEXT NOT NULL, need TEXT NOT NULL DEFAULT 'all', off INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '', born_child REAL, born_parent REAL, who TEXT NOT NULL, time REAL NOT NULL, UNIQUE (child, parent, way));
+CREATE TABLE IF NOT EXISTS trace (node TEXT PRIMARY KEY, born REAL, last REAL NOT NULL, data TEXT NOT NULL) WITHOUT ROWID;
+"""
 
 
 class Dash(Database):
@@ -43,6 +49,12 @@ class Dash(Database):
         self.cache = {}
         if self.note_text:
             journal.note("dashboards", self.note_text, "warning")
+
+    def _open(self):
+        super()._open()
+        for sql in MORE.split(";\n"):
+            if sql.strip():
+                self.db.execute(sql)
 
     def get(self, name, default):
         """A value that is kept as JSON. It is read from the file once."""

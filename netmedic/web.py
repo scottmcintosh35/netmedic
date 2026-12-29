@@ -35,8 +35,10 @@ from .connections import installed
 from .baselines import Baselines
 from .core import VERSION, UserError, ui
 from .dashstore import Desk as Look
+from .depends import Depends
 from .history import History
 from .monitoring import PERIODS, Monitor
+from .outages import Outages
 from .permissions import MAIN, allowed
 from .profile import Recorder
 from .privacy import HIDDEN, display_target, safe_text, safe_values
@@ -353,9 +355,11 @@ class App:
         self.links, self.look = installed(self.monitor, data, self.log), Look(data)
         self.links.notes = lambda device: self.look.usable() and self.look.db.one("SELECT 1 AS x FROM remark WHERE device = ?", device)
         self.links.ports.told, self.monitor.alerts.letterhead = Recorder(self.look), self.letterhead
+        self.depends = Depends(self)
+        self.monitor.mind = Outages(self)
         self.terminal = terminal.Terminal(self)
         self.backups = Backups(self)
-        self.monitor.chores += [self.backups.tick, self.signin.look_again, lambda s, now: self.log.clean(self.access.rules["log_days"], now), self.links.tick]
+        self.monitor.chores += [self.backups.tick, self.signin.look_again, lambda s, now: self.log.clean(self.access.rules["log_days"], now), self.links.tick, self.depends.tick]
 
     def _load_runs(self):
         for d in self.history.load():

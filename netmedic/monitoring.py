@@ -136,6 +136,7 @@ class Monitor:
         self.ports, self.behind = lambda: [], {}           # the important ports of switches, as _wanted() lists targets, and {number of a device: key of the port to which it is connected}
         self.beat, self.tested, self.told = None, None, 0.0       # when the loop last went round, and when a test last ended
         self.on, self.alerts, self.early = False, Alerts(data), Early(self)          # on: the network of this installation is watched
+        self.mind = None                                   # finds out what belongs together, see outages.py; set by the program around it
         self.awaited = frozenset                           # gives the numbers of imported devices that a scan may still find; set by the connections
         self.devices, self.sites = devices.Devices(self), Sites(self)
         self.open_store()
@@ -305,6 +306,8 @@ class Monitor:
                 if not t.busy and t.due <= mono and t.kind not in REPORTED:
                     t.busy, t.due = True, mono + s["monitor_interval"]
                     (self.basic if t.kind in CHECKS else self.pool).submit(self._test, t)
+            if self.mind:
+                self.mind.tick(s, now)
             self.alerts.tick(self, s, now)
             if mono - self.told > 60 or not self.told:
                 self.told = mono
@@ -430,7 +433,7 @@ class Monitor:
         i = {"target": t.id, "kind": kind, "start": start, "end": None, "seen": now, "detail": (detail or "")[:300], "cause": None, "planned": int(planned), "cut": 0, "alerted": None, "reminded": None, "recovered": None, "cid": None, "noticed": None, "cleared": None}
         i["id"] = self.store.write(("INSERT INTO incident (target, kind, start, seen, detail, planned) VALUES (?, ?, ?, ?, ?, ?)", (t.id, kind, start, now, i["detail"], int(planned))))
         if kind == "down":
-            incidents.begin(self.store, i, t)
+            incidents.begin(self.store, i, t, self.mind.again(t, now) if self.mind else incidents.AGAIN)
         return i
 
     def _end(self, i, when, cut):
@@ -458,6 +461,8 @@ class Monitor:
                 keys.append("dns")
             if t.kind == "device" and self.behind.get(int(t.key[7:])):
                 keys.insert(0, self.behind[int(t.key[7:])])
+        if self.mind:
+            keys = self.mind.above(t, keys, settings.current())
         return [self.targets[k] for k in keys if k in self.targets]
 
     def cause(self, t, s, since=0.0):
@@ -467,12 +472,20 @@ class Monitor:
         for u in ways:
             if u.down:
                 return u, False
+        last = self.mind.together(t) if self.mind and s["outage_detect"] else None
+        if last:
+            return last, False
         ways = [u for u in ways if u.kind != "port" or time.time() - since < 240]          # a switch that cannot be read any more must not hold back anything
         return None, any(u.misses or u.begun < since or mono - u.back < slack and u.back for u in ways)
 
     def blame(self, t, i, s):
         """Like cause(), for the open problem i of t. What is found is written down, and both become one incident."""
-        u, early = self.cause(t, s, i["start"])
+        by_hand = self.mind.hand(i) if self.mind else None
+        u, early = (None, False) if by_hand else self.cause(t, s, i["start"])
+        if not u and self.mind:
+            first = self.mind.leader(t, i)                 # it stands for all that belong to one incident
+            if first or by_hand:
+                return first, False
         if u and u.down["start"] > i["start"] + 900:       # it failed long after this: something else must be wrong here
             return None, False
         if u and i["cause"] != u.key:
