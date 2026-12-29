@@ -282,6 +282,10 @@ def on_map(links, rows, nodes, found, now):
         if me and there and there != p["data"]["serial"] and ref not in wired and p["live"].get("status") == "connected":
             wired.add(ref)
             found.add(me, key_of[there], "verified", "It has introduced itself at port %s (%s)." % (p["data"]["port"], near.get("how") or "LLDP"), p["data"]["port"], near.get("port") if str(near.get("port") or "").isdigit() else None, live=live(ref))
+    for s in db.parts("stack"):                            # the cables of a stack are no ports: Meraki only says that the switches belong together
+        members = [key_of[m] for m in s["data"]["members"] if m in key_of]
+        for other in members[1:]:
+            found.add(members[0], other, "verified", "Cisco Meraki says that both switches form the stack %s. Which cables connect them is not told." % s["name"])
     for p in devs.values():
         if p["data"]["type"] in ("appliance", "cellularGateway"):
             for u in p["live"].get("uplinks") or []:

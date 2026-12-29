@@ -575,6 +575,13 @@ p.onlysmall { display: none; }
 .portkey { display: inline-grid; place-items: center; width: 22px; height: 20px; border: 2px solid var(--edge); border-radius: 5px; background: var(--off-soft); color: var(--off); }
 .portkey.off { border-style: dashed; }
 .portkey.uplink { place-items: start end; border-color: var(--line); }
+/* The marks on a port of a Meraki switch. */
+.port .powermark { position: absolute; top: 1px; left: 1px; line-height: 0; color: var(--text); }
+.trunkmark { font-size: .625rem; font-weight: 700; line-height: 1; color: var(--text); }
+.port .trunkmark { position: absolute; bottom: 2px; right: 3px; }
+.port.unknown, .portkey.unknown { border-style: dotted; }
+.portkey.plain { border-color: var(--line); color: var(--text); }
+.portclients > li { display: grid; gap: 6px; }
 .widgets { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; }
 .healthcards { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); align-items: start; }
 .healthcard { padding: 14px 16px; gap: 6px; }

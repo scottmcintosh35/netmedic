@@ -9,7 +9,7 @@ import threading
 import time
 
 from . import journal, merakiwatch
-from .connections import Service, host_of
+from .connections import Service, host_of, without
 from .core import UserError
 from .meraki_api import BASE, Api, Budget, at_home
 from .merakilog import Log
@@ -18,6 +18,7 @@ from .merakistore import DAY, FILE, SERVICE, Store
 from .termstore import Vault
 from .virtual import record, rows, text
 
+PATIENCE = 3                                               # seconds that somebody waits for a page
 KEY = re.compile(r"^[A-Za-z0-9._~+/=-]{20,200}$")
 FIELDS = [("access", "on", "flag", False, "Use Cisco Meraki", "NetMedic only reads. It never changes a setting, restarts a device or turns off a port.", None),
           ("access", "key", "secret", "", "API key", "Made in the Meraki dashboard by an administrator who may only read. NetMedic stores it encrypted and never shows it again.", None),
@@ -45,7 +46,7 @@ class Meraki(Service):
 
     def __init__(self, links):
         self.vault, self.budget, self._db, self.files = Vault(links.data), Budget(), None, threading.RLock()
-        self.log, self.seen, self.networks, self.running = Log(lambda: self.db), {}, {}, True
+        self.log, self.seen, self.networks, self.answers = Log(lambda: self.db), {}, {}, {}
         super().__init__(links)
         self.watch = merakiwatch.Watch(self)
 
@@ -89,6 +90,27 @@ class Meraki(Service):
 
     def api(self, s=None):
         return Api(s or self.set, self.budget if s is None else None)
+
+    def live(self, path, query=None, keep=60, rows=False):
+        """Ask now, for somebody who looks at a page. The answer is kept for a moment, so that several people or a reload do not ask again."""
+        key, now = (path, tuple(sorted((k, str(v)) for k, v in (query or {}).items()))), time.monotonic()
+        with self.files:
+            for k in [k for k, (until, _) in self.answers.items() if until < now]:
+                del self.answers[k]
+            if key in self.answers:
+                return self.answers[key][1]
+        if not self.on:
+            raise UserError("the connection to Cisco Meraki is turned off")
+        if self.budget.ahead() > PATIENCE:
+            raise UserError("Cisco Meraki has asked NetMedic to wait; try again in %d seconds" % (self.budget.ahead() + 1))
+        api = Api(self.set, self.budget, PATIENCE)
+        try:
+            got = api.rows(path, query) if rows else api.ask(path, query)
+        except UserError as e:
+            raise UserError(without(e, self.set["key"]))
+        with self.files:
+            self.answers[key] = (now + keep, got)
+        return got
 
     # --- the file
 

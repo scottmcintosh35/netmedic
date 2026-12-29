@@ -198,7 +198,7 @@ class Meraki(Site):
         return self.licence
 
     def do_clients(self, q, net):
-        return self.clients[net]
+        return [dict(c, lastSeen=int(time.time() - 30)) if c["status"] == "Online" else c for c in self.clients[net]]
 
     def do_stacks(self, q, net):
         return [s for s in self.stacks.values() if s["net"] == net]

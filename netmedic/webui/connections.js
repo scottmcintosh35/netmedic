@@ -9,6 +9,7 @@ const PARTS = {
   glpi: ["GLPI", "folder", "Compare your devices with the assets of your company, and take over who uses them, their model and their serial number."],
   pve: ["Proxmox VE", "server", "See your clusters, nodes, virtual machines, containers and Ceph. NetMedic only reads."],
   pbs: ["Proxmox Backup Server", "history", "See your backups, and which guest has none. NetMedic only reads."],
+  meraki: ["Cisco Meraki", "wifi", "See your switches with every port, access points, firewalls, internet uplinks and clients. NetMedic only reads."],
   desk: ["Zoho Desk", "mail", "Make tickets from incidents and test results, and see how far they are."],
   snmp: ["SNMP", "local", "Read the ports and the health of switches, routers, UPSs and servers."],
   traps: ["SNMP traps", "bell", "Receive messages that devices send by themselves."],
@@ -21,6 +22,14 @@ export const stateBadge = x => h("span", {class: "badge " + (x.status === "untes
 /** When it last worked, and what is wrong if it does not. */
 export const stateLine = (x, now) => h("div", {class: "stack tight"}, h("div", {class: "row"}, stateBadge(x), x.worked ? h("span", {class: "dim", title: when(x.worked)}, `${x.id === "traps" ? "Last message" : "Last successful"}: ${ago(x.worked, now)}`) : x.on && x.status !== "healthy" ? h("span", {class: "dim"}, "It has not worked yet") : null), x.error && h("p", {class: "error"}, x.error));
 
+/** Which location a network of another system belongs to. */
+function places(f, id, read) {
+  const box = h("div", {class: "stack"}), rows = [], all = [...f.choices, ...f.value.filter(r => !f.choices.some(([k]) => k === r.net)).map(r => [r.net, r.net])];
+  const add = r => { const net = h("select", {"aria-label": "Network"}, [["", "Choose…"], ...all].map(([k, t]) => h("option", {value: k, selected: k === r.net}, t))), place = h("input", {value: r.place, maxLength: 60, "aria-label": "Location"}), row = {read: () => ({net: net.value, place: place.value.trim()})};
+    row.box = h("div", {class: "row"}, net, h("span", null, "belongs to"), place, button("Remove", null, () => { rows.splice(rows.indexOf(row), 1); row.box.remove(); })); rows.push(row); box.append(row.box); return net; };
+  f.value.forEach(add); read[f.key] = () => rows.map(r => r.read()).filter(r => r.net || r.place);
+  return h("div", {class: "field wide", id}, h("b", null, f.label), h("small", null, f.help), box, all.length ? h("div", {class: "row"}, button("Add a network", "plus", () => add({net: "", place: ""}).focus())) : h("p", {class: "dim"}, "There is nothing to choose from yet."));
+}
 /** Rules, one below the other: a condition, and what it sets. */
 function rules(f, id, read) {
   const box = h("div", {class: "stack"}), rows = [], c = f.choices, name = Object.fromEntries(c.by);
@@ -69,6 +78,7 @@ export function fieldsForm(d, devices = [], after = {}) {
       read[f.key] = chosen; count();
       return h("details", {class: "wide", id}, text, all.length ? h("div", {class: "checks scroll tall"}, boxes.map(([, e, t]) => h("label", {class: "plaincheck"}, e, t))) : h("p", {class: "dim"}, "There is nothing to choose from yet."), f.help && h("small", null, f.help));
     }
+    if (f.kind === "rules" && Array.isArray(f.choices)) return places(f, id, read);
     if (f.kind === "rules") return rules(f, id, read);
     if (f.kind === "secret") {
       const [e, box] = input(id, f.label, "", f.help, {type: "password", autocomplete: "new-password", maxLength: 1000, placeholder: f.set ? "Stored. Leave it empty to keep it." : ""}), drop = h("input", {type: "checkbox", onchange: () => { e.disabled = drop.checked; }});
@@ -82,7 +92,9 @@ export function fieldsForm(d, devices = [], after = {}) {
     return box;
   };
   const groups = d.groups.map(([g, title, text]) => { const mine = d.fields.filter(f => f.group === g); return mine.length ? h("section", {class: "panel", "data-group": g}, h("h2", null, title), text && h("p", {class: "dim"}, text), h("div", {class: "fields"}, mine.map(field)), after[g] || null) : null; }).filter(Boolean);
-  return {groups, read: () => Object.fromEntries(Object.entries(read).map(([k, f]) => [k, f()]))};
+  /** Something new can be chosen: draw these fields again, with what is entered now. */
+  const renew = other => { for (const f of other.fields.filter(x => x.kind === "picks" || x.kind === "rules" && Array.isArray(x.choices))) { const old = document.getElementById(`k-${d.id}-${f.key}`); if (old && f.choices.length) old.replaceWith(field({...f, value: read[f.key]()})); } };
+  return {groups, renew, read: () => Object.fromEntries(Object.entries(read).map(([k, f]) => [k, f()]))};
 }
 
 export async function connections(box, query) {
@@ -133,7 +145,7 @@ async function one(box, name) {
     const act = async (job, text) => { error.textContent = done.textContent = ""; save.disabled = true; try { d = await job(); state.me = await api("/api/session"); preferences.apply(); await show(text); say(text); } catch (e) { error.textContent = e.message; } save.disabled = false; };
     const test = d.testable && button("Test Connection", "pulse", async ev => {
       const b = ev.currentTarget; b.disabled = true; error.textContent = ""; out.replaceChildren(h("p", {class: "row", role: "status"}, statusIcon("running", 18), "Trying…"));
-      try { out.replaceChildren(h("section", {class: "panel"}, h("h2", null, "Result of the test"), stepList((await api(`/api/connections/${name}/test`, {body: form.read()})).steps))); } catch (e) { out.replaceChildren(h("p", {class: "error", role: "alert"}, e.message)); }
+      try { out.replaceChildren(h("section", {class: "panel"}, h("h2", null, "Result of the test"), stepList((await api(`/api/connections/${name}/test`, {body: form.read()})).steps))); if (name === "meraki") form.renew(await api("/api/connections/" + name)); } catch (e) { out.replaceChildren(h("p", {class: "error", role: "alert"}, e.message)); }
       b.disabled = false;
     });
     const f = h("form", {class: "stack", novalidate: true}, form.groups, h("div", {class: "savebar"}, save, test, d.syncs && d.on ? button("Synchronize now", "again", () => act(async () => { await api(`/api/connections/${name}/now`, {body: {}}); await new Promise(ok => { setTimeout(ok, 1500); }); return api("/api/connections/" + name); }, "Asked for new data")) : null, d.on || d.fields.some(x => x.set) ? confirmButton("Delete the settings", "Turn it off and delete them?", () => act(() => api("/api/connections/" + name, {method: "DELETE"}), "Deleted")) : null, done, error));

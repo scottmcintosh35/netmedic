@@ -6,7 +6,7 @@ serial numbers and persons are therefore never found by somebody whose account d
 import re
 from urllib.parse import quote
 
-from . import guide, incidents, inventory, unify
+from . import guide, incidents, inventory, merakiview, unify, virtview
 from .permissions import allowed
 
 MOST, SHORTEST = 6, 2
@@ -21,6 +21,87 @@ def like(word):
 
 def plain_mac(text):
     return re.sub(r"[^0-9a-f]", "", str(text or "").lower())
+
+
+def spoken(text):
+    """What somebody has typed, as words. A hardware address is one word however it is written, and "ext. 2235" means the number."""
+    bare = re.sub(r"[\s:.-]", "", text)
+    if re.match(r"^[0-9a-f]{12}$", bare) and (re.search(r"[a-f:.-]", text) or " " in text):
+        return [":".join(bare[i:i + 2] for i in range(0, 12, 2))]
+    if re.match(r"^[0-9a-f]{2}(?: [0-9a-f]{2}){2,4}$", text):
+        return [text.replace(" ", ":")]
+    m = re.match(r"^(?:ext\.?|extension|x)\s*#?(\d{2,8})$", text)
+    return [m.group(1)] if m else text.split(" ")
+
+
+def _cloud(c):
+    """What Cisco Meraki has reported, for somebody who may see it, or None."""
+    x = c.app.links.services.get("meraki")
+    return merakiview.View(c.app, c.now, allowed(c.who, "people")) if x and x.on and x.used() and allowed(c.who, "technical details") else None
+
+
+def _acts(c, rows):
+    """What can be done with a device right from the search: {device: {"address", "glpi", "meraki", "at"}}."""
+    links, view, ids = c.app.links, _cloud(c), {d["id"] for d in rows}
+    out = {d["id"]: {"address": d["address"] or d["ip"] or ""} for d in rows}
+    glpi = links.services.get("glpi")
+    if glpi and glpi.on and links.used() and allowed(c.who, "technical details"):
+        for ref, d in unify.linked(links, "glpi")[0].items():
+            if d in ids:
+                out[d]["glpi"] = glpi.link(ref)
+    if view:
+        for part, d in view.linked().items():
+            if d in ids:
+                out[d]["meraki"] = part
+        macs = {m: d["id"] for m, d in view.own().items() if d["id"] in ids}
+        if macs:
+            for r in view.db.all("SELECT mac, serial, port, wired, ssid, vlan FROM client WHERE online = 1 AND mac IN (%s) ORDER BY last" % ",".join("?" * len(macs)), *macs):
+                dev = view.refs("dev").get(r["serial"])
+                if dev:
+                    out[macs[r["mac"]]]["at"] = {"part": dev["id"], "port": r["port"] if r["wired"] else "", "text": "%s, port %s" % (dev["name"], r["port"]) if r["wired"] else "Wireless at %s" % dev["name"]}
+    return out
+
+
+def _cloudy(c, words):
+    """Devices, ports, clients and VLANs of Cisco Meraki that are not devices of the list."""
+    view = _cloud(c)
+    if not view:
+        return [], 0
+    text, out, mine = " ".join(words), [], view.linked()
+    for r in view.devices({"q": text}):
+        if r["id"] not in mine:
+            out.append({"title": r["name"], "text": ", ".join(x for x in (r["model"], r["ip"], r["net"]) if x), "why": ["Serial number: " + r["serial"]] if text in r["serial"].lower() else [], "link": "#/meraki/devices/%d" % r["id"], "icon": {"appliance": "firewall", "switch": "switch", "wireless": "access_point"}.get(r["type"], "other"), "key": "meraki:%d" % r["id"], "acts": {"trace": "m:%d" % r["id"], "meraki": r["id"]}})
+    m = re.match(r"^(?:vlan|vlan id)\s*(\d{1,4})$", text)
+    for r in view.vlans({"q": m.group(1) if m else text}) if text else ():
+        if not m or r["vlan"] == int(m.group(1)):
+            out.append({"title": r["name"] if r["known"] else "VLAN %s" % r["vlan"], "text": ", ".join(x for x in ("VLAN %s" % r["vlan"], r["subnet"], r["net"], "%d connected" % r["clients"]) if x), "link": "#/meraki/clients?vlan=%s&net=%s" % (r["vlan"], quote(r["netref"])), "icon": "destination", "key": "vlan:%s/%s" % (r["netref"], r["vlan"])})
+    own = view.own()
+    found = view.client_page({"q": text}, "-status", 0, 300)["rows"]
+    rows = [r for r in found if r["mac"] not in own]
+    for r in rows:
+        where = "%s, port %s" % (r["at"], r["port"]) if r["wired"] and r["at"] else "Wireless at %s" % r["at"] if r["at"] else ""
+        out.append({"title": r["name"], "text": ", ".join(x for x in (r["ip"], where) if x), "why": ["Hardware address: " + r["mac"]] + (["Used by: " + r["user"]] if r["user"] and text in r["user"].lower() else []), "link": "#/meraki/clients?net=%s&mac=%s" % (quote(r["netref"]), r["mac"]), "icon": "workstation", "key": "client:" + r["mac"], "acts": {"trace": "client?net=%s&mac=%s" % (quote(r["netref"]), r["mac"]), "address": r["ip"]}})
+    from .merakiroutes import _ports
+    if words:
+        port = re.search(r"(?:^|\s)port\s+(\S+)$", text)
+        some_ = [r for r in _ports(view, {"q": text[:port.start()].strip(" ,") if port else text}, "name", 0, 300)["rows"] if not port or str(r["port"]).lower() == port.group(1)] if not port or port.start() else []
+        for r in some_:
+            named = text in r["name"].lower() or port
+            if named:                                      # a port that is only found by what is connected there is not shown again
+                out.append({"title": "%s, port %s" % (r["switch"], r["port"]), "text": ", ".join(x for x in (r["name"], r["state"], ", ".join(k["name"] for k in r["clients"][:2])) if x), "link": "#/meraki/devices/%d?port=%s" % (r["switchid"], quote(str(r["port"]))), "icon": "switch", "key": "port:%d/%s" % (r["switchid"], r["port"])})
+    return _cut(out)
+
+
+def _guests(c, words):
+    """Virtual machines and containers, also by their number."""
+    v = c.app.links.virtual
+    if not v or not v.used() or not allowed(c.who, "technical details"):
+        return [], 0
+    view = virtview.View(c.app, c.now)
+    text = re.sub(r"^(?:vm|ct|vmid|vm id)\s*#?(?=\d+$)", "", " ".join(words))
+    rows = [r for r in (view.guest(p) for p in v.db.parts("guest")) if _fits(text.split(" "), r["name"], r["vmid"], r["node"], " ".join(r["ips"] or []), " ".join(r["macs"] or []))]
+    rows.sort(key=lambda r: (str(r["vmid"]) != text, r["name"].lower() != text, r["name"].lower()))
+    return _cut([{"title": r["name"], "text": "%s %s, %s" % ("Container" if r["type"] == "lxc" else "Virtual machine", r["vmid"], r["state"]), "link": "#/virtual/guests/%d" % r["id"], "icon": "server", "key": "guest:%d" % r["id"], "acts": {"trace": "v:%d" % r["id"]}} for r in rows])
 
 
 def _devices(c, words):
@@ -70,7 +151,8 @@ def _devices(c, words):
     marks, chosen = ",".join(map(str, sorted(hits)[:5000])), " ".join(words)
     rows = store.all("SELECT id, name, category, address, ip, location, department FROM device WHERE id IN (%s) AND state != 'ignored' ORDER BY name COLLATE NOCASE" % marks)
     rows.sort(key=lambda d: (d["name"].lower() != chosen, not d["name"].lower().startswith(words[0]), words[0] not in d["name"].lower()))
-    return [{"title": d["name"], "text": ", ".join(x for x in (d["address"] or d["ip"], d["location"], d["department"]) if x), "why": ["%s: %s" % x for x in why.get(d["id"], []) if x[1] not in (d["address"], d["ip"], d["location"], d["department"])][:2],
+    acts = _acts(c, rows[:MOST])
+    return [{"title": d["name"], "acts": dict(acts[d["id"]], device=d["id"]), "text": ", ".join(x for x in (d["address"] or d["ip"], d["location"], d["department"], acts[d["id"]].get("at", {}).get("text")) if x), "why": ["%s: %s" % x for x in why.get(d["id"], []) if x[1] not in (d["address"], d["ip"], d["location"], d["department"])][:2],
              "link": "#/devices/%d" % d["id"], "icon": d["category"], "key": "device:%d" % d["id"]} for d in rows[:MOST]], len(rows)
 
 
@@ -142,14 +224,14 @@ def _help(c, words):
 
 
 # (id, heading, permission, is it about this installation itself, function)
-GROUPS = [("devices", "Devices", "devices", True, _devices), ("incidents", "Incidents", "read", False, _incidents), ("tickets", "Tickets", "technical details", True, _tickets), ("problems", "Problems in Zabbix", "technical details", True, _problems), ("places", "Locations and departments", "read", False, _places),
+GROUPS = [("devices", "Devices", "devices", True, _devices), ("cloud", "Cisco Meraki", "devices", True, _cloudy), ("guests", "Virtual machines and containers", "devices", True, _guests), ("incidents", "Incidents", "read", False, _incidents), ("tickets", "Tickets", "technical details", True, _tickets), ("problems", "Problems in Zabbix", "technical details", True, _problems), ("places", "Locations and departments", "read", False, _places),
           ("services", "Services", "solve", True, _services), ("tools", "Diagnostic tools", "tools", True, _tools), ("help", "Help", "read", False, _help)]
 
 
 def search(c, text):
     """{"groups": [{"id", "label", "rows", "total", "all": address of the page with all of them}]}"""
     text = re.sub(r"\s+", " ", text or "").strip().lower()[:100]
-    words = [w.lstrip("#") if re.match(r"^#\d+$", w) else w for w in text.split(" ")][:8] if len(text) >= SHORTEST or text.isdigit() else []
+    words = [w.lstrip("#") if re.match(r"^#\d+$", w) else w for w in spoken(text)][:8] if len(text) >= SHORTEST or text.isdigit() else []
     out = []
     for key, label, need, here, find in GROUPS:
         if not words or not allowed(c.who, need) or here and not c.who.get("here", True) or not c.monitor.store and key not in ("services", "tools", "help"):

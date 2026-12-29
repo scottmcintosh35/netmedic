@@ -50,6 +50,11 @@ class Budget:
         if at > now:
             time.sleep(at - now)
 
+    def ahead(self):
+        """Seconds until the next request may go."""
+        with self.lock:
+            return max(0.0, self.free - time.monotonic())
+
     def hold(self, seconds):
         """Nobody asks anything for so long."""
         with self.lock:
@@ -73,8 +78,9 @@ class Budget:
 class Api:
     """One key at one address."""
 
-    def __init__(self, s, budget=None):
-        """s: the settings with "url", "key", "ca" and "rate"."""
+    def __init__(self, s, budget=None, longest=LONGEST):
+        """s: the settings with "url", "key", "ca" and "rate". longest: so many seconds it waits when it is told to; somebody who looks at a page does not wait long."""
+        self.longest = longest
         self.base, self.key, self.ca, self.budget = (s["url"] or BASE).rstrip("/"), s["key"], s.get("ca") or "", budget or Budget()
         self.budget.rate = max(1, min(8, s.get("rate") or 4))
         if not at_home(self.base):
@@ -121,7 +127,7 @@ class Api:
             said = without("; ".join(str(x) for x in errors[:3]) if isinstance(errors, list) else "", self.key)
             wait = patience(headers)
             if status == 429 or status in (500, 502, 503, 504) and n < 2:
-                if n == TRIES - 1 or (wait or 0) > LONGEST:
+                if n == TRIES - 1 or (PAUSES[n] if wait is None else wait) > self.longest:
                     break
                 self.budget.hold(wait if wait is not None else PAUSES[n])
                 continue

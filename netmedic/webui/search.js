@@ -1,5 +1,5 @@
 // The search in the header (Ctrl+K). The server finds only what this person may see; what somebody searched for stays in this browser.
-import {$, ago, api, h, say, state} from "/api.js";
+import {$, ago, api, can, h, linked, queryText, say, state} from "/api.js";
 import {stored, store} from "/frame.js";
 import {has, icon} from "/icons.js";
 
@@ -41,9 +41,17 @@ function opened(r) {
   if (r.key) write("often", [{key: r.key, title: r.title, text: "", link: r.link, icon: r.icon, n: (old ? old.n : 0) + 1, t: Date.now()}, ...often.filter(x => x.key !== r.key)].sort((a, b) => b.n - a.n || b.t - a.t).slice(0, 30));
   box.close();
 }
-const PIC = {switch: "switch", router: "gateway", access_point: "wifi", workstation: "browser", laptop: "laptop", storage: "archive", camera: "camera", ups: "battery", phone: "phone", printer: "printer", server: "server", other: "cube"};
+const PIC = {firewall: "firewall", switch: "switch", router: "gateway", access_point: "wifi", workstation: "browser", laptop: "laptop", storage: "archive", camera: "camera", ups: "battery", phone: "phone", printer: "printer", server: "server", other: "cube"};
 let n = 0;
-const hit = (r, now) => h("a", {class: "hit", href: r.link, role: "option", id: "hit-" + ++n, "aria-selected": "false", tabIndex: -1, onclick: () => opened(r)}, h("span", {class: "bubble"}, icon(PIC[r.icon] || (has(r.icon) ? r.icon : "cube"), 20)),
+/** What can be done with it right here. Only what this account may do; the server checks it again. */
+function actions(r) {
+  const a = r.acts || {}, live = state.me.settings.terminal && can("solve"), away = {target: "_blank", rel: "noopener noreferrer"}, go = (text, href, more) => h("a", {href, onclick: () => opened(r), ...more}, text), all = [
+    a.device && go("Open", "#/devices/" + a.device), a.glpi && go("GLPI", a.glpi, away), (a.meraki || a.at) && go("Cisco Meraki", "#/meraki/devices/" + (a.meraki || a.at.part) + (a.at && a.at.port && !a.meraki ? "?port=" + encodeURIComponent(a.at.port) : "")), (a.trace || a.device) && can("technical details") && go("Trace connection", "#/trace/" + (a.trace || a.device)),
+    a.address && (live && a.device ? go("Ping", `#/terminal/${a.device}?run=ping`) : can("tools") && go("Ping", "#/run/ping?host=" + encodeURIComponent(a.address))), a.address && can("solve") && go("Diagnostics", "#/solve/app?target=" + encodeURIComponent(a.address)), a.device && go("Monitoring", `#/devices/${a.device}/performance`), a.device && live && go("Terminal", "#/terminal/" + a.device), a.device && linked("desk") && can("tickets") && go("Create ticket", "#/tickets/new" + queryText({kind: "device", ref: a.device}))].filter(Boolean);
+  return all.length > 1 || all.length && !a.device ? h("div", {class: "hitactions", role: "group", "aria-label": "Actions for " + r.title}, all) : null;
+}
+const hit = (r, now) => { const acts = actions(r); return acts ? h("div", {class: "hitbox"}, line(r, now), acts) : line(r, now); };
+const line = (r, now) => h("a", {class: "hit", href: r.link, role: "option", id: "hit-" + ++n, "aria-selected": "false", tabIndex: -1, onclick: () => opened(r)}, h("span", {class: "bubble"}, icon(PIC[r.icon] || (has(r.icon) ? r.icon : "cube"), 20)),
   h("span", null, h("b", null, r.title), (r.text || r.why) && h("small", null, [r.text, ...(r.why || []), r.time && ago(r.time, now)].filter(Boolean).join(" · "))));
 function first() {
   const recent = read("searches"), often = read("often").slice(0, OFTEN);
