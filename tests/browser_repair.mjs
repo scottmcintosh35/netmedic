@@ -98,7 +98,7 @@ export default ({open, post, must, has, sleep, sim, get, settings, device}) => {
       await p.until("$(\"#network [data-state]\")", "the network information");
       has(await p.text("#network"), "Primary IP address", "Hardware address", "Connected switch", "Last seen in the network");
       await p.click("#network button", "Change primary address");
-      has(await p.text("#network form"), "SNMP and SSH keep the address");
+      has(await p.text("#network form"), "SNMP keeps the address");
       await p.fill("#p-which", "other");
       await p.fill("#p-other", "127.0.0.1");
       await p.click("#network form button", "Save");

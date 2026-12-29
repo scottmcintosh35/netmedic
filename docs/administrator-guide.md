@@ -995,6 +995,8 @@ docker start netmedic
 
 **To go back to an earlier version**, set `NETMEDIC_VERSION` of the stack to it, for example `1.11.0`, and update the stack with **Re-pull image** on. The volume stays. What to know about each version:
 
+**To go back to 1.12.0**, set `NETMEDIC_VERSION` to `1.12.0`. Everything goes on, and no address is lost. The history of addresses, trusted networks and web addresses of devices are not shown there, and are back when you return. Phones still get their addresses from GLPI there; other equipment keeps those that it has. 1.12.0 may refuse a backup made by 1.12.1 that contains trusted networks or addresses from GLPI; so make a backup before the update, and keep it.
+
 **To go back to 1.11.0**, set `NETMEDIC_VERSION` to `1.11.0`. Everything goes on. Clusters and backup servers are not read there, and their files (`pve-*.json`, `pbs-*.json`, `virt.db`, `protection.json`, `virtual.json`) stay in the volume for your return. Incidents of clusters that are open end there, because nobody watches them. Dashboards show empty places where the new widgets are. 1.11.0 cannot restore a backup made by 1.12.0 that contains a connection to Proxmox; one without can be restored.
 
 **To go back to 1.9.2**, set `NETMEDIC_VERSION` to `1.9.2`. Everything goes on. Dependencies entered by hand, the history of changes, technicians and severities of outages and regular reports are not shown there, and are back when you return. What happened in between is missing in the history of changes. A dashboard shows an empty place where 1.9.2 does not know the widget.

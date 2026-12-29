@@ -31,7 +31,7 @@ export function networkPanel(id, load) {
   function primary(n) {
     const own = n.manual && !n.choose.some(x => x.ip === n.ip), [which, fWhich] = choose("p-which", "Address under which NetMedic looks for it", [["", "NetMedic finds it out"], ...n.choose.map(x => [x.ip, x.text ? `${x.ip} (${x.text})` : x.ip]), ["other", "Another one"]], !n.manual ? "" : own ? "other" : n.ip, "Monitoring, tests, the terminal and the map use it. A chosen address stays until somebody changes it."), [other, fOther] = input("p-other", "IP address", own ? n.ip : "", "", {maxLength: 60});
     const turn = () => { fOther.hidden = which.value !== "other"; }; which.addEventListener("change", turn); turn();
-    edit("Change the primary address", [fWhich, fOther, h("p", {class: "dim"}, "SNMP and SSH keep the address they were set up with. NetMedic never sends a password to a new address by itself: you confirm it there.")], () => api(`/api/device/${id}/primary`, {body: {address: which.value === "other" ? other.value.trim() || "?" : which.value}}), "Primary address changed");
+    edit("Change the primary address", [fWhich, fOther, h("p", {class: "dim"}, "SNMP keeps the address it was set up with, until you confirm the new one there. SSH goes to the new address, and compares the stored key of the device before it sends a login.")], () => api(`/api/device/${id}/primary`, {body: {address: which.value === "other" ? other.value.trim() || "?" : which.value}}), "Primary address changed");
   }
   function web(n) {
     const [url, fUrl] = input("p-url", "Address of the web interface", n.own_url, "With http:// or https://, and a port if it needs one. Empty: https:// and the IP address.", {maxLength: 300, placeholder: n.ip ? `https://${n.ip}` : "https://"});

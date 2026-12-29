@@ -142,7 +142,9 @@ class Glpi(Service):
         return bool(s.get("url") and not s.get("client_id") and glpi_api.ways(s) == ["v1"])
 
     def outward(self, values):
-        """If somebody has turned the ports off, that is written down where an update would turn them on."""
+        """If somebody has turned the ports off, that is written down where an update would turn them on. And the old name stays in the file, so that 1.12.0 still reads the phones after going back."""
+        if values.get("net_on") and values.get("client_id"):
+            values = dict(values, phone_ips=True)
         return dict(values, net_on=False) if not values.get("net_on") and self.reads_all({f[1]: values.get(f[1], f[3]) for f in self.fields}) else values
 
     def for_backup(self, private):

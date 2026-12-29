@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.12.1
+
+Devices from GLPI now get the addresses that GLPI knows, also those that were imported before. All data and settings stay as they are; nothing has to be imported again. The guide: [Network addresses and repair](docs/network-repair.md).
+
+### Corrected
+
+* **Printers and other devices without an IP address.** With *Connect to GLPI*, only phones got the addresses at their network ports. A printer came with its hardware address and without its IP address, and no later synchronization filled it in. Now all kinds of equipment are looked up, and devices that are here already are completed. They keep their number, history, notes and connections.
+
+### New
+
+* **Network Address Synchronization** in the settings of GLPI replaces the setting for phones, which is taken over: which kinds of devices, what is read, what is filled in by itself.
+* **Devices → GLPI → Network Repair** shows what is missing or contradicts, previews every repair, does many at once, says what was skipped and why, and undoes a whole batch.
+* **Static networks**: in networks with fixed addresses that you name, an IP address may say which imported device a scan has found. It happens by itself only after your permission. *Static phones* works as before.
+* **Network Information** on the page of a device: all addresses with interface, subnet, gateway, VLAN and switch port, each with its source; the primary address can be chosen, and the web address.
+* **History of addresses** for each device, and a search for who had an address, at *What Changed?*
+* More fields in **Which source counts more**: name, addresses, host name, VLAN and switch.
+* *Connection health* shows for each kind of device how many addresses are known, and says so if GLPI lets the user read assets but not their network ports.
+
+### Good to know
+
+* An address from GLPI never makes a device *online*. Only an answer from the network does.
+* GLPI tells the IP addresses of ports only with its older API. With *Connect to GLPI*, you also need the API token of the read-only user, as for the phones before.
+* If you had turned the setting for phones on, the addresses of all kinds of devices are read from now on. The kinds can be chosen in the settings.
+* NetMedic still changes nothing in GLPI.
+* It was tested with a simulated GLPI. See [Limits](docs/network-repair.md#limits).
+
 ## 1.12.0
 
 NetMedic now knows Proxmox VE clusters, Ceph and Proxmox Backup Server. It only reads there. All data and settings stay as they are. The guide, with the steps to make a token: [Virtualization](docs/virtualization.md).

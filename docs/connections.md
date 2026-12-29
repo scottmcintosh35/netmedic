@@ -187,6 +187,10 @@ No version of the new API up to 12.0 has the IP address of a network port. We lo
 
 **What is read** can be limited to kinds of assets, entities and locations, each by its name and with everything below it. **Synchronize every** is six hours at first, and after each scan of the network; **Synchronize now** and **Reconcile with GLPI** do it at once.
 
+### Network addresses of all assets
+
+**Network Address Synchronization** in the settings reads the ports of desktops, laptops, servers, virtual machines, printers, scanners, switches, routers, firewalls, access points, phones, cameras, UPSs, storage and other equipment, with their IP and hardware addresses, names, subnets, gateways and VLANs. It completes devices that are here already, and never needs a GLPI agent. With *Connect to GLPI*, also enter the API token of the same read-only user. The guide, with repairs, networks with fixed addresses and troubleshooting: [Network addresses and repair](network-repair.md).
+
 ### Which device is which asset
 
 | | Joined by itself, if nothing speaks against it |
@@ -195,7 +199,7 @@ No version of the new API up to 12.0 has the IP address of a network port. We lo
 | Serial number | the same, at one asset and one device only |
 | Host name | exactly the same, at one asset and one device only, and not a name such as `printer1` or `localhost` that many have |
 
-If two signs contradict each other, or only a similar name or the IP address fits, it is a **possible match**: NetMedic shows what speaks for it and what against it, and somebody decides. A decision stays. An IP address never joins anything.
+If two signs contradict each other, or only a similar name or the IP address fits, it is a **possible match**: NetMedic shows what speaks for it and what against it, and somebody decides. A decision stays. An IP address joins nothing, except in a [network that you have declared fixed](network-repair.md#networks-with-fixed-addresses).
 A name in GLPI such as `PC-ACCT-10 (Dana Reed)` counts as the computer `PC-ACCT-10` and its user.
 
 ### Reconcile with GLPI
@@ -246,7 +250,7 @@ machine is a device already, there is no second entry. All others are imported.
 | Twice in GLPI | Two assets have the same serial number, hardware address or name. Only one of them can become a device. |
 | Skipped | The category is not chosen, nothing says that it has a network connection, it has neither a name nor a number, it was removed or undone here before, its device is ignored here, or somebody has said that it belongs to no device. |
 
-**What an import does, and what not.** The device gets its name, its kind and what is chosen at **What is taken over**. An IP address of GLPI is shown as *from GLPI* and never entered as the address, because it may be an old one. The device is **not watched and not looked for**, and GLPI is not changed.
+**What an import does, and what not.** The device gets its name, its kind and what is chosen at **What is taken over**. An IP address of GLPI is filled in as *GLPI supplied*, if [Network Address Synchronization](network-repair.md) is on; it may be an old one, so a scan that sees the device elsewhere replaces it. The device is **not watched and not looked for**, and GLPI is not changed.
 
 **States.** A device that NetMedic has never seen is not called offline: *Awaiting network discovery* if the next scan can recognize it, *Inventory only* if not, and *Never seen* if somebody has looked for it. **Look for it now** on its page does that once, and NetMedic looks for it from then on.
 

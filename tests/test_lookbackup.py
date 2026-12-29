@@ -46,6 +46,7 @@ class Look(Base):
         store = app.monitor.store
         devices.save(store, {"name": "Core switch", "category": "switch", "address": "192.0.2.77"}, now=START)
         devices.save(store, {"name": "Printer", "category": "printer", "address": "192.0.2.78"}, now=START)
+        store.write(("INSERT INTO device_net (device, born, given, time, url) SELECT id, created, '192.0.2.78', 5, 'https://192.0.2.78:8443/' FROM device WHERE id = 2", ()))
         store.write(("INSERT INTO cases (id, site, root, name, part, start) VALUES (5, 0, 'internet', 'Internet', 'internet', ?)", (now - 600,)))
         branding.save(db, {"organization": "Example Organization", "accent": "#106e5a", "phone": "555 0100"})
         branding.upload(db, "logo", test_look.png())

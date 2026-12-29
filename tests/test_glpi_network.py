@@ -596,9 +596,11 @@ class Updating(Net):
         self.g.save({"every": 60})
         self.g.load()
         self.assertTrue(self.g.set["net_on"])
+        self.assertIs(self.g.stored()["phone_ips"], True, "1.12.0 would still read the phones")
         self.g.save({"net_on": False})
         self.g.load()
         self.assertFalse(self.g.set["net_on"])
+        self.assertNotIn("phone_ips", self.g.stored())
 
     def test_nobody_gets_something_new_unasked(self):
         self.assertFalse(self.file(client_id="c", client_secret="s", refresh="r")["net_on"])

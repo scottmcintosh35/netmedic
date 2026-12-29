@@ -4,7 +4,7 @@
 # It uses a container and a volume of its own, and removes both at the end.
 set -eu
 export MSYS_NO_PATHCONV=1                                  # Git for Windows: leave /data alone
-NEW=$1 OLD=${2:-ghcr.io/scottmcintosh35/netmedic:1.11.0} NAME=netmedic-persistence-$$
+NEW=$1 OLD=${2:-ghcr.io/scottmcintosh35/netmedic:1.12.0} NAME=netmedic-persistence-$$
 trap 'docker rm -f "$NAME" > /dev/null 2>&1 || true; docker volume rm "$NAME" > /dev/null 2>&1 || true' EXIT INT TERM
 
 replace() {
