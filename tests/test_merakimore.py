@@ -17,7 +17,7 @@ from netmedic.permissions import person  # noqa: E402
 from sim_meraki import KEY, MX1, PRINTER, SW1  # noqa: E402
 from test_merakilink import Office  # noqa: E402
 from test_virtpages import Call  # noqa: E402
-from test_virtwatch import ADMIN  # noqa: E402
+from test_virtwatch import ADMIN, Box  # noqa: E402
 
 KINDS = [k for k, x in widgets.KINDS.items() if x["section"] == "Cisco Meraki"]
 REPORTS = ["meraki-devices", "meraki-ports", "meraki-wan", "meraki-wifi"]
@@ -142,6 +142,27 @@ class Kept(Office):
         self.assertEqual((x.on, x.set["key"], len(x.parts("port"))), (True, KEY, 72))
         self.assertTrue(x.db.one("SELECT 1 AS x FROM client WHERE user != ''"))
         x.close()
+
+    def test_the_safety_backup_keeps_the_key_sealed(self):
+        name = self.app.backups.make("manual", False, False)
+        safety = self.app.backups.restore(name, ["connections"], None, "Ada")["safety"]
+        for root, _, files in os.walk(self.app.links.data):
+            for f in files:
+                path = os.path.join(root, f)
+                with open(path, "rb") as opened:
+                    texts = [opened.read()]
+                if zipfile.is_zipfile(path):
+                    with zipfile.ZipFile(path) as z:
+                        texts += [z.read(n) for n in z.namelist()]
+                self.assertFalse([t for t in texts if KEY.encode() in t], "the key lies readable in " + f)
+        self.x.save({"on": False, "key": "f" * 40})
+        self.app.backups.restore(safety, ["connections"], None, "Ada")
+        self.assertEqual((self.x.on, self.x.set["key"]), (True, KEY), "and it undoes everything")
+        app = self.other(safety)                           # sealed with the key of another server
+        with mock.patch.object(Box, "open", side_effect=UserError("made with another key")):
+            app.backups.restore(safety, ["connections"], None, "Ada")
+        x = app.links.services["meraki"]
+        self.assertEqual((x.on, x.set["key"]), (False, ""))
 
     def test_a_backup_from_before_leaves_it_alone(self):
         self.app.links.restore(self.app.links.checked({"services": {}, "links": [], "agents": [], "ports": []}))

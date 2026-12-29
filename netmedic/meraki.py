@@ -59,6 +59,26 @@ class Meraki(Service):
     def outward(self, values):
         return dict(values, key={"sealed": self.vault.seal(values["key"])}) if values.get("key") else values
 
+    def for_backup(self, private, sealed=False):
+        """sealed: the key as it lies on the disk, for a file that stays on this server."""
+        out = super().for_backup(private)
+        return self.outward(out) if sealed else out
+
+    def fitting(self, stored):
+        if isinstance(stored.get("key"), dict):
+            try:
+                stored = self.inward(stored)
+            except (UserError, KeyError, ValueError, TypeError, AttributeError):          # sealed on another server: somebody has to enter it again
+                stored = dict({k: v for k, v in stored.items() if k != "key"}, left_out=list(stored.get("left_out", [])) + ["key"])
+        return super().fitting(stored)
+
+    def restore(self, stored):
+        try:
+            super().restore(stored)
+        except UserError:                                  # this server cannot keep the key: everything else is taken over
+            super().restore(dict(stored, on=False, key=""))
+            journal.note(self.title, "The API key could not be stored here. Enter it again.", "warning")
+
     def check(self, s):
         s["url"] = s["url"] or BASE
         if not re.search(r"/api/v1$", s["url"]) and at_home(s["url"]) and not re.search(r"^https?://[^/]+/.", s["url"]):

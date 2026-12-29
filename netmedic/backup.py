@@ -6,7 +6,7 @@ done by the library "cryptography" (scrypt and Fernet); where it is not installe
 
 Before anything is restored, the whole file is checked, the page shows what would change, and the present state is saved as a
 safety backup. That one stays on the server: it holds the passwords, so that a restore can be undone completely.
-Logins of the Live Terminal and tokens of clusters are in it as they are on the disk, sealed with the key of this server.
+Logins of the Live Terminal and tokens of clusters and of Cisco Meraki are in it as they are on the disk, sealed with the key of this server.
 """
 import base64
 import hashlib
@@ -166,8 +166,8 @@ class Backups:
                 files, term = self.collect(history, private), self.app.terminal.store
                 if term and kind == "safety" or term and password and private and "terminal" in files:
                     files["terminal"] = {"terminal.json": term.for_backup(True, bool(password))}          # a safety backup also says that there was nothing
-                if kind == "safety" and "connections" in files:          # it is not encrypted: the tokens of clusters stay sealed in it, as they are on the disk
-                    for x in self.app.links.virtual.all():
+                if kind == "safety" and "connections" in files:          # it is not encrypted: the tokens of clusters and the key of Meraki stay sealed in it, as they are on the disk
+                    for x in self.app.links.virtual.all() + [self.app.links.services["meraki"]]:
                         if x.name in files["connections"]["connections.json"]["services"]:
                             files["connections"]["connections.json"]["services"][x.name] = x.for_backup(True, True)
                 store = self.app.monitor.store
