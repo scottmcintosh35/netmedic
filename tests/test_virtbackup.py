@@ -10,7 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from netmedic import protect, web  # noqa: E402
+from netmedic import backup, protect, web  # noqa: E402
 from netmedic.core import UserError  # noqa: E402
 from sim_virtual import SECRET, Backup, Cluster  # noqa: E402
 from test_virtual import Box  # noqa: E402
@@ -55,8 +55,8 @@ class Kept(Whole):
         return app
 
     def test_the_safety_backup_keeps_the_tokens_sealed(self):
-        name = self.app.backups.make("manual", False, True, PASSWORD)
-        safety = self.app.backups.restore(name, ["connections"], PASSWORD, "Ada")["safety"]
+        name = self.app.backups.make("manual", False, False)
+        safety = self.app.backups.restore(name, ["connections"], None, "Ada")["safety"]
         for root, _, files in os.walk(self.app.links.data):
             for f in files:
                 path = os.path.join(root, f)
@@ -73,6 +73,7 @@ class Kept(Whole):
             app.backups.restore(safety, ["connections"], None, "Ada")
         self.assertEqual([(x.on, x.set["secret"]) for x in app.links.virtual.all()], [(False, ""), (False, "")])
 
+    @unittest.skipUnless(backup.Fernet, "cryptography is not installed")
     def test_on_another_server_with_the_password(self):
         name = self.app.backups.make("manual", True, True, PASSWORD)
         app = self.other(name)

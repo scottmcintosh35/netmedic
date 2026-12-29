@@ -121,9 +121,13 @@ In NetMedic, adding and changing connections needs the permission *Set up connec
 * "Raw space" of Ceph counts all copies. "Really usable" is what is there for your data, estimated from the number of copies.
 * Values that could not be read lately are marked as old. They are never replaced by a guess.
 
+![Ceph, with each warning explained](ceph.jpg)
+
 ## Are my guests protected?
 
 **Virtualization → Backup protection** puts every guest next to its backups on all backup servers.
+
+![Which guest has a good backup](backup-protection.jpg)
 
 | Status | Means |
 |---|---|
@@ -149,6 +153,8 @@ It also names guests whose backup suddenly has another size or takes much longer
 NetMedic watches clusters, nodes, Ceph, storage, backup servers and guests, and uses the [outages](outages.md) of 1.11.0 for them:
 
 * A node fails: **one** incident and one message, not one for each guest. The page of the incident lists every guest: still down, started elsewhere by High Availability, runs again. It also says what it means for storage and backups, and which warnings came at the same time.
+![One incident for a failed node](virtual-outage.jpg)
+
 * A guest that High Availability has started elsewhere is recovered, the others stay part of the incident until they run.
 * A guest stops, and nobody ordered it in Proxmox: an incident. By default this is watched for guests that start with their node or belong to High Availability; you can choose all or none.
 
