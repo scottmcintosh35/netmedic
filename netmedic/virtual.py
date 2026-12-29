@@ -381,6 +381,72 @@ class Virtuals:
         self.find()
         self.watch.stale = True
 
+    # --- backups
+
+    def for_backup(self):
+        """What belongs to the clusters and backup servers besides their settings, or None if there is nothing. Guests are named by their cluster and number, because the numbers of parts are only true in one file."""
+        if not self.all() and not os.path.exists(self.rules.path):
+            return None
+        out = {"rules": self.rules.set, "numbers": self.numbers(), "policies": [], "pairs": []}
+        if self.used():
+            out["policies"] = self.db.all("SELECT p.service, p.ref, y.policy, y.who, y.time FROM policy y JOIN part p ON p.id = y.part ORDER BY p.service, p.ref")
+            out["pairs"] = self.db.all("SELECT g.service AS cluster, g.ref AS guest, b.service AS server, b.ref AS backup, x.yes, x.who, x.time FROM pairing x JOIN part g ON g.id = x.guest JOIN part b ON b.id = x.grp ORDER BY 1, 2, 3, 4")
+        return out
+
+    def checked(self, d):
+        """The same after a look at every value."""
+        def row(r, texts):
+            if set(r) != set(texts) | {"time"} | ({"yes"} if "guest" in texts else set()) or any(not isinstance(r[k], str) or len(r[k]) > 300 for k in texts) or isinstance(r["time"], bool) or not isinstance(r["time"], (int, float)) or r.get("yes", 0) not in (0, 1):
+                raise ValueError("bad value")
+            return dict(r)
+        if set(d) != {"rules", "numbers", "policies", "pairs"} or any(k not in ("pve", "pbs") or isinstance(n, bool) or not isinstance(n, int) or not 0 <= n < 10000 for k, n in d["numbers"].items()):
+            raise ValueError("bad value")
+        return {"rules": self.rules.clean(d["rules"]), "numbers": dict(d["numbers"]), "policies": [row(r, ("service", "ref", "policy", "who")) for r in d["policies"]], "pairs": [row(r, ("cluster", "guest", "server", "backup", "who")) for r in d["pairs"]]}
+
+    def absent(self, name, stored=None):
+        """A connection of a backup that does not exist here."""
+        m = re.match(r"^(pve|pbs)-([1-9]\d{0,3})$", name)
+        if not m:
+            return None
+        x = self.classes()[m.group(1)](self.links, int(m.group(2)))
+        if stored and isinstance(stored.get("label"), str):
+            x.set = dict(x.set, label=stored["label"][:60])
+        return x
+
+    def restore(self, content):
+        """Take over what a backup has. One that is not in it is turned off, and what is known about it stays. A backup from before 1.12.0 knows nothing about them, and changes nothing."""
+        if "virtual" not in content:
+            return
+        d, services = content["virtual"], content["services"]
+        for x in self.all():
+            if x.name in services:
+                x.restore(services[x.name])
+            elif x.set.get("on"):
+                x.keep(dict(x.set, on=False))
+        for name, stored in services.items():
+            x = self.absent(name) if name not in self.links.services else None
+            if x:
+                x.restore(stored)
+                self.links.services = dict(self.links.services, **{name: x})
+        settings.write_json(os.path.join(self.links.data, "virtual.json"), {k: max([d["numbers"].get(k, 0), self.last(k)] + [x.n for x in self.all(k)]) for k in ("pve", "pbs")})
+        self.rules.save(d["rules"])
+        if self.used():
+            ids = {(p["service"], p["kind"], p["ref"]): p["id"] for p in self.db.all("SELECT id, service, kind, ref FROM part WHERE kind IN ('guest', 'bgroup')")}
+            own = [(ids.get((r["service"], "guest", r["ref"])), r["policy"], r["who"], r["time"]) for r in d["policies"]]
+            pairs = [(ids.get((r["cluster"], "guest", r["guest"])), ids.get((r["server"], "bgroup", r["backup"])), r["yes"], r["who"], r["time"]) for r in d["pairs"]]
+            self.db.write(("DELETE FROM policy", ()), ("DELETE FROM pairing", ()), *[("INSERT OR REPLACE INTO policy (part, policy, who, time) VALUES (?, ?, ?, ?)", r) for r in own if r[0]], *[("INSERT OR REPLACE INTO pairing VALUES (?, ?, ?, ?, ?)", r) for r in pairs if r[0] and r[1]])
+
+    def swap(self, path):
+        """The file of a backup takes the place of the present one."""
+        with self.lock:
+            self.close()
+            where = os.path.join(self.links.data, FILE)
+            for end in ("-wal", "-shm"):
+                if os.path.exists(where + end):
+                    os.unlink(where + end)
+            os.replace(path, where)
+            self.watch.stale = True
+
     def clean_up(self, s, now):
         from . import virtwatch
         virtwatch.clean_up(self, s, now)

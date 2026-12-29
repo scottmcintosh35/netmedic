@@ -504,7 +504,14 @@ class Connections:
                     out[key] = [r for r in rows if private or r["field"] not in PEOPLE]
                     if not private:
                         out["left_out"] = list(PEOPLE)
+        extra = self.virtual.for_backup() if self.virtual else None
+        if extra:
+            out["virtual"] = extra
         return out
+
+    def meant(self, name, stored=None):
+        """The connection that a backup means: that of now, or one like it if there is none."""
+        return self.named(name) or (self.virtual.absent(name, stored) if self.virtual else None)
 
     def checked(self, content):
         """The same after a look at every value. Raises UserError, KeyError, TypeError or ValueError."""
@@ -521,11 +528,13 @@ class Connections:
             if not isinstance(json.loads(r["setup"]), dict):
                 self._bad()
         for name, stored in content["services"].items():
-            x = self.named(name)
+            x = self.meant(name, stored)
             if not x or not isinstance(stored, dict) or not isinstance(stored.get("left_out", []), list):
                 self._bad()
             x.fitting(stored)
             out["services"][name] = stored
+        if "virtual" in content:
+            out["virtual"] = self.virtual.checked(content["virtual"])
         return out
 
     @staticmethod
@@ -534,13 +543,16 @@ class Connections:
 
     def missing(self, content):
         """{name of a connection: [the secrets that somebody has to enter again]} after a restore of this."""
-        return {self.named(k).title: m for k, m in ((k, self.named(k).fitting(v)[1]) for k, v in content["services"].items()) if m}
+        return {x.title: m for x, m in ((x, x.fitting(v)[1]) for x, v in ((self.meant(k, v), v) for k, v in content["services"].items())) if m}
 
     def restore(self, content):
         """Put the settings of a backup in the place of those of now. Devices that do not exist any more are left out."""
+        ours = {x.name for x in self.virtual.all()} if self.virtual else set()
         for x in self.all():
-            if x.name in content["services"] or os.path.exists(x.path):
+            if x.name not in ours and (x.name in content["services"] or os.path.exists(x.path)):
                 x.restore(content["services"].get(x.name))
+        if self.virtual:
+            self.virtual.restore(content)
         if self.used() or content["links"] or content["agents"] or content.get("facts") or content.get("ignored"):
             born, db = self.born(), self.db
             mine = lambda rows: [r for r in rows if born.get(r["device"]) == r["born"]]
