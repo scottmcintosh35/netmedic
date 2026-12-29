@@ -716,7 +716,7 @@ class Devices(Base):
             for minutes in (0, 5, 60, 364, 366):
                 m.devices.tick(settings.current(), START + 100 + minutes * 60)
         self.assertEqual([c[0][0] for c in start.call_args_list].count("scan"), 2)                    # after 5 minutes, and 6 hours later
-        with mock.patch.object(devices.cmd_path, "sweep", return_value={"10.1.0.7": {}}) as sweep, mock.patch.object(devices.kernel, "neighbours", return_value=[]), mock.patch.object(devices.kernel, "addresses", return_value=[]), mock.patch.object(devices.dns, "resolvers", return_value=[("192.0.2.53", "x")]), \
+        with mock.patch.object(devices.cmd_path, "sweep", return_value={"10.1.0.7": {}}) as sweep, mock.patch.object(devices.kernel, "neighbours", return_value=[]), mock.patch.object(devices.kernel, "addresses", return_value=[{"address": "192.0.2.2"}]), mock.patch.object(devices.dns, "resolvers", return_value=[("192.0.2.53", "x")]), \
                 mock.patch.object(devices.dns, "permitted", return_value=False), mock.patch.object(devices.probe, "reverse") as reverse:
             m.devices._scan(settings.current(), START)
         self.assertEqual((len(sweep.call_args_list[0][0][0]), len(sweep.call_args_list), reverse.called), (254, 2, False))          # and no names from a DNS server that is not allowed
@@ -1581,7 +1581,7 @@ class Backup(Base):
                 f.write(bad)
             self.assertRaises(UserError, b.preview, os.path.basename(where))
         self.refused(self.forge(name, lambda m: m["files"]["settings.json"].update(sha256="0" * 64)), "settings.json is not as it was")
-        self.refused(self.forge(name, lambda m: m.update(format=7, version="9.0")), "NetMedic 9.0, which is newer")
+        self.refused(self.forge(name, lambda m: m.update(format=8, version="9.0")), "NetMedic 9.0, which is newer")
         self.refused(self.forge(name, lambda m: m["files"].pop("settings.json")), "not complete")
         self.refused(self.forge(name, lambda m: m.update(program="x")), "not a backup of NetMedic")
         for strange in ("../../etc/passwd", "/etc/passwd", "password", "baselines/../x.json", "history/runs/x.json", "SETTINGS.json"):

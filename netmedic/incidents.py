@@ -231,7 +231,7 @@ def search(store, names, technical, text="", wanted="", site=None, part="", days
     return {"total": total, "page": max(0, page), "pages": (total + PAGE - 1) // PAGE, "incidents": [show(store, c, names, technical, now, known[c["id"]]) for c in rows]}
 
 
-WORDS = {"gateway": "router gateway", "internet": "internet connection", "dns": "dns name lookup", "site": "location site", "device": "device", "port": "switch port network uplink", "vcluster": "proxmox cluster quorum virtualization", "vnode": "proxmox node host virtualization", "vceph": "ceph storage virtualization", "vstore": "storage datastore virtualization", "vguest": "virtual machine vm container guest", "vbackup": "proxmox backup server"}
+WORDS = {"gateway": "router gateway", "internet": "internet connection", "dns": "dns name lookup", "site": "location site", "device": "device", "port": "switch port network uplink", "mdevice": "cisco meraki switch access point appliance", "mwan": "cisco meraki internet uplink wan", "mvpn": "cisco meraki vpn", "vcluster": "proxmox cluster quorum virtualization", "vnode": "proxmox node host virtualization", "vceph": "ceph storage virtualization", "vstore": "storage datastore virtualization", "vguest": "virtual machine vm container guest", "vbackup": "proxmox backup server"}
 
 
 def recurring(store, names, now):

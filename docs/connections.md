@@ -4,6 +4,7 @@ For the administrator who connects NetMedic with other systems. The rest is in t
 
 * [What they have in common](#what-they-have-in-common)
 * Proxmox VE and Proxmox Backup Server: [Virtualization](virtualization.md)
+* [Cisco Meraki](meraki.md)
 * [Zabbix](#zabbix)
 * [NetBox](#netbox)
 * [GLPI](#glpi)
@@ -33,6 +34,7 @@ NetBox stays the place for the network, GLPI the place for the assets and who us
 | GLPI | computers, network equipment, printers, phones, other devices, monitors | nothing; NetMedic has no way to change GLPI |
 | Zoho Desk | its own tickets, departments, technicians | tickets and private notes |
 | [Proxmox VE, Proxmox Backup Server](virtualization.md) | clusters, nodes, guests, Ceph, backups | nothing; NetMedic has no way to change them |
+| [Cisco Meraki](meraki.md) | organizations, networks, devices, switch ports, clients, uplinks, VPN, firmware | nothing; NetMedic has no way to change them |
 | SNMP | ports and health of devices | nothing; NetMedic has no way to change a device |
 
 * **Test Connection** tries what you entered, before you save it, and names each step that works or fails.

@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.13.0
+
+NetMedic reads Cisco Meraki, finds everything with one search, and shows the known way from a device to the internet. All data and settings stay as they are. The guide, with the steps to make a key that can only read: [Cisco Meraki](docs/meraki.md).
+
+### New
+
+* **Cisco Meraki**: organizations, networks, security appliances with their spare, switches, switch ports, access points, clients, VLANs, VPN connections, internet uplinks, firmware, licenses and events. NetMedic only reads, and has no function that could change something there.
+* **A picture of each switch** with its ports, for 8 to 48 ports, SFP ports and stacks: what is connected, turned off, faulty, gives power, or is an uplink or trunk. A port shows its settings, its clients, traffic, power, neighbors and history. A computer behind a desk phone is not shown as if it were plugged into the switch.
+* **Port history**: where a device was connected before, and what happened at a port, also at *What Changed?*
+* **Wireless**: how busy access points and channels are, and at which step devices fail to connect.
+* **Incidents** for Meraki devices, internet uplinks and VPN connections, with dependencies; a failure of the internet is told apart from one inside. Early warnings with limits that you can change.
+* **Meraki devices are joined with your devices** by serial number or hardware address, also through GLPI and NetBox. What is not certain waits for somebody.
+* **Trace Connection** on the page of each device, on the map, at outages and in the search: each step with port, speed, VLAN, source and how certain it is. It works without Meraki as well.
+* **The search** finds clients, ports, VLANs and virtual machines too, takes a hardware address in any form, and offers the next steps below each hit.
+* **Integration Health Center**: how much of the API is used, and for each kind of information when it was read.
+* A dashboard *Cisco Meraki* with six widgets, and four reports.
+
+### Corrected
+
+* The steps for building the image on Windows by hand saved an image with the tag of the version before.
+
+### Good to know
+
+* Cisco Meraki is off until an administrator connects it. Nothing is read before.
+* The API of Meraki does not tell everything, for example how much power a switch could deliver. See [Limits](docs/meraki.md#limits).
+* 1.12.1 cannot read a backup that contains Cisco Meraki. Make a backup before the update, for the way back.
+* It was tested with a simulated Meraki, not with a real one.
+
 ## 1.12.1
 
 Devices from GLPI now get the addresses that GLPI knows, also those that were imported before. All data and settings stay as they are; nothing has to be imported again. The guide: [Network addresses and repair](docs/network-repair.md).

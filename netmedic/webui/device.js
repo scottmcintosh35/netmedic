@@ -45,7 +45,7 @@ export async function devicePage(main, id, query, part = "") {
       h("div", {class: "row"}, badge(x), going && h("span", {class: "badge maintenance"}, statusIcon("maintenance", 16), "Maintenance"), d.counts.incidents ? h("a", {class: "badge problem", href: `#/devices/${id}/incidents`}, statusIcon("problem", 16), plural(d.counts.incidents, "open incident")) : null, x.important && h("span", {class: "badge running"}, "Important"))),
       d.badges.length ? h("div", {id: "about-marks"}, marks(d.badges)) : null,
       h("div", {class: "row quick" + (whole ? " whole" : ""), role: "group", "aria-label": "What you can do"}, live && linkButton("Terminal", "tools", "#/terminal/" + id),
-        quick("ping", "Ping", "pulse"), quick("trace", "Traceroute", "map"), d.network.url && outside(d.network.url, "Web interface"),
+        quick("ping", "Ping", "pulse"), quick("trace", "Traceroute", "map"), can("technical details") && linkButton("Trace Connection", "destination", "#/trace/" + id), d.network.url && outside(d.network.url, "Web interface"),
         linkButton("Monitoring", "pulse", "#/devices/" + id + "/performance"),
         link("glpi") && outside(link("glpi").link, "GLPI"),
         target && d.may.test && testButton(target, x.name, failed, "Diagnostics", {class: "primary"}), d.may.ticket && ticketLink("device", id), ...rarer, all),

@@ -6,9 +6,9 @@ hundreds of guests that run do not have to be written down every minute a second
 """
 import time
 
-from . import cephread, protect, settings, unify
+from . import cephread, merakiwatch, protect, settings, unify
 from .localtime import lasting
-from .parts import VIRTUAL
+from .parts import CISCO, VIRTUAL
 from .virtevents import FLAP_TIME, STUCK
 
 CALM = 3600                                                # seconds for which a guest is still watched after it came back
@@ -21,7 +21,8 @@ class Watch:
         self.virtual, self.links = virtual, virtual.links
         self.targets, self.states, self.said, self.recent, self.looked = [], {}, {}, {}, 0.0
         self.stale, self.pairs = True, (0.0, {})
-        self.links.monitor.virtual = lambda: self.targets
+        before = self.links.monitor.virtual
+        self.links.monitor.virtual = lambda: before() + self.targets
 
     # --- watched parts
 
@@ -311,9 +312,17 @@ def on_map(virtual, nodes, found):
 
 def node_of(virtual, target):
     """The part of the map that a watched part is: "vnode:12" -> "device:5" or "v:12"."""
+    if target.partition(":")[0] in CISCO:
+        return merakiwatch.node_of(virtual.links, target)
     number = int(target.partition(":")[2])
     d = devices(virtual).get(number)
     return "device:%d" % d if d else "v:%d" % number
+
+
+def on_the_map(target):
+    """The same for a part that is no device of the list: "vnode:12" -> "v:12", "mdevice:7" -> "m:7"."""
+    kind, _, number = target.partition(":")
+    return ("m:" if kind in CISCO else "v:") + number
 
 
 def limits(s=None):

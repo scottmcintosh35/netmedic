@@ -6,7 +6,7 @@ also ask the other way round: which device had this address last month? A failur
 from . import unify
 from .core import UserError
 
-SOURCES = {"hand": "Entered by hand", "scan": "Seen in the network", "glpi": "GLPI", "netbox": "NetBox", "zabbix": "Zabbix", "proxmox": "Proxmox VE", "start": "Known when this history began", "undo": "A repair was undone", "merge": "Joined with a found device"}
+SOURCES = {"hand": "Entered by hand", "scan": "Seen in the network", "glpi": "GLPI", "netbox": "NetBox", "zabbix": "Zabbix", "proxmox": "Proxmox VE", "meraki": "Cisco Meraki", "start": "Known when this history began", "undo": "A repair was undone", "merge": "Joined with a found device"}
 PAGE = 50
 FIELDS = ("time", "device", "born", "name", "ip_before", "ip_after", "mac_before", "mac_after", "source", "who", "reason", "batch", "verified")
 

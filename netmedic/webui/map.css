@@ -120,3 +120,17 @@
   .maptools, .zoomer, .maphint, .mapside, .mapkey > summary { display: none !important; }
   .mapstage { height: 88vh; } .mapbox { border: 0; }
 }
+/* Trace Connection: one hop below the other, and between them what connects them. */
+.tracepath { list-style: none; margin: 0; padding: 0; max-width: 860px; }
+.tracehop { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 12px 16px; background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--off); border-radius: 10px; }
+.tracehop.healthy { border-left-color: var(--healthy); }
+.tracehop.attention { border-left-color: var(--attention); }
+.tracehop.problem { border-left-color: var(--problem); }
+.tracehop > .grow { min-width: 140px; }
+.tracestep { margin-left: 36px; padding: 12px 0 12px 22px; border-left: 3px solid var(--healthy); }
+.tracestep.defined { border-left-color: var(--accent); border-left-style: dashed; }
+.tracestep.inferred { border-left-color: var(--attention); border-left-style: dotted; border-left-width: 4px; }
+.tracegap { display: flex; gap: 12px; align-items: flex-start; margin: 10px 0 0 36px; padding: 12px 16px; border: 2px dashed var(--edge); border-radius: 10px; }
+.traceline { display: inline-block; width: 26px; height: 0; border-top: 3px solid var(--healthy); }
+.traceline.defined { border-top: 3px dashed var(--accent); }
+.traceline.inferred { border-top: 4px dotted var(--attention); }

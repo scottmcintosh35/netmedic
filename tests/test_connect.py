@@ -66,7 +66,7 @@ class Installation(unittest.TestCase):
         self.addCleanup(os.environ.pop, "NETMEDIC_DATA", None)
         self.monitor = monitoring.Monitor(self.folder.name)
         self.links = connections.Connections(self.monitor, self.folder.name)
-        self.addCleanup(self.links.close)
+        self.addCleanup(self.links.stop)
 
     def server(self, answer):
         s = Server(answer)

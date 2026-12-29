@@ -1,5 +1,5 @@
 // The network map: what the panel at the side says about one thing, the connections as a list, and the forms for administrators.
-import {api, badge, bits, button, choose, errorLine, h, input, linkButton, plural, say, statusIcon, when} from "/api.js";
+import {api, badge, bits, button, can, choose, errorLine, h, input, linkButton, plural, say, statusIcon, when} from "/api.js";
 import {ask, dialog} from "/boards.js";
 import {icon} from "/icons.js";
 import {PICTURE} from "/mapdraw.js";
@@ -28,7 +28,7 @@ export function sidePanel(d, what, o) {
   return h("div", {class: "stack"}, head(PICTURE[n.kind] || "cube", n.name, kind),
     h("p", {class: "row small"}, badge(n.status), h("span", null, n.state)),
     h("dl", {class: "mapfacts"}, fact("Location", n.location), fact("Department", n.department), o.plain ? [] : fact("Address", n.address && h("span", {class: "mono"}, n.address)), fact("Notes", n.text)),
-    h("div", {class: "row"}, type === "device" ? linkButton("Open device", "arrow", "#/devices/" + key, {class: "button primary"}) : type === "site" ? linkButton("Open location", "arrow", "#/sites/" + key, {class: "button primary"}) : type === "internet" || type === "gateway" || type === "here" ? linkButton("Open monitoring", "pulse", "#/monitor") : null, n.part ? linkButton("Virtualization", "app", "#/virtual/part/" + n.part) : null, type !== "near" && !n.stranger ? linkButton("Dependencies", "link", "#/dependencies/" + encodeURIComponent(n.id)) : null,
+    h("div", {class: "row"}, type === "device" ? linkButton("Open device", "arrow", "#/devices/" + key, {class: "button primary"}) : type === "site" ? linkButton("Open location", "arrow", "#/sites/" + key, {class: "button primary"}) : type === "internet" || type === "gateway" || type === "here" ? linkButton("Open monitoring", "pulse", "#/monitor") : null, can("technical details") && ["device", "m", "node"].includes(type) ? linkButton("Trace Connection", "destination", "#/trace/" + encodeURIComponent(n.id)) : null, n.meraki ? linkButton("Cisco Meraki", "wifi", "#/meraki/devices/" + n.meraki) : null, n.part ? linkButton("Virtualization", "app", "#/virtual/part/" + n.part) : null, type !== "near" && !n.stranger ? linkButton("Dependencies", "link", "#/dependencies/" + encodeURIComponent(n.id)) : null,
       d.may && type !== "internet" ? button("Add a connection", "plus", () => addConnection(d, n.id, o.changed)) : null, d.may && type === "device" ? button("Drawn as…", PICTURE[n.kind] || "cube", () => chooseKind(d, n, o.changed)) : null, d.may && n.own ? button("Change", "pencil", () => addThing(d, n, o.changed)) : null),
     more ? button(more.open ? "Hide its guests" : `Show its guests (${more.n})`, "app", more.turn, {id: "map-inner"}) : null,
     cases.length ? h("section", null, h("h3", null, "Open incidents"), h("ul", {class: "plainlist"}, cases.map(c => h("li", null, statusIcon("problem", 18), h("a", {href: "#/incidents/" + c.id}, c.title), h("span", {class: "dim small"}, " since " + when(c.start, true)))))) : null,

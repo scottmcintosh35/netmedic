@@ -11,7 +11,7 @@ import zlib
 
 from . import devices, profiles, workflows
 from .core import UserError
-from .parts import VIRTUAL
+from .parts import CISCO, VIRTUAL
 from .settings import host_name
 
 HOW = {"mac": "same hardware address", "address": "same address", "name": "same name", "serial": "same serial number", "import": "imported", "manual": "chosen by hand"}
@@ -53,10 +53,12 @@ def names_of(*names):
 
 
 def match(things, devices):
-    """Which of these records is which device? things: [{"ref", "names", "addresses", "macs"}], devices: rows of the list.
+    """Which of these records is which device? things: [{"ref", "names", "addresses", "macs", "serials"}], devices: rows of the list, with "serials" if they are known.
     Returns ({ref: (number of the device, why)}, {ref: [numbers]} for those where more than one fits)."""
-    by = {"mac": {}, "address": {}, "name": {}}
+    by = {"serial": {}, "mac": {}, "address": {}, "name": {}}
     for d in devices:
+        for x in d.get("serials") or ():
+            by["serial"].setdefault(x, set()).add(d["id"])
         if d["mac"]:
             by["mac"].setdefault(d["mac"], set()).add(d["id"])
         for a in {plain_ip(d["address"]), plain_ip(d["ip"])} - {""}:
@@ -65,11 +67,14 @@ def match(things, devices):
             by["name"].setdefault(n, set()).add(d["id"])
     found, unclear = {}, {}
     for t in things:
-        sets = [(why, set().union(*[by[why].get(k, set()) for k in keys] or [set()])) for why, keys in (("mac", {m.lower() for m in t.get("macs") or [] if m}), ("address", {plain_ip(a) for a in t.get("addresses") or []} - {""}), ("name", names_of(*t["names"])))]
+        sets = [(why, set().union(*[by[why].get(k, set()) for k in keys] or [set()])) for why, keys in (("serial", {plain_serial(x) for x in t.get("serials") or []} - {""}), ("mac", {m.lower() for m in t.get("macs") or [] if m}), ("address", {plain_ip(a) for a in t.get("addresses") or []} - {""}), ("name", names_of(*t["names"])))]
         sets = [(why, s) for why, s in sets if s]
         if not sets:
             continue
         why, left = sets[0]
+        if why == "serial" and sets[1:] and sets[1][0] == "mac" and not left & sets[1][1]:
+            unclear[t["ref"]] = sorted(left | sets[1][1])          # the serial number says one device, and the hardware address another one
+            continue
         for _, s in sets[1:]:                              # more than one fits: the next sign decides
             if len(left) > 1 and left & s:
                 left = left & s
@@ -77,10 +82,10 @@ def match(things, devices):
             found[t["ref"]] = (next(iter(left)), why)
         else:
             unclear[t["ref"]] = sorted(left)
-    rank, claims = {"mac": 0, "address": 1, "name": 2}, {}
+    rank, claims = {"serial": 0, "mac": 0, "address": 1, "name": 2}, {}
     for ref, (device, why) in found.items():
         claims.setdefault(device, []).append((rank[why], ref))
-    for device, refs in claims.items():                    # two records for one device: only the hardware address is sure enough to decide between them
+    for device, refs in claims.items():                    # two records for one device: only the serial number and the hardware address are sure enough to decide between them
         refs.sort()
         if len(refs) > 1:
             for r, ref in refs[1:] if refs[0][0] == 0 != refs[1][0] else refs:
@@ -89,8 +94,32 @@ def match(things, devices):
     return found, unclear
 
 
-def join(links, service, things, now):
-    """Join what clearly belongs together. A link that somebody made or refused by hand stays."""
+def plain_serial(text):
+    """A serial number as it is compared, or "" if it is too short to say anything."""
+    text = re.sub(r"[^A-Z0-9]", "", str(text or "").upper())
+    return text if len(text) >= 4 else ""
+
+
+def with_serials(links, rows):
+    """The same rows of the list of devices, and what the systems say about their serial numbers."""
+    out, born, db = {}, links.born(), links.db
+    say = lambda device, text: out.setdefault(device, set()).add(plain_serial(text))          # noqa: E731
+    for r in db.all("SELECT device, born, value FROM fact WHERE field = 'serial'"):
+        if born.get(r["device"]) == r["born"]:
+            say(r["device"], r["value"])
+    for r in db.all("SELECT device, born, state FROM agent"):
+        if born.get(r["device"]) == r["born"]:
+            say(r["device"], (stored_json(r["state"]).get("hardware") or {}).get("serial"))
+    for service in ("glpi", "netbox", "zabbix"):
+        whose = linked(links, service)[0]
+        for r in db.all("SELECT ref, data FROM remote WHERE service = ?", service) if whose else ():
+            if r["ref"] in whose:
+                say(whose[r["ref"]], stored_json(r["data"]).get("serial"))
+    return [dict(d, serials=out.get(d["id"], set()) - {""}) for d in rows]
+
+
+def join(links, service, things, now, sure=None):
+    """Join what clearly belongs together. A link that somebody made or refused by hand stays. sure: the signs that are enough; without it, each of them."""
     db, store = links.db, links.monitor.store
     if not store:
         return 0
@@ -99,7 +128,11 @@ def join(links, service, things, now):
     taken = {r["device"] for r in have.values() if r["device"] > 0 and born.get(r["device"]) == r["born"]}
     settled = {ref for ref, r in have.items() if r["device"] < 0 or r["device"] in taken}
     free = [d for d in store.all("SELECT id, name, address, ip, mac FROM device WHERE state = 'known'") if d["id"] not in taken]
+    if any(t.get("serials") for t in things):
+        free = with_serials(links, free)
     found, _ = match([t for t in things if t["ref"] not in settled], free)
+    if sure:
+        found = {ref: f for ref, f in found.items() if f[1] in sure}
     for ref, (device, why) in found.items():
         db.link(service, ref, device, born[device], why, now)
     return len(found)
@@ -131,7 +164,8 @@ def plan(links, service, things):
     store = links.monitor.store
     there = {d["id"]: d for d in store.all("SELECT id, name, address, ip, mac FROM device WHERE state = 'known'")}
     joined, by_device = linked(links, service)
-    fits, unclear = match([t for t in things if t["ref"] not in joined], [d for k, d in there.items() if k not in by_device])
+    free = [d for k, d in there.items() if k not in by_device]
+    fits, unclear = match([t for t in things if t["ref"] not in joined], with_serials(links, free) if any(t.get("serials") for t in things) else free)
     rows = []
     for t in sorted(things, key=lambda t: t["name"].lower()):
         ref = t["ref"]
@@ -211,7 +245,7 @@ def pair_by_hand(links, service, body, now):
 def devices_of(links, keys):
     """The devices that these parts of the monitoring belong to: {key: {numbers}}. A saved service belongs to the device with its address."""
     out, store = {}, links.monitor.store
-    from . import virtwatch                                # it needs this file
+    from . import merakiwatch, virtwatch                   # they need this file
     where, services, virtual = None, None, None
     for key in set(keys):
         kind, _, rest = str(key).partition(":")
@@ -221,7 +255,8 @@ def devices_of(links, keys):
         elif kind in VIRTUAL:
             if virtual is None:
                 virtual = virtwatch.devices(links.virtual) if links.virtual else {}
-            out[key] = {virtual[int(rest)]} if rest.isdigit() and int(rest) in virtual else set()
+            d = merakiwatch.device_of(links, key) if kind in CISCO else virtual.get(int(rest)) if rest.isdigit() else None
+            out[key] = {d} if d else set()
         elif kind in ("service", "gateway") and store:
             if where is None:
                 where = {}

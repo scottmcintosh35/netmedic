@@ -534,7 +534,7 @@ class Outages:
         d, out = unify.stored_json(o["data"]), []
         if not o["confirmed"]:
             out.append("Suspected cause, not confirmed: %s (confidence %d %%)." % (o["root_name"], o["confidence"]))
-        elif o["suspect"] not in (o["begun"], "v:" + o["begun"].partition(":")[2] if o["part"] in VIRTUAL else "") and o["begun"] != "gateway":
+        elif o["suspect"] not in (o["begun"], virtwatch.on_the_map(o["begun"]) if o["part"] in VIRTUAL else "") and o["begun"] != "gateway":
             out.append("Cause: %s does not answer." % o["root_name"])
         if o["total"]:
             kinds = Counter(KIND.get(a["kind"], "device") for a in d["affected"] if a["kind"] != "business")
@@ -551,7 +551,7 @@ class Outages:
 def titles(c, o):
     """(title, meaning) of an incident from what is stored about it."""
     head, meaning = plain("down", c["part"], c["name"])
-    itself = o and c["part"] in VIRTUAL and "v:" + c["root"].partition(":")[2]          # the same part, as the map calls it
+    itself = o and c["part"] in VIRTUAL and virtwatch.on_the_map(c["root"])          # the same part, as the map calls it
     if o and o.get("root_name") and o.get("suspect") and o["suspect"] not in (c["root"], itself) and c["part"] != "port" and c["root"] != "gateway":
         if o["confirmed"]:
             return "%s does not answer" % o["root_name"], "%s and %s that depend%s on it cannot be reached." % (o["root_name"], many(o["total"], "part"), "s" if o["total"] == 1 else "")

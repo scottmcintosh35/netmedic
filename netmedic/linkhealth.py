@@ -105,6 +105,23 @@ def look(x, db, now):
     db.write(("INSERT OR REPLACE INTO certificate (service, url, time, end, issuer, error) VALUES (?, ?, ?, ?, ?, ?)", (x.name, url, now, got["end"], got["issuer"], got["error"])))
 
 
+def cloud(x, now):
+    """What is special about Cisco Meraki: how much of its API was used, what was read when, and what is joined."""
+    from . import merakiwatch
+    own, ways, info = {r["mac"] for r in x.links.monitor.store.all("SELECT mac FROM device WHERE state = 'known' AND mac IS NOT NULL")} if x.links.monitor.store else set(), len(merakiwatch.joined(x.links)), x.state().get("info") or {}
+    online = {r["mac"] for r in x.db.all("SELECT mac FROM client WHERE online = 1")}
+    jobs = [dict(j, old=bool(j["worked"] and now - j["worked"] > j_limit(x, j["name"]))) for j in x.jobs()]
+    return {"usage": x.usage(now), "wait": round(x.budget.ahead(), 1), "jobs": jobs, "devices": len(x.parts("dev")), "joined": ways, "clients": len(online), "known": len(online & own),
+            "ports": len(x.parts("port")), "nets": len(x.parts("net")), "orgs": len(x.parts("org")), "notes": info.get("notes") or [], "seconds": info.get("seconds")}
+
+
+def j_limit(x, name):
+    """When something of Meraki counts as out of date: after three times its usual pause."""
+    from . import merakiread
+    pause = next((j[1] for j in merakiread.JOBS if j[0] == name), None)
+    return 3 * (pause or x.set["clients"] * 60 if name == "clients" else pause or x.every()) + 900
+
+
 def view(links, now):
     """The health of every connection that is synchronized: [{...}], and of the others what they say themselves."""
     out, db = [], links.db if links.used() else None
@@ -126,6 +143,9 @@ def view(links, now):
             r["addresses"] = told
             if told.get("problem"):
                 r["cause"], r["advice"] = r["cause"] or told["problem"], r["advice"] + [told["help"]] * bool(told.get("help"))
+        if x.on and x.name == "meraki" and x.used():
+            r["cloud"] = cloud(x, now)
+            r["advice"] = r["advice"] + ["The API key may not read: %s. Everything else goes on." % ", ".join(sorted(j["title"] for j in r["cloud"]["jobs"] if j["refused"]))] * any(j["refused"] for j in r["cloud"]["jobs"])
         c = db.one("SELECT * FROM certificate WHERE service = ?", x.name) if db and x.on else None
         if x.on and r["syncs"]:
             url = address(x)

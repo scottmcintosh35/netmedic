@@ -38,7 +38,10 @@ ADVICE = {"gateway": "Check the router: its power, its cables, and its own log a
           "vceph": "Read the explanation of the warnings of %s on its page.",
           "vstore": "Check %s and the network to it.",
           "vguest": "Look at the last tasks and the log of %s.",
-          "vbackup": "Check the power, the network and the log of the backup server %s."}
+          "vbackup": "Check the power, the network and the log of the backup server %s.",
+          "mdevice": "Check the power of %s, its cable, and the switch that it is connected to.",
+          "mwan": "Check the modem and the cable of %s. If both are fine, call the provider.",
+          "mvpn": "Check the internet connection of %s and of the locations that cannot be reached."}
 
 
 def kind(id, label, text, icon, asks=("period",), periods=BROAD, need="read", here=False, csv=True):
@@ -50,7 +53,7 @@ def kind(id, label, text, icon, asks=("period",), periods=BROAD, need="read", he
 
 
 def kinds():
-    from . import reportdev, reportnet, reportout, reportvirt         # noqa: F401 - they register their kinds
+    from . import reportdev, reportnet, reportout, reportvirt, reportmeraki         # noqa: F401 - they register their kinds
     return KINDS
 
 
@@ -300,6 +303,9 @@ def catalog(app, who, now, wanted=""):
     from .reportvirt import usable
     if not usable(app, who):
         mine = [k for k in mine if not k["id"].startswith("virt-")]
+    from . import reportmeraki
+    if not reportmeraki.usable(app, who):
+        mine = [k for k in mine if not k["id"].startswith("meraki-")]
     out = {"now": now, "kinds": [{f: k[f] for f in ("id", "label", "text", "icon", "asks", "periods", "csv")} for k in mine], "periods": PERIODS, "sites": [{"id": k, "name": v or "This location"} for k, v in r.names.items()],
            "appendix": r.technical, "hide": bool(settings.current()["redact_reports"]) if r.technical else None, "today": localtime.parts(now).strftime("%Y-%m-%d"), "problem": app.monitor.problem if not app.monitor.store else None}
     asks = next((k["asks"] for k in mine if k["id"] == wanted), [])

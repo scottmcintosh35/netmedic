@@ -50,7 +50,7 @@ def viewer(wall, data):
     kinds = {k["id"] for k in widgets.KINDS.values() if k["need"] in needs and k["id"] not in NOT_HERE}
     kinds |= {"tickets", "zabbix"} if "tickets" in shows else set()
     kinds |= {"traps"} if "devices" in shows else set()
-    kinds |= {k["id"] for k in widgets.KINDS.values() if k["section"] == "Virtualization"} if "devices" in shows else set()
+    kinds |= {k["id"] for k in widgets.KINDS.values() if k["section"] in ("Virtualization", "Cisco Meraki")} if "devices" in shows else set()
     can = {"read"} | ({"technical details"} if "details" in shows else set())
     return dict(person("wallboard %d" % wall, "standard", sites=data["sites"]), can=can, kinds=kinds)
 

@@ -14,7 +14,7 @@ import re
 import secrets
 import time
 
-from . import devices, matching, unify
+from . import devices, matching, merakiwatch, unify
 from .core import UserError
 from .netbox import same
 
@@ -23,7 +23,7 @@ LABELS = [("name", "Name"), ("user", "Assigned user"), ("category", "Kind"), ("m
 LABEL = dict(LABELS, state="In the list of devices", **{"import": "Import", "fold": "Joined with a found device", "ip": "IP address", "mac": "Hardware address", "address": "Entered address"})
 CORE = {"name": 60, "category": 20, "location": 60, "department": 60, "text": 200}          # fields of the list of devices itself, and how long they may be
 SHARED = ("category", "maker", "model", "serial", "asset", "os", "location", "department", "status")          # fields about which more than one system may know something
-SOURCES = {"glpi": "GLPI", "netbox": "NetBox", "netmedic": "NetMedic", "zabbix": "Zabbix", "hand": "Entered by hand", "scan": "Found by a scan", "proxmox": "Proxmox VE"}
+SOURCES = {"glpi": "GLPI", "netbox": "NetBox", "netmedic": "NetMedic", "zabbix": "Zabbix", "hand": "Entered by hand", "scan": "Found by a scan", "proxmox": "Proxmox VE", "meraki": "Cisco Meraki"}
 NETWORK = ("switch", "router", "access_point", "ups")
 PRIVATE = ("user", "text")                             # may name a person
 KINDS = [("confirmed", "Confirmed matches"), ("possible", "Possible matches"), ("missing", "Information is missing"), ("conflict", "Conflicts"), ("absent", "Not in GLPI"), ("unseen", "Not seen lately"), ("synced", "Filled in from GLPI")]
@@ -118,6 +118,7 @@ class Book:
         self.given = {r["device"]: r["given"] for r in store.all("SELECT * FROM device_net") if self.born.get(r["device"]) == r["born"]} if store else {}
         self._netbox(db)
         self._zabbix(db)
+        self._meraki()
         for r in db.all("SELECT device, born, state FROM agent"):
             hard = unify.stored_json(r["state"]).get("hardware") or {}
             self._say(r["device"], "netmedic", hard, ("maker", "model", "serial"))
@@ -160,11 +161,20 @@ class Book:
             kind = unify.category(r.get("type"), r.get("model"))
             self._say(device, "zabbix", dict(r, category="" if kind == "other" else kind), ("category", "maker", "model", "serial", "asset", "os", "location"))
 
+    def _meraki(self):
+        x = self.links.services.get("meraki")
+        if not x or not x.on or not x.used():
+            return
+        for device, p in merakiwatch.joined(self.links).items():
+            d = p["data"]
+            self._net(device, "meraki", [d["ip"]], [d["mac"]], p["name"])
+            self._say(device, "meraki", {"category": merakiwatch.CATEGORY.get(d["type"], ""), "maker": "Cisco Meraki", "model": d["model"], "serial": p["ref"], "location": x.place(d["net"])}, ("category", "maker", "model", "serial", "location"))
+
     # --- which source counts
 
     def order(self, field, category):
         """The sources of a field, the one that counts most first."""
-        rest = ["netbox", "netmedic", "glpi", "zabbix"] if category in NETWORK else ["glpi", "netbox", "netmedic", "zabbix"]
+        rest = ["netbox", "netmedic", "meraki", "glpi", "zabbix"] if category in NETWORK else ["glpi", "netbox", "netmedic", "meraki", "zabbix"]
         first = self.s.get("first_" + field, "kind")
         return rest if first == "kind" else [first] + [x for x in rest if x != first]
 
@@ -628,6 +638,9 @@ def badges(links):
     if links.ports and links.ports.on:
         for device in links.ports.setups():
             out.setdefault(device, []).append("snmp")
+    if on("meraki"):
+        for device in merakiwatch.joined(links):
+            out.setdefault(device, []).append("meraki")
     if on("desk"):
         for r in db.all("SELECT DISTINCT a.ref FROM ticket_about a JOIN ticket t ON t.id = a.ticket WHERE a.kind = 'device' AND t.closed = 0 AND t.state = 'there'"):
             out.setdefault(int(r["ref"]), []).append("desk")
