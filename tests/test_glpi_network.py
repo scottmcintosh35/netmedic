@@ -608,6 +608,12 @@ class Updating(Net):
         self.connect(net_on=False)
         self.assertFalse(shown())
 
+    def test_the_token_is_used_again_without_the_access(self):
+        s = dict(self.g.set, net_on=True, api="auto", user_token="t", client_id="c", client_secret="s", refresh="r")
+        self.assertEqual(glpi_api.ways(s), ["v2"])
+        self.assertEqual(glpi_api.ways(dict(s, refresh="")), ["v1"])
+        self.assertEqual(glpi_api.ways(dict(s, refresh="", user_token="")), [])
+
     def test_nobody_gets_something_new_unasked(self):
         self.assertFalse(self.file(client_id="c", client_secret="s", refresh="r")["net_on"])
         self.assertFalse(self.file(client_id="c", client_secret="s", refresh="r", user_token="t")["net_on"])

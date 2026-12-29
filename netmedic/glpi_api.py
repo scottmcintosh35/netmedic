@@ -561,8 +561,8 @@ class Modern(Client):
 
 def ways(s):
     """Which of the two APIs these settings allow, the better one first: "v1", "v2"."""
-    if s.get("net_on") and s["api"] == "auto" and s["client_id"]:
-        return ["v2"] if s["client_secret"] and s["refresh"] else []
+    if s.get("net_on") and s["api"] == "auto" and s["client_id"] and s["client_secret"] and s["refresh"]:
+        return ["v2"]                                      # the older API is asked for the ports with the same access
     return ["v1"] * bool(s["user_token"] and s["api"] != "v2") + ["v2"] * bool(s["client_id"] and s["client_secret"] and s["refresh"] and s["api"] != "v1")
 
 
