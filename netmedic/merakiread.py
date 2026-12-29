@@ -22,7 +22,7 @@ JOBS = [("networks", HOUR, "org", None, "Networks"), ("devices", HOUR, "org", No
         ("stacks", 6 * HOUR, "net", "switch", "Switch stacks"), ("links", HOUR, "net", "switch|appliance", "Links between the devices"), ("uplinks", None, "org", "appliance", "Internet uplinks"), ("quality", None, "org", "appliance", "Delay and loss of the uplinks"),
         ("usage", HOUR, "org", "appliance", "Traffic of the uplinks"), ("vpn", None, "org", "appliance", "VPN connections"), ("radio", HOUR, "org", "wireless", "Wireless networks and channels"), ("wireless", None, "org", "wireless", "Clients of the access points"),
         ("channels", HOUR, "org", "wireless", "Use of the channels"), ("cables", HOUR, "org", "wireless", "Cables of the access points"), ("success", HOUR, "net", "wireless", "Results of wireless connections"), ("delays", HOUR, "net", "wireless", "Wireless delay"),
-        ("clients", 0, "net", None, "Clients"), ("firmware", 6 * HOUR, "org", None, "Firmware updates"), ("licences", 6 * HOUR, "org", None, "Licenses"), ("vlans", 6 * HOUR, "net", "appliance", "VLANs")]
+        ("clients", 0, "net", None, "Clients"), ("alerts", None, "org", None, "Alerts of Cisco Meraki"), ("firmware", 6 * HOUR, "org", None, "Firmware updates"), ("licences", 6 * HOUR, "org", None, "Licenses"), ("vlans", 6 * HOUR, "net", "appliance", "VLANs")]
 WORDS = {j[0]: j[4] for j in JOBS}
 MUST = ("networks", "devices", "status")                   # without these a round has failed
 FULL = DAY                                                 # so often all settings of the ports are read, and not only what was changed
@@ -358,6 +358,13 @@ class Reader:
                     u.update({k: old[k] for k in ("loss", "delay", "to", "measured") if k in old}, since=old.get("since") if old.get("status") == u["status"] else self.now)
                 out[ref] = {"uplinks": ups, "ha": bool(ha.get("enabled")), "role": text(ha.get("role"), 20).lower(), "reported": moment(x.get("lastReportedAt"))}
         self.x.uplinks(have, out, self.now)
+        wans = self.db.by_ref("wan")
+        for ref, new in out.items():                       # one of each uplink that has worked at some time; a socket that was never used is no uplink
+            for u in new["uplinks"]:
+                key = "%s/%s" % (ref, u["port"])
+                if u["status"] in ("active", "ready") or key in wans:
+                    wans[key] = dict(name="%s, %s" % (have[ref]["name"], u["port"].upper()), data={"org": org, "net": have[ref]["data"]["net"], "serial": ref, "port": u["port"]}, live=u)
+        self.db.keep(SERVICE, "wan", {k: (w["name"], w["data"], w["live"]) for k, w in wans.items() if w["data"]["serial"] in have}, self.now, within={k for k, w in wans.items() if w["data"]["org"] == org}, patience=1)
         return self.update(org, out)
 
     def do_quality(self, org):
@@ -383,6 +390,18 @@ class Reader:
         self.db.measure(points, self.now)
         self.update(org, out)
         return len(values)
+
+    def do_alerts(self, org):
+        """What Cisco Meraki itself finds wrong at the moment."""
+        nets, out = self.nets_of(org), {}
+        for x in self.api.rows(self.path(org, "/assurance/alerts"), {"suppressAlertsForOfflineNodes": "true"}, per=300):
+            ref, net = ref_of(x.get("id")), ref_of(record(x.get("network")).get("id"))
+            if ref and net in nets:
+                about = [ref_of(d.get("serial")) for d in rows(record(x.get("scope")).get("devices")) if ref_of(d.get("serial"))][:20]
+                ports = [port_of(record(d.get("lldp")).get("port")) for d in rows(record(x.get("scope")).get("devices"))][:20]
+                out[ref] = (text(x.get("title"), 160) or text(x.get("type"), 80), {"org": org, "net": net, "type": text(x.get("type"), 80), "text": text(x.get("description"), 400), "severity": text(x.get("severity"), 20).lower(), "start": moment(x.get("startedAt")), "serials": about, "ports": ports}, {})
+        self.db.keep(SERVICE, "alert", out, self.now, within={p["ref"] for p in self.db.parts("alert") if p["data"]["org"] == org}, patience=1)
+        return len(out)
 
     def do_usage(self, org):
         """What went over each uplink in the last hour, as an average in kbit/s."""

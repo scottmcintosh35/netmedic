@@ -13,7 +13,7 @@ import json
 import re
 import time
 
-from . import addresslog, journal, notices, profiles, settings, unify, workflows
+from . import addresslog, journal, merakiwatch, notices, profiles, settings, unify, workflows
 from .core import UserError
 from .ports import speed_text
 from .reports import when
@@ -22,7 +22,7 @@ from .settings import CHANGES
 LABELS = dict(CHANGES)
 BASIS = [("observed", "Observed"), ("administrative", "Done in NetMedic")]
 SEVERITIES = [("problem", "Problem"), ("attention", "Attention"), ("information", "Information")]
-SOURCES = {"list": "List of devices", "scan": "Look at the network", "snmp": "SNMP", "netbox": "NetBox", "glpi": "GLPI", "zabbix": "Zabbix", "proxmox": "Proxmox VE", "test": "Tests of the monitoring", "person": "NetMedic", "netmedic": "NetMedic"}
+SOURCES = {"list": "List of devices", "scan": "Look at the network", "snmp": "SNMP", "netbox": "NetBox", "glpi": "GLPI", "zabbix": "Zabbix", "proxmox": "Proxmox VE", "meraki": "Cisco Meraki", "test": "Tests of the monitoring", "person": "NetMedic", "netmedic": "NetMedic"}
 MOST, PAGE = 500000, 50
 # field of a record of another system: (kind of the change, how it is called)
 FIELDS = {
@@ -35,6 +35,10 @@ FIELDS = {
 OWN = {"name": ("name", "Name"), "address": ("address", "Address"), "mac": ("address", "Hardware address"), "location": ("place", "Location"), "department": ("place", "Department"), "category": ("inventory", "Kind"), "important": ("monitoring", "Watched all the time"), "tell": ("monitoring", "Messages about it"), "schedule": ("monitoring", "Expected hours")}
 SILENT = {"escalate_to", "escalate_again_to", "speed_url"}               # settings whose value is not written down
 STORED = re.compile(r"\b(backup|back-up|vzdump|veeam|snapshot)", re.I), re.compile(r"\b(disk|raid|volume|storage|smart|filesystem|osd|pool)", re.I)
+
+# kind of an event at a port of Meraki: (kind of the change, how it is called, how much it means)
+MERAKI = {"link": ("link", "Link", "attention"), "speed": ("link", "Speed", "attention"), "enabled": ("link", "Configuration", "attention"), "vlan": ("vlan", "VLAN", "attention"), "voice": ("vlan", "Voice VLAN", "attention"), "allowed": ("vlan", "Allowed VLANs", "attention"),
+          "type": ("vlan", "Port type", "attention"), "label": ("name", "Name", "information"), "poe": ("poe", "Setting of Power over Ethernet", "attention"), "power": ("poe", "Power over Ethernet", "information"), "errors": ("link", "Errors", "attention"), "uplink": ("link", "Uplink", "attention")}
 
 
 def words(v):
@@ -296,6 +300,35 @@ class Trail:
                 was, old = self.value("zabbix:problem", p["event"], state, now)
                 if old != state and (was or state == "problem"):
                     self.add(p["end"] or p["start"], kind, p["name"][:200], old and "problem", state, "zabbix", whose.get(p["host"]), name="" if whose.get(p["host"]) else host, severity="information" if p["end"] else "problem" if p["severity"] >= 4 else "attention", once=False)
+
+    # --- what Cisco Meraki tells
+
+    def meraki(self, x, now):
+        """What was different since the last time at the switch ports, and what happened to devices. Links that go up and down are only written down for uplinks: the others come with every computer that is turned off."""
+        db = x.db
+        last = {t: db.one("SELECT ifnull(max(id), 0) AS n FROM " + t)["n"] for t in ("happen", "event")}
+        there, before = self.value("meraki:last", "", last, now)
+        if not there or before == last or any(before[t] > last[t] for t in last):          # the first reading, or another file
+            return
+        devs, ports = db.by_ref("dev", gone=True), db.by_ref("port")
+        whose = {p["id"]: d for d, p in merakiwatch.joined(self.links).items()}
+        store = self.store
+        place = lambda text: "port %s of %s" % (text.partition("/")[2], devs.get(text.partition("/")[0], {"name": text.partition("/")[0]})["name"]) if text.partition("/")[2] else devs.get(text.rstrip("/"), {"name": text})["name"]          # noqa: E731
+        for r in db.all("SELECT * FROM happen WHERE id > ? ORDER BY id LIMIT 2000", before["happen"]):
+            d = devs.get(r["serial"])
+            if r["mac"]:                                   # it is about a client: only devices of the list have a history here
+                mine = store.one("SELECT id, name, created, location, department FROM device WHERE state = 'known' AND mac = ?", r["mac"])
+                if mine and r["kind"] in ("moved", "client_vlan"):
+                    a, b = (place(r["before"]), place(r["after"])) if r["kind"] == "moved" else (r["before"], r["after"])
+                    self.add(now, "port" if r["kind"] == "moved" else "vlan", "Switch port" if r["kind"] == "moved" else "VLAN", a, b, "meraki", mine, once=False)
+                continue
+            kind, label, severity = MERAKI.get(r["kind"], (None, "", ""))
+            uplink = (ports.get("%s/%s" % (r["serial"], r["port"])) or {"live": {}})["live"].get("uplink")
+            if not d or not kind or r["kind"] == "link" and not uplink:
+                continue
+            self.add(now, kind, "%s of port %s" % (label, r["port"]), r["before"] or "none", r["after"] or "none", "meraki", whose.get(d["id"]), name="" if whose.get(d["id"]) else d["name"], severity=severity, once=False)
+        for e in db.all("SELECT * FROM event WHERE id > ? AND kind IN ('firmware', 'failover', 'uplink change') ORDER BY id LIMIT 500", before["event"]):
+            self.add(e["time"], "firmware" if e["kind"] == "firmware" else "gateway", {"firmware": "Firmware", "failover": "Active appliance"}.get(e["kind"], "Active uplink"), None, "changed", "meraki", whose.get(e["part"]), name="" if whose.get(e["part"]) else e["name"], severity=e["severity"], text=e["text"], once=False)
 
     # --- what a switch tells
 

@@ -16,7 +16,7 @@ from .core import VERSION, UserError
 from .timelimit import Whole
 
 EVERY = {"links": 300, "history": 3600, "certificates": 6 * 3600, "baseline": 6 * 3600}
-TECHNICAL = ("links", "baseline", "port", "health", "virtual")          # kinds that standard users do not see
+TECHNICAL = ("links", "baseline", "port", "health", "virtual", "meraki")          # kinds that standard users do not see
 BASIS = {"read": "Read from the system, the device or the certificate", "trend": "Observed over several days"}
 DAYS = 14                                              # how far back a trend is looked for
 # part: (what it is called, smallest rise in ms, smallest ratio)
@@ -214,7 +214,7 @@ class Early:
         if not s["early"]:
             if not self.busy and self.due.get("off") is None:
                 self.due["off"] = now
-                self.monitor.store.write(("UPDATE warning SET ended = ? WHERE ended IS NULL AND kind NOT IN ('port', 'health', 'virtual')", (now,)))          # what a switch or UPS says about itself is a matter of its connection
+                self.monitor.store.write(("UPDATE warning SET ended = ? WHERE ended IS NULL AND kind NOT IN ('port', 'health', 'virtual', 'meraki')", (now,)))          # what a switch or UPS says about itself is a matter of its connection
             return
         self.due.pop("off", None)
         jobs = dict(EVERY, **({"speed": int(s["speed_every"]) * 3600} if s["speed_on"] and s["speed_url"] else {}))

@@ -12,7 +12,7 @@ A device without any of these stays without a line. That is no error: the page l
 import json
 import re
 
-from . import unify, virtwatch
+from . import merakiwatch, unify, virtwatch
 from .core import UserError
 from .dashstore import among, line, only, words
 from .netbox import port_key
@@ -29,7 +29,7 @@ GROUPS = [("", "Not grouped"), ("location", "Location"), ("department", "Departm
 WORDS = [(r"firewall|\bfw\b", "firewall"), (r"\bcore\b|backbone|distribution", "core"), (r"hypervisor|esxi?\b|proxmox|vmware host|hyper-v host", "hypervisor"), (r"backup", "backup"), (r"router|gateway", "router")]
 OF = {"laptop": "workstation"}
 MOST_NODES, MOST_EDGES, MOST_PLACES = 500, 2000, 6000
-_KEY = re.compile(r"^(?:(?:device|site|node|v):\d{1,11}|internet|here|gateway)$")
+_KEY = re.compile(r"^(?:(?:device|site|node|v|m):\d{1,11}|internet|here|gateway)$")
 RANK = {b[0]: n for n, b in enumerate(BASES)}
 
 
@@ -215,6 +215,7 @@ def build(app, who, now):
     _measured(r, rows, found, extra)
     _written(r, rows, records, by_ref, found)
     virtwatch.on_map(r.links.virtual, nodes, found)
+    merakiwatch.on_map(r.links, rows, nodes, found, now)
     _way_out(r, rows, nodes, found)
     nodes += [dict(x, location="", department="", status="untested", state="It introduces itself to a switch, but it is not in the list of devices.", stranger=True) for x in extra.values()]
     names, born = {n["id"]: n for n in nodes}, {"device:%d" % d["id"]: d["created"] for d in rows}
@@ -238,7 +239,7 @@ def build(app, who, now):
     edges = []
     for k, e in found.edges.items():
         ports, nics, clash = settled[k]
-        h = _health(nics, states)
+        h = e["live"] if e.get("live") and not nics else _health(nics, states)          # live: another system than SNMP tells how it is
         edges.append(dict({k: e[k] for k in ("a", "b", "basis", "why", "label")}, id=e.get("id"), way=e.get("way"), ports=ports, clash=clash, nics=nics, health=h["status"], state=h["text"], speed=h.get("speed") or e["speed"], documented=e["speed"] if h.get("speed") else None, **{k: h.get(k) for k in ("input", "output", "used", "links")}))
     linked = {x for e in edges for x in (e["a"], e["b"])}
     return {"nodes": nodes, "edges": sorted(edges, key=lambda e: (e["a"], e["b"])), "incidents": _incidents(r, names), "hidden": hidden, "kinds": KINDS, "bases": BASES, "groups": GROUPS, "loose": sum(n["id"] not in linked for n in nodes),
@@ -262,6 +263,8 @@ def _way_out(r, rows, nodes, found):
     nodes.append({"id": "internet", "name": "Internet", "kind": "internet", "location": "", "department": "", "status": st[0], "state": {"healthy": "It can be reached from here.", "attention": "It is slow, or not always reachable.", "problem": "It cannot be reached from here."}.get(st[0], st[1]), "address": "", "text": "", "fixed": True})
     if ip:
         router = next(("device:%d" % d["id"] for d in rows if ip in (unify.plain_ip(d["address"]), unify.plain_ip(d.get("ip")))), None)
+        if not router and merakiwatch.router(r.links, ip) in {n["id"] for n in nodes}:
+            router = merakiwatch.router(r.links, ip)
         if not router:
             router, st = "gateway", s(t)
             nodes.append({"id": "gateway", "name": "Router", "kind": "router", "location": "", "department": "", "status": st[0], "state": st[1], "address": ip, "text": "It is not in the list of devices.", "fixed": True})

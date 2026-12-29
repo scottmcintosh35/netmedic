@@ -20,7 +20,7 @@ class Meraki(Site):
 
     def __init__(self, port=0, cert=None):
         self.key, self.limit, self.wait, self.broken, self.hidden = KEY, 0, "1", {}, []          # limit: so many requests get 429 first; broken: {pattern: status}; hidden: patterns that this key may not read
-        self.orgs, self.nets, self.devices, self.stacks, self.clients, self.links, self.vpn, self.upgrades, self.vlans = {}, {}, {}, {}, {}, {}, {}, [], {}
+        self.orgs, self.nets, self.devices, self.stacks, self.clients, self.links, self.vpn, self.upgrades, self.vlans, self.alerts = {}, {}, {}, {}, {}, {}, {}, [], {}, []
         self.licence = {"status": "OK", "expirationDate": "Feb 8, 2030 UTC", "licensedDeviceCounts": {"MS": 10, "MR": 10}, "states": {"active": {"count": 20}, "expired": {"count": 0}, "expiring": {"count": 0}}}
         self.admins, self.me, self.page = [{"email": "reader@example.com", "orgAccess": "read-only"}], {"name": "Reader", "email": "reader@example.com"}, None
         super().__init__(port, cert)
@@ -114,7 +114,7 @@ class Meraki(Site):
     places = [("/organizations", "orgs", 9000), ("/administered/identities/me", "me", 0), (O + "/admins", "admins", 0), (O + "/networks", "networks", 100000), (O + "/devices", "devices", 5000), (O + "/devices/availabilities", "status", 1000), (O + "/devices/uplinks/addresses/byDevice", "addresses", 1000),
               (O + "/switch/ports/bySwitch", "ports", 50), (O + "/switch/ports/statuses/bySwitch", "portstatus", 20), (O + "/switch/ports/usage/history/byDevice/byInterval", "portuse", 50), (O + "/switch/ports/topology/discovery/byDevice", "neighbours", 20), (O + "/appliance/uplink/statuses", "uplinks", 1000),
               (O + "/devices/uplinksLossAndLatency", "quality", 0), (O + "/appliance/uplinks/usage/byNetwork", "usage", 0), (O + "/appliance/vpn/statuses", "vpn", 300), (O + "/wireless/ssids/statuses/byDevice", "radio", 500), (O + "/wireless/clients/overview/byDevice", "wireless", 1000),
-              (O + "/wireless/devices/channelUtilization/byDevice", "channels", 1000), (O + "/wireless/devices/ethernet/statuses", "cables", 1000), (O + "/firmware/upgrades", "firmware", 1000), (O + "/licenses/overview", "licences", 0), (N + "/clients", "clients", 5000), (N + "/switch/stacks", "stacks", 0),
+              (O + "/wireless/devices/channelUtilization/byDevice", "channels", 1000), (O + "/wireless/devices/ethernet/statuses", "cables", 1000), (O + "/assurance/alerts", "alerts", 300), (O + "/firmware/upgrades", "firmware", 1000), (O + "/licenses/overview", "licences", 0), (N + "/clients", "clients", 5000), (N + "/switch/stacks", "stacks", 0),
               (N + "/topology/linkLayer", "links", 0), (N + "/appliance/vlans", "vlans", 0), (N + "/wireless/devices/connectionStats", "success", 0), (N + "/wireless/devices/latencyStats", "delays", 0), (N + "/events", "events", 0), (D + "/switch/ports/statuses/packets", "packets", 0),
               (N + "/wireless/signalQualityHistory", "signal", 0), (N + r"/wireless/clients/([^/]+)/connectivityEvents", "roams", 1000), (N + "/wireless/failedConnections", "failures", 0)]
 
@@ -190,6 +190,9 @@ class Meraki(Site):
 
     def do_firmware(self, q, org):
         return [u for u in self.upgrades if self.nets[u["network"]["id"]]["organizationId"] == org]
+
+    def do_alerts(self, q, org):
+        return [a for a in self.alerts if self.nets[a["network"]["id"]]["organizationId"] == org]
 
     def do_licences(self, q, org):
         return self.licence
@@ -278,6 +281,7 @@ def sample(port=0):
     m.vpn["N_1"] = {"networkId": "N_1", "networkName": "Main office", "deviceSerial": MX1, "deviceStatus": "online", "uplinks": [], "vpnMode": "hub", "exportedSubnets": [{"subnet": "192.0.2.0/24", "name": "Office"}], "merakiVpnPeers": [peer("N_2", "Branch North")], "thirdPartyVpnPeers": [{"name": "Supplier", "publicIp": "198.51.100.200", "reachability": "reachable"}]}
     m.vpn["N_2"] = {"networkId": "N_2", "networkName": "Branch North", "deviceSerial": MXB, "deviceStatus": "online", "uplinks": [], "vpnMode": "spoke", "exportedSubnets": [{"subnet": "198.51.100.0/24", "name": "Branch"}], "merakiVpnPeers": [peer("N_1", "Main office")], "thirdPartyVpnPeers": []}
     m.vlans["N_1"] = [{"id": 10, "name": "Office", "subnet": "192.0.2.0/24", "applianceIp": "192.0.2.1", "dhcpHandling": "Run a DHCP server"}, {"id": 20, "name": "Voice", "subnet": "198.51.100.0/26", "applianceIp": "198.51.100.2", "dhcpHandling": "Do not respond to DHCP requests"}]
+    m.alerts.append({"id": "5001", "categoryType": "connectivity", "network": {"id": "N_1", "name": "Main office"}, "startedAt": iso(time.time() - 7000), "resolvedAt": None, "dismissedAt": None, "deviceType": "switch", "type": "vlan_mismatch", "title": "VLAN mismatch", "description": "The ports at both ends have different VLANs.", "severity": "warning", "scope": {"devices": [{"serial": SW3, "name": "Floor 1 B", "lldp": {"port": "9"}}]}})
     m.upgrades.append({"upgradeId": "900", "upgradeBatchId": "901", "network": {"id": "N_1", "name": "Main office"}, "status": "Scheduled", "time": iso(time.time() + 86400 * 5), "completedAt": None, "productTypes": "switch", "toVersion": {"id": "1", "shortName": "MS 17.2.1", "firmware": "switch-17-2-1", "releaseType": "stable"}, "fromVersion": {"id": "2", "shortName": "MS 17.1.4", "firmware": "switch-17-1-4", "releaseType": "stable"}})
     return m
 

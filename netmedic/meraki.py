@@ -8,7 +8,7 @@ import re
 import threading
 import time
 
-from . import journal
+from . import journal, merakiwatch
 from .connections import Service, host_of
 from .core import UserError
 from .meraki_api import BASE, Api, Budget, at_home
@@ -29,9 +29,11 @@ FIELDS = [("access", "on", "flag", False, "Use Cisco Meraki", "NetMedic only rea
           ("timing", "every", "number", 5, "Read the status every (minutes)", "Meraki itself renews most of it every five minutes.", (2, 120)),
           ("timing", "clients", "number", 10, "Read the clients every (minutes)", "One request for each network, or more in large ones. 0: never.", (0, 1440)),
           ("timing", "rate", "number", 4, "Requests per second at most", "Meraki allows 10 for each organization, for all programs together.", (1, 8)),
+          ("list", "incidents", "flag", True, "Watch devices, internet uplinks and VPNs", "They get incidents, messages and dependencies like everything else that NetMedic watches.", None),
+          ("list", "auto_add", "flag", False, "Add new Meraki devices to the list of devices by itself", "Only those that clearly do not exist there yet. Devices that exist are always joined by serial number or hardware address, and what is not clear waits for you under Cisco Meraki, Devices to check.", None),
           ("history", "port_days", "number", 90, "Keep the history of the ports for (days)", "Where devices were connected, and what changed at a port. Links that go up and down are kept for 30 days at most.", (7, 730)),
           ("history", "days", "number", 400, "Keep measured values for (days)", "Internet uplinks, access points and power. By the hour for two weeks, then by the day.", (30, 1500))]
-GROUPS = [("access", "Access", "Make an API key in the dashboard of Meraki. The guide shows it step by step."), ("scope", "What is read", "Press Test Connection first; then the organizations and networks can be chosen."), ("timing", "How often", ""), ("history", "How long it is kept", "")]
+GROUPS = [("access", "Access", "Make an API key in the dashboard of Meraki. The guide shows it step by step."), ("scope", "What is read", "Press Test Connection first; then the organizations and networks can be chosen."), ("timing", "How often", ""), ("list", "Devices of NetMedic", ""), ("history", "How long it is kept", "")]
 # What the test asks for: (address, what it needs in the network, the words)
 PROBES = [("/devices/availabilities", None, "the status of the devices"), ("/switch/ports/statuses/bySwitch", "switch", "the switch ports"), ("/appliance/uplink/statuses", "appliance", "the internet uplinks"), ("/appliance/vpn/statuses", "appliance", "the VPN connections"),
           ("/wireless/clients/overview/byDevice", "wireless", "the access points"), ("/firmware/upgrades", None, "the firmware updates"), ("/licenses/overview", None, "the licenses")]
@@ -44,8 +46,8 @@ class Meraki(Service):
     def __init__(self, links):
         self.vault, self.budget, self._db, self.files = Vault(links.data), Budget(), None, threading.RLock()
         self.log, self.seen, self.networks, self.running = Log(lambda: self.db), {}, {}, True
-        self.app = None                                    # set by web.py
         super().__init__(links)
+        self.watch = merakiwatch.Watch(self)
 
     # --- settings: the key lies encrypted on the disk
 
@@ -200,6 +202,15 @@ class Meraki(Service):
         if mine and mine.get("orgAccess") == "full":
             say(None, "%s: this key could also change settings. NetMedic never does, but a key of an administrator with the right to read is safer." % name)
 
+    # --- the watched parts, and the devices of NetMedic
+
+    def also(self, now):
+        self.watch.tick(now)
+
+    def rest(self):
+        """It is turned off: nothing of it is watched any more."""
+        self.watch.rest()
+
     # --- reading
 
     def round(self, now):
@@ -215,6 +226,10 @@ class Meraki(Service):
 
     def changed(self, now):
         """A round has stored something new."""
+        merakiwatch.join(self, now)
+        self.watch.stale = True
+        if self.links.trail:
+            self.links.trail.safely(self.links.trail.meraki, self, now)
 
     def marks(self):
         return {(r["kind"], r["ref"]): hash((r["name"], r["data"])) for r in self.db.all("SELECT kind, ref, name, data FROM part WHERE gone IS NULL")} if self.used() else {}

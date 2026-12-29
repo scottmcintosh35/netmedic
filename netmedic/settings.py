@@ -20,7 +20,7 @@ PARTS = [("gateway", "Router"), ("internet", "Internet"), ("dns", "Name lookup")
 
 GROUPS = [("general", "General"), ("diagnostics", "Diagnostics"), ("limits", "Thresholds"), ("privacy", "Privacy"),
           ("monitoring", "Monitoring"), ("early", "Early warnings"), ("devices", "Devices"), ("sites", "Locations"), ("storage", "How long the history is kept"), ("backup", "Backups by schedule"), ("alerts", "When to send a message"),
-          ("quiet", "Quiet hours"), ("digest", "Summaries"), ("outages", "Finding the common cause"), ("flapping", "Parts that come and go"), ("escalation", "When nobody reacts"), ("changes", "History of changes"), ("virtual", "Virtualization")]
+          ("quiet", "Quiet hours"), ("digest", "Summaries"), ("outages", "Finding the common cause"), ("flapping", "Parts that come and go"), ("escalation", "When nobody reacts"), ("changes", "History of changes"), ("virtual", "Virtualization"), ("meraki", "Cisco Meraki")]
 # What the history of changes can record: (key, label)
 CHANGES = [("address", "IP and hardware addresses"), ("name", "Names of devices"), ("port", "Which switch port a device uses"), ("vlan", "VLANs of ports"), ("wireless", "Which access point a device uses"), ("link", "Speed and duplex of ports, and ports turned on or off"), ("poe", "Power over Ethernet"),
            ("firmware", "Firmware versions"), ("model", "Manufacturer, model and serial number"), ("place", "Location and department"), ("inventory", "Other details of the inventory (GLPI and NetBox)"), ("dns", "Name lookup of saved services"), ("gateway", "Router and way to the internet"),
@@ -148,6 +148,13 @@ SCHEMA += [
     ("virtual", "virt_hours", "number", 14, "Keep values of each hour for (days)", "", (2, 90)),
     ("virtual", "virt_long", "number", 730, "Keep values of each day for (days)", "Needed for forecasts and long reports.", (30, 1900)),
     ("virtual", "virt_tasks", "number", 90, "Keep the tasks for (days)", "", (7, 730)),
+    ("meraki", "meraki_delay", "number", 150, "Internet uplink: poor when the delay is longer than (ms)", "As the appliance measures it, on average over five minutes.", (10, 2000)),
+    ("meraki", "meraki_loss", "number", 5, "Internet uplink: poor when more is lost than (%)", "On average over five minutes.", (1, 100)),
+    ("meraki", "meraki_clients", "number", 40, "Access point: warn when it has more clients than", "", (5, 500)),
+    ("meraki", "meraki_busy", "number", 65, "Access point: warn when a channel is busier than (%)", "On average over an hour. Above that, everybody on this channel waits.", (10, 100)),
+    ("meraki", "meraki_failed", "number", 20, "Access point: warn when more tries to connect fail than (%)", "In the last 24 hours, and only with at least 20 tries.", (1, 100)),
+    ("meraki", "meraki_snr", "number", 20, "Wireless client: the signal is weak below (dB)", "The distance between signal and noise. For calls, 25 dB and more is good.", (5, 50)),
+    ("meraki", "meraki_licence", "number", 60, "Warn before licenses end (days)", "When they have ended, Cisco Meraki turns the devices off after a while.", (7, 365)),
     ("changes", "change_days", "number", 365, "Keep the changes for (days)", "Longer than the measurements, because they need little space.", (7, 3650)),
     ("changes", "change_gone", "number", 3, "A record counts as removed after so many complete readings without it", "One reading that failed or stopped in the middle never removes anything.", (2, 20)),
 ]

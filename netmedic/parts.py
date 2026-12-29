@@ -3,6 +3,8 @@
 # (key, name, icon) of what is watched without anybody naming it
 BASIC = [("gateway", "Router", "gateway"), ("internet", "Internet", "internet"), ("dns", "Name lookup (DNS)", "dns")]
 VIRTUAL = ("vcluster", "vnode", "vceph", "vstore", "vguest", "vbackup")          # clusters and what belongs to them, see virtwatch.py
+CISCO = ("mdevice", "mwan", "mvpn")                       # what Cisco Meraki tells, see merakiwatch.py
+VIRTUAL += CISCO                                       # all that is judged by what another system says about it
 ORDER = dict({"gateway": 0, "internet": 1, "dns": 2, "port": 3, "service": 4, "device": 5, "site": 6}, **{k: 7 + n for n, k in enumerate(VIRTUAL)})
 REPORTED = ("site", "port") + VIRTUAL                                # judged by reports and by reading a switch, not by tests of the monitoring
 # What it means in plain words: (headline, meaning)
@@ -18,6 +20,9 @@ DOWN = {"gateway": ("The router does not answer", "Nothing outside the local net
         "vstore": ("%s is not available", "Whatever has its data there cannot work with it."),
         "vguest": ("%s has stopped", "What it offers cannot be used at the moment."),
         "vbackup": ("The backup server %s does not answer", "No new backups can be made, and none can be restored."),
+        "mdevice": ("%s has no connection to Cisco Meraki", "It is switched off, disconnected, or its way to the internet does not work. Whatever is connected through it may be cut off."),
+        "mwan": ("The internet uplink %s does not work", "If there is a second uplink, it takes over. Otherwise nothing outside can be reached from there."),
+        "mvpn": ("The VPN of %s does not work", "The other locations cannot be reached through the VPN from there."),
         "site": ("%s does not report any more", "The network there, its internet connection, or only the NetMedic there may have failed.")}
 SLOW = {"gateway": ("The connection to the router is poor", "Everything on this network may feel slow or stop for moments."),
         "internet": ("The internet connection is poor", "Pages load slowly, and calls may break up."),
@@ -31,6 +36,9 @@ SLOW = {"gateway": ("The connection to the router is poor", "Everything on this 
         "vstore": ("%s is not available everywhere", "Some nodes cannot use it. Guests there may not start."),
         "vguest": ("%s has problems", "It works, but not as usual."),
         "vbackup": ("The backup server %s has problems", "Backups may be slower or fail."),
+        "mdevice": ("%s reports a problem", "It works, but Cisco Meraki shows an alert for it."),
+        "mwan": ("The internet uplink %s is poor", "Pages load slowly, and calls may break up."),
+        "mvpn": ("The VPN of %s does not reach every location", "Some locations cannot be reached through the VPN."),
         "site": ("The connection to %s is poor", "Its reports arrive late.")}
 
 

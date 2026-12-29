@@ -12,7 +12,7 @@ from .glpi import NET
 
 ORDER = {k: list(some) for k, _, some, _ in NET}
 ORDER["mac"], ORDER["ip"] = ["hand"] + ORDER["mac"], ["hand"] + ORDER["ip"]
-SOURCES = {"hand": "Entered by hand", "scan": "Seen in the network", "glpi": "GLPI", "netbox": "NetBox", "netmedic": "Read with SNMP", "proxmox": "Proxmox VE", "zabbix": "Zabbix"}
+SOURCES = {"hand": "Entered by hand", "scan": "Seen in the network", "glpi": "GLPI", "netbox": "NetBox", "netmedic": "Read with SNMP", "proxmox": "Proxmox VE", "meraki": "Cisco Meraki", "zabbix": "Zabbix"}
 STATES = {"inventory": "Inventory only", "known": "Address known", "first": "Awaiting first check", "online": "Online", "offline": "Offline", "unreachable": "Unreachable", "disabled": "Monitoring disabled", "conflict": "Address conflict", "resting": "Off, as expected", "late": "Not looked for lately"}
 
 

@@ -659,6 +659,8 @@ class Connections:
     def tick(self, s, now):
         """Called every few seconds by the loop of the monitoring. Returns the seconds after which it wants to be called again, or None."""
         active = [x for x in self.services.values() if x.on]
+        if "meraki" in self.services and not self.services["meraki"].on:
+            self.services["meraki"].rest()
         wants = [p for p in self.parts if p.on]
         if not active and not wants:
             for p in self.parts:
