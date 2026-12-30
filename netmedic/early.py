@@ -17,7 +17,7 @@ from .timelimit import Whole
 
 EVERY = {"links": 300, "history": 3600, "certificates": 6 * 3600, "baseline": 6 * 3600}
 TECHNICAL = ("links", "baseline", "port", "health", "virtual", "meraki")          # kinds that standard users do not see
-BASIS = {"read": "Read from the system, the device or the certificate", "trend": "Observed over several days"}
+BASIS = {"read": "Read from the system, the device or the certificate", "trend": "Observed over several days", "measured": "Inferred from measurements"}
 DAYS = 14                                              # how far back a trend is looked for
 # part: (what it is called, smallest rise in ms, smallest ratio)
 RISES = {"gateway": ("The delay to the router", 2, 1.5), "internet": ("The delay to the internet", 8, 1.3), "dns": ("The time for name lookup", 15, 1.5), "service": ("The response time of %s", 50, 1.4), "device": ("The delay to %s", 5, 1.5)}
@@ -345,7 +345,7 @@ def view(monitor, technical, now):
     store, s = monitor.store, settings.current()
     rows = store.all("SELECT * FROM warning WHERE ended IS NULL OR ended > ? ORDER BY ended IS NOT NULL, dismissed IS NOT NULL, severity = 'problem' DESC, first DESC LIMIT 200", now - 30 * 86400)
     hide = {"key", "level"} | (set() if technical else {"detail", "dismissed_by"})
-    out = [dict({k: v for k, v in w.items() if k not in hide}, basis_text=BASIS[w["basis"]]) for w in rows if technical or w["kind"] not in TECHNICAL]
+    out = [dict({k: v for k, v in w.items() if k not in hide}, basis_text=BASIS.get(w["basis"], "Source unknown")) for w in rows if technical or w["kind"] not in TECHNICAL]
     certs = [{k: v for k, v in c.items() if technical or k not in ("issuer", "error")} for c in store.all("SELECT name, expires, issuer, checked, error FROM certificate ORDER BY expires IS NULL, expires")]
     return {"now": now, "on": s["early"], "monitoring": monitor.on, "warnings": out, "certificates": certs, "cert_days": [int(d) for d in s["cert_days"]], "speed_on": bool(s["speed_on"] and s["speed_url"]), "dismissible": technical,
             "speed": store.all("SELECT time, mbit, ms" + (", error" if technical else "") + " FROM speed WHERE time > ? ORDER BY time", now - 90 * 86400)}
