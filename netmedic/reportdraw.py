@@ -57,7 +57,15 @@ def said(d):
             out.append("%s: %s" % (q["name"], "on average %s, lowest %s, highest %s" % (amount(sum(v) / len(v), unit), amount(min(v), unit), amount(max(v), unit)) if v else "not measured"))
         return out
     if d["shape"] == "columns":
-        return ["%s: %s" % (label_of(x), amount(x["value"], unit)) for x in d["rows"] if x["value"] or len(d["rows"]) <= 12] or ["None on any day"]
+        rows = d["rows"]
+        if not any(x["value"] is not None for x in rows):
+            return ["No data available for this period."]
+        # Compact long count charts, but keep measured zeros and gaps distinct.
+        if len(rows) > 12 and not unit and all(x["value"] is not None for x in rows):
+            rows = [x for x in rows if x["value"]]
+            if not rows:
+                return ["No events recorded during this period."]
+        return ["%s: %s" % (label_of(x), amount(x["value"], unit)) for x in rows]
     return ["%s: %s" % (x["name"], amount(x["value"], unit)) + (" (%s)" % x["text"] if x.get("text") else "") for x in d["rows"]]
 
 
