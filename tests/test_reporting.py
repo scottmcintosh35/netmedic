@@ -31,6 +31,23 @@ def png(wide=60, high=20):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", wide, high, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"".join(b"\0" + b"\x10\x6e\x5a" * wide for _ in range(high)))) + chunk(b"IEND", b"")
 
 
+class ColumnDescriptions(unittest.TestCase):
+    def test_quiet_month_and_one_active_day(self):
+        rows = [{"label": "Day %d" % day, "value": 0} for day in range(1, 31)]
+        chart = {"shape": "columns", "rows": rows}
+        self.assertEqual(reportdraw.said(chart), ["No events recorded during this period."])
+        rows[6]["value"] = 3
+        self.assertEqual(reportdraw.said(chart), ["Day 7: 3"])
+        self.assertEqual(reportdraw.said(dict(chart, rows=rows[:12]))[0], "Day 1: 0")
+
+    def test_missing_samples_are_distinct_from_zero(self):
+        rows = [{"label": str(h), "value": None} for h in range(24)]
+        chart = {"shape": "columns", "rows": rows, "unit": "ms"}
+        self.assertEqual(reportdraw.said(chart), ["No data available for this period."])
+        rows[0]["value"] = 0
+        self.assertEqual(reportdraw.said(chart)[:2], ["0: 0 ms", "1: -"])
+
+
 class Reports(Helpers):
     @classmethod
     def launch(cls):
