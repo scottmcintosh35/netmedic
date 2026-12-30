@@ -18,8 +18,10 @@ jobs:
       fail-fast: false
       matrix:
         include:                     # one after the other they took up to the 15 minutes; run.py with PART=1/3 runs the first third
-          - {name: "Python 3.8", python: "3.8"}
-          - {name: "Python 3.14", python: "3.14"}
+          - {name: "Python 3.8, 1/2", python: "3.8", half: 1}          # on a slow machine, all files together took more than the 20 minutes
+          - {name: "Python 3.8, 2/2", python: "3.8", half: 0}
+          - {name: "Python 3.14, 1/2", python: "3.14", half: 1}
+          - {name: "Python 3.14, 2/2", python: "3.14", half: 0}
           - {name: "networks 1/3", part: 1/3}
           - {name: "networks 2/3", part: 2/3}
           - {name: "networks 3/3", part: 3/3}
@@ -30,7 +32,7 @@ jobs:
         run: sh build.sh && dist/netmedic --version
       - name: Try the oldest and newest supported Python
         if: matrix.python            # every file there is, so that none is forgotten; test_lab needs the test networks of the other parts
-        run: docker run --rm -v "$PWD:/src:ro" -w /src -e PYTHONDONTWRITEBYTECODE=1 python:${{ matrix.python }}-slim sh -ec 'for t in tests/test_*.py; do [ $t = tests/test_lab.py ] || { echo "== $t"; python $t; }; done'
+        run: docker run --rm -v "$PWD:/src:ro" -w /src -e PYTHONDONTWRITEBYTECODE=1 python:${{ matrix.python }}-slim sh -ec 'n=0; for t in tests/test_*.py; do [ $t != tests/test_lab.py ] || continue; n=$((n+1)); [ $((n%2)) = ${{ matrix.half }} ] || continue; echo "== $t"; python $t; done'
       - name: Break private test networks and require the right diagnosis
         if: matrix.part
         run: sudo env PYTHONDONTWRITEBYTECODE=1 PART=${{ matrix.part }} python3 tests/run.py
