@@ -7,7 +7,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from meraki_case import Case  # noqa: E402
-from netmedic import early, makers, merakifail, merakifind, merakiradio, tickettext  # noqa: E402
+from netmedic import early, makers, merakifail, merakifind, merakiradio, reporting, tickettext  # noqa: E402
 from netmedic.core import UserError  # noqa: E402
 from netmedic.merakiread import moment, tried  # noqa: E402
 from sim_meraki import AP1, AP2, LAPTOP, PC, PRINTER  # noqa: E402
@@ -46,6 +46,9 @@ class Failing(Case):
         self.assertIn("name lookup", d["says"])
         finding = next(x for x in self.call("/devices/%d" % self.ap())["findings"] if x["kind"] == "wifi")
         self.assertEqual(finding["checks"], merakifail.WHY["dns"][3])
+        report = str(reporting.make(self.app, ADMIN, "meraki-failures", lambda f: {"period": "7d", "hide": "0"}.get(f, ""), self.clock))
+        self.assertIn(merakifail.WHY["dns"][3][0], report)
+        self.assertNotIn(merakifail.WHY["psk"][3][0], report, "the report advises the same as the pages")
 
     def test_equal_counts_have_no_leader(self):
         for mac in (LOST, OTHER):

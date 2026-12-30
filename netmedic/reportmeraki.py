@@ -194,7 +194,7 @@ def failures(p):
         says = merakifail.sentence(g)
         if g["n"] >= 20 and says:
             d = v.refs("dev").get(serial)
-            p.finding("attention", "%s: %s" % (d["name"] if d else serial, says), merakifail.WHY[merakifail.main_reason(g)[0]][3][0])
+            p.finding("attention", "%s: %s" % (d["name"] if d else serial, says), merakifail.WHY[merakifail.advice(g)][3][0])
     line = lambda g, r: [r["step"], r["type"] or r["reason_text"], r["n"], "%s%%" % (r["share"] or "under 1"), when(r["first"]), when(r["last"])]          # noqa: E731
     who = [(g, x.group(k, g, "client", whole["n"])) for k, g in clients]
     p.table("The devices", ["Device", "Hardware address", "Manufacturer", "Access point", "Failed at", "Reason", "Failures", "Share", "First", "Last"], [[r["name"], r["mac"], r["maker"], r["ap"]] + line(g, r) for g, r in who[:40]])

@@ -98,6 +98,11 @@ def focus(g):
     return {"kind": "spread", "share": one, "macs": []}
 
 
+def advice(g):
+    """The reason that the advice is about: that of the client that causes most of the failures, otherwise the most frequent one of all."""
+    return focus(g).get("why") or main_reason(g)[0]
+
+
 def sentence(g, where="on this access point", called=None):
     """What stands out, in one or two sentences. called: a function for the names of the clients."""
     if not g or g["n"] < 5:

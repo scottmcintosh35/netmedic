@@ -5,6 +5,9 @@
 * Wireless diagnostics use the leading client's own failure reasons for advice and show the overall reason separately. Equal counts no longer single out one client.
 * Single failures and grouped results now share MAC search and minimum-count filters. The live view applies the threshold before limiting the display to 300 events.
 * Unrecognized wireless failure steps appear as Unknown with the available event detail. Older records retain their original classification until refreshed.
+* The report about failed wireless connections gives the same advice as the pages: about the leading client's own reason.
+* The Early warnings page failed to load when there was a warning from measured Meraki values, such as one client that causes most of the failures.
+* Charts in reports say when nothing happened in a period, and distinguish that from missing data.
 
 ## 1.13.1
 
