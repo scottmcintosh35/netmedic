@@ -337,4 +337,17 @@ def _about(c, rest):
     return about.device(c.app, c.who, key, c.now)
 
 
-ROUTES = {"about": _about, "connections": _connections, "ports": _ports, "traps": _traps, "zabbix": _zabbix, "netbox": _netbox, "glpi": _glpi, "tickets": _tickets}
+def _wazuh(c, rest):
+    c.need("technical details")
+    x = c.app.links.services["wazuh"]
+    if c.method == "POST" and re.fullmatch(r"/[0-9]{1,15}", rest):
+        c.need("incidents")
+        body = c.body()
+        _sure(isinstance(body, dict))
+        x.change(int(rest[1:]), body.get("action"), c.who["name"], c.now)
+    elif rest or c.method != "GET":
+        return MISSING
+    return x.page(c.now, allowed(c.who, "devices"))
+
+
+ROUTES = {"wazuh": _wazuh, "about": _about, "connections": _connections, "ports": _ports, "traps": _traps, "zabbix": _zabbix, "netbox": _netbox, "glpi": _glpi, "tickets": _tickets}

@@ -167,7 +167,7 @@ class Backups:
                 if term and kind == "safety" or term and password and private and "terminal" in files:
                     files["terminal"] = {"terminal.json": term.for_backup(True, bool(password))}          # a safety backup also says that there was nothing
                 if kind == "safety" and "connections" in files:          # it is not encrypted: the tokens of clusters and the key of Meraki stay sealed in it, as they are on the disk
-                    for x in self.app.links.virtual.all() + [self.app.links.services["meraki"]]:
+                    for x in self.app.links.virtual.all() + [self.app.links.services["meraki"], self.app.links.services["wazuh"]]:
                         if x.name in files["connections"]["connections.json"]["services"]:
                             files["connections"]["connections.json"]["services"][x.name] = x.for_backup(True, True)
                 store = self.app.monitor.store
@@ -199,7 +199,7 @@ class Backups:
                         if not private:
                             _forget_users(cloud)
                         files["history"][CLOUD] = cloud
-                manifest = {"format": FORMAT if cloud or "meraki" in files.get("connections", {}).get("connections.json", {}).get("services", {}) else 6 if virt or "virtual" in files.get("connections", {}).get("connections.json", {}) else 5 if "terminal" in files else _format(files.get("connections", {}).get("connections.json"), other, load or lookbackup.REMARKS in files.get("devices", {}) or any(p in files for p, _ in lookbackup.PARTS)), "program": "netmedic", "version": VERSION, "schema": SCHEMA, "links": connections.Links.schema, "look": Dash.schema, "virt": virtstore.Virt.schema, "meraki": merakistore.Store.schema, "created": time.time(), "host": socket.gethostname(), "name": settings.current()["site_name"], "kind": kind, "private": private, "files": {}, "parts": [k for k, _ in PARTS if k in files]}
+                manifest = {"format": FORMAT if cloud or {"meraki", "wazuh"}.intersection(files.get("connections", {}).get("connections.json", {}).get("services", {})) else 6 if virt or "virtual" in files.get("connections", {}).get("connections.json", {}) else 5 if "terminal" in files else _format(files.get("connections", {}).get("connections.json"), other, load or lookbackup.REMARKS in files.get("devices", {}) or any(p in files for p, _ in lookbackup.PARTS)), "program": "netmedic", "version": VERSION, "schema": SCHEMA, "links": connections.Links.schema, "look": Dash.schema, "virt": virtstore.Virt.schema, "meraki": merakistore.Store.schema, "created": time.time(), "host": socket.gethostname(), "name": settings.current()["site_name"], "kind": kind, "private": private, "files": {}, "parts": [k for k, _ in PARTS if k in files]}
                 with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f, zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
                     for content in files.values():
                         for inner, value in content.items():
@@ -516,7 +516,7 @@ class Backups:
             if new.get("left_out"):                        # these stay as they are
                 now = dict(now, **{k: [r for r in now.get(k, []) if r["field"] not in new["left_out"]] for k in ("facts", "ignored")})
             stay = {x.name for x in links.virtual.all()} if links.virtual and "virtual" not in new else ()          # a backup from before 1.12.0 does not know them
-            stay = set(stay) | ({"meraki"} if "meraki" not in new["services"] else set())          # neither does one from before 1.13.0 know Cisco Meraki
+            stay = set(stay) | ({"meraki", "wazuh"} - set(new["services"]))          # neither does one from before 1.13.0 know Cisco Meraki
             for x in links.all():
                 stored = new["services"].get(x.name)
                 if x.name not in stay and (stored is not None or os.path.exists(x.path)):

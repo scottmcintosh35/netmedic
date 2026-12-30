@@ -11,7 +11,7 @@ from .core import UserError
 from .parts import plain
 from .privacy import Redactor, safe_note
 
-KINDS = {"case": "Incident", "device": "Device", "port": "Switch port", "zabbix": "Problem in Zabbix", "warning": "Warning", "run": "Test"}
+KINDS = {"wazuh": "Wazuh problem", "case": "Incident", "device": "Device", "port": "Switch port", "zabbix": "Problem in Zabbix", "warning": "Warning", "run": "Test"}
 TROUBLE = ("case", "zabbix", "warning")                # these begin and end by themselves
 TODO = {
     "gateway": ["Look whether the router has power and whether its lights are as usual.", "Check the cable between the router and this network.", "If nothing helps, restart the router. Everybody loses the connection for a few minutes."],
@@ -48,7 +48,7 @@ def facts(links, kind, ref, now, run=None):
     """Everything that is known about one thing. Raises UserError if there is no such thing. run: the record of a test."""
     if kind not in KINDS or not isinstance(ref, str) or not (kind == "run" or re.match(r"^\d{1,20}$", ref)):
         raise UserError("bad request")
-    f = {"case": _case, "device": _of_device, "port": _port, "zabbix": _zabbix, "warning": _warning, "run": _run}[kind](links, ref, now, run)
+    f = {"wazuh": _wazuh, "case": _case, "device": _of_device, "port": _port, "zabbix": _zabbix, "warning": _warning, "run": _run}[kind](links, ref, now, run)
     rows = [d for d in (_device(links, k) for k in f["devices"]) if d]
     f["devices"], f["rows"] = [d["id"] for d in rows], rows
     if rows:
@@ -115,6 +115,19 @@ def _port(links, ref, now, run):
     key = "port:%d:%d" % (r["device"], r["id"])
     f["also"] = {("case", str(c["id"])) for c in links.monitor.store.all("SELECT id FROM cases WHERE site = 0 AND root = ? AND end IS NULL", key)}
     f["also"] |= {("warning", str(w["id"])) for w in links.monitor.store.all("SELECT id, key FROM warning WHERE ended IS NULL AND kind = 'port'") if w["key"].startswith("snmp:%d:" % r["device"]) and w["key"].endswith(":%d" % r["id"])}
+    return f
+
+
+def _wazuh(links, ref, now, run):
+    import json
+    r = links.db.one("SELECT payload FROM wazuh_issue WHERE id=?", ref)
+    if not r or not links.services["wazuh"].on:
+        raise UserError("This Wazuh problem is unavailable.")
+    row = json.loads(r["payload"])
+    f = _blank("wazuh", ref, "%s — %s" % (row["name"], row["title"]), row["advice"],
+               "problem" if row["level"] >= 12 else "attention")
+    f["found"].append("Last seen " + reports.when(row["last"]))
+    f["found"].append("Wazuh rule %s, level %d, %d occurrences in the recorded window." % (row["rule"], row["level"], row["count"]))
     return f
 
 

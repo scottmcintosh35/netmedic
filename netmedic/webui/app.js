@@ -32,6 +32,7 @@ import {ticketsPage} from "/tickets.js";
 import {virtualPage} from "/virt.js";
 import {merakiPage} from "/meraki.js";
 import {tracePage} from "/trace.js";
+import {wazuhPage} from "/wazuh.js";
 import {zabbixPage} from "/zabbix.js";
 import {wallsPage} from "/walls.js";
 import {warningsPage} from "/warnings.js";
@@ -88,7 +89,7 @@ onChange(() => route());
 const firstPage = (main, id, query) => state.me.board ? boardPage(main, state.me.board, query, true) : homePage(main);
 import {closeTerminals, terminalPage} from "/terminal.js";
 export const PAGES = {terminal: ["Live Terminal", terminalPage, "solve"], "": ["Home", firstPage], start: ["Home", homePage], boards: ["Dashboards", boardsPage], walls: ["Wallboards", wallsPage, "wallboards"], solve: ["Guided tests", solvePage], known: ["Known outages", knownPage], contact: ["Contact IT support", contactPage], status: ["Service status", statusPage], job: ["Result", jobPage], report: ["Report", reportPage], reports: ["Reports", reportsPage], runs: ["Runs", runsPage], help: ["Help", helpPage], settings: ["Settings", settingsPage], monitor: ["Monitoring", monitorPage], changes: ["What Changed?", changesPage], health: ["Health report", healthPage],
-  virtual: ["Virtualization", virtualPage, "devices"], meraki: ["Cisco Meraki", merakiPage, "devices"], trace: ["Trace Connection", tracePage, "devices"], outages: ["Outages", outagesPage, "incidents"], dependencies: ["Dependencies", dependPage, "devices"], incidents: ["Incidents", incidentsPage], warnings: ["Early warnings", warningsPage], calendar: ["Health calendar", calendarPage], notices: ["Notifications", noticesPage], sites: ["Locations", sitesPage], devices: ["Devices", devicesPage, "devices"], map: ["Network map", mapPage, "devices"], traps: ["Traps", trapsPage, "devices"], zabbix: ["Zabbix", zabbixPage, "technical details"], netbox: ["NetBox", netboxPage, "devices"], glpi: ["GLPI", glpiPage, "devices"], tickets: ["Tickets", ticketsPage, "technical details"], setup: ["Setup", setupPage, "setup"], about: ["About NetMedic", aboutPage],
+  virtual: ["Virtualization", virtualPage, "devices"], meraki: ["Cisco Meraki", merakiPage, "devices"], trace: ["Trace Connection", tracePage, "devices"], outages: ["Outages", outagesPage, "incidents"], dependencies: ["Dependencies", dependPage, "devices"], incidents: ["Incidents", incidentsPage], warnings: ["Early warnings", warningsPage], calendar: ["Health calendar", calendarPage], notices: ["Notifications", noticesPage], sites: ["Locations", sitesPage], devices: ["Devices", devicesPage, "devices"], map: ["Network map", mapPage, "devices"], traps: ["Traps", trapsPage, "devices"], wazuh: ["Wazuh", wazuhPage, "technical details"], zabbix: ["Zabbix", zabbixPage, "technical details"], netbox: ["NetBox", netboxPage, "devices"], glpi: ["GLPI", glpiPage, "devices"], tickets: ["Tickets", ticketsPage, "technical details"], setup: ["Setup", setupPage, "setup"], about: ["About NetMedic", aboutPage],
   tools: ["All tools", toolsPage, "tools"], run: ["Tool", runPage, "tools"], files: ["Files", filesPage, "files"]};
 const names = Object.fromEntries(Object.entries(PAGES).map(([k, v]) => [k, v[0]]));
 let first = true;

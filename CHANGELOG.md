@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.14.0
+
+* Optional [Wazuh integration](docs/wazuh.md) with a verified HTTPS indexer connection. Repeated alerts share one problem per agent, with count, rule level, time range, acknowledgment and a 24-hour mute.
+* Search active, recurring, authentication and quiet problems. Optional agent and vulnerability views use separate read permissions.
+* Review possible device and Proxmox guest matches, open a Zoho Desk draft and enable local high-severity notices. A failed search keeps the last successful alert snapshot.
+
 ## 1.13.2
 
 * Wireless diagnostics use the leading client's own failure reasons for advice and show the overall reason separately. Equal counts no longer single out one client.

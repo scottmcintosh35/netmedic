@@ -1,6 +1,6 @@
 # netmedic
 
-**1.13.2** • [Live Terminal: setup, SSH connections and building on Windows](LIVE-TERMINAL.md)
+**1.14.0** • [Wazuh setup and grouped problems](docs/wazuh.md) • [Live Terminal: setup, SSH connections and building on Windows](LIVE-TERMINAL.md)
 
 
 Network troubleshooting for a Linux server, in the browser or on the command line. Choose a problem, run the test, and read
@@ -25,7 +25,7 @@ and the wire directly, so it works on minimal servers where `dig`, `mtr`, `tcpdu
 * **[Virtualization](docs/virtualization.md)**: Proxmox VE clusters, Ceph and Proxmox Backup Server, with the steps to make a token that can only read.
 * **[Cisco Meraki](docs/meraki.md)**: switches with every port, access points, firewalls, uplinks and clients, Trace Connection, with the steps to make a key that can only read.
 * **[Connections](docs/connections.md)**: Zabbix, NetBox, GLPI, Zoho Desk, and switches, UPSs and servers over SNMP.
-* **[Changelog](CHANGELOG.md)**: what is new in 1.13.2.
+* **[Changelog](CHANGELOG.md)**: what is new in 1.14.0.
 
 ## Install with Portainer
 
@@ -65,7 +65,7 @@ the source can stay.
 | `NETMEDIC_PASSWORD` | made up | Left empty, a password is made up at the first start and printed in the container log. |
 | `NETMEDIC_PORT` | `8787` | Choose another one if this port is taken. |
 | `NETMEDIC_BIND` | `0.0.0.0` | One address of the server, to listen only there. |
-| `NETMEDIC_VERSION` | `latest` | For example `1.13.2`, to stay on one version. |
+| `NETMEDIC_VERSION` | `latest` | For example `1.14.0`, to stay on one version. |
 | `TZ` | `UTC` | Time zone of the times in the output, for example `America/Chicago`. |
 
 To update, open the stack, choose **Pull and redeploy**, turn on **Re-pull image and redeploy**, then **Update**. Without
