@@ -240,3 +240,12 @@ Names of people from Meraki are only shown to accounts that may see who uses a d
 | failed connections or signals are missing | Look at **Cisco Meraki → Synchronization**: it says whether the key may read them. Is their time in the settings 0? |
 | newer lists of manufacturers cannot be downloaded | May the server reach `standards-oui.ieee.org` on port 443? Otherwise choose the files. |
 | there are no clients | Is **Read the clients every** set to 0? Is client tracking turned on in the Meraki network? |
+
+## Verifying the 1.13.2 wireless fixes
+
+1. Confirm the running version and check the last successful synchronization. Check that devices and uplinks still load with the existing read-only key even if license data is unavailable.
+2. Open an access point's failed connections. Compare the most frequent reason overall with the leading client's own reasons. A client needs more than half of the recorded failures for individual advice.
+3. Search with a MAC address with and without separators. Select a minimum count and compare grouped and single failures. Live events cover at most seven days and may have a different collection time from the hourly history.
+4. Confirm that an unknown step shows event details without a password diagnosis. Review any inventory suggestions before linking a device.
+
+For rollback, restore the previous image tag in the stack and redeploy with the same data volume. This patch adds no database migration. Save a backup before upgrading.

@@ -87,9 +87,13 @@ def tried(got):
     """The records of failed connections in our words."""
     out = []
     for e in rows(got):
-        t, step = moment(e.get("ts")), text(e.get("failureStep"), 10).lower()
+        t, step = moment(e.get("ts")), text(e.get("failureStep"), 80).lower()
         if t:
-            out.append({"time": t, "mac": mac_of(e.get("clientMac")) or "", "serial": ref_of(e.get("serial")), "ssid": int(number(e.get("ssidNumber"), -1)), "step": step if step in ("assoc", "auth", "dhcp", "dns") else "auth", "type": text(e.get("type"), 80)})
+            kind = text(e.get("type"), 80)
+            if step not in ("assoc", "auth", "dhcp", "dns"):
+                kind = " / ".join(filter(None, (step, kind)))[:80]
+                step = "unknown"
+            out.append({"time": t, "mac": mac_of(e.get("clientMac")) or "", "serial": ref_of(e.get("serial")), "ssid": int(number(e.get("ssidNumber"), -1)), "step": step, "type": kind})
     return out
 
 

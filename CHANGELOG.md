@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.13.2
+
+* Wireless diagnostics use the leading client's own failure reasons for advice and show the overall reason separately. Equal counts no longer single out one client.
+* Single failures and grouped results now share MAC search and minimum-count filters. The live view applies the threshold before limiting the display to 300 events.
+* Unrecognized wireless failure steps appear as Unknown with the available event detail. Older records retain their original classification until refreshed.
+
 ## 1.13.1
 
 The pages about Cisco Meraki now say what is wrong, why, and what to check. All data and settings stay as they are. The guide: [Cisco Meraki](docs/meraki.md).
