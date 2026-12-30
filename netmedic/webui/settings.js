@@ -8,6 +8,7 @@ import {connections} from "/connections.js";
 import {icon} from "/icons.js";
 import {backup, system} from "/system.js";
 import {virtualSettings} from "/virtset.js";
+import {makersPanel} from "/makers.js";
 import {merakiSettings} from "/merakiset.js";
 import {alerts, monitoring, outageSettings} from "/watching.js";
 
@@ -64,7 +65,7 @@ async function server(box) {
   try { form = await settingsForm(["general", "diagnostics", "limits", "privacy"]); } catch (e) { box.append(h("p", {class: "error"}, e.message)); return; }
   const count = h("p", {class: "dim"});
   const wipe = confirmButton("Delete all stored runs", "Delete all of them for good?", async () => { try { const x = await api("/api/history", {method: "DELETE"}); count.textContent = plural(x.deleted, "run") + " deleted."; } catch (e) { count.textContent = e.message; } });
-  box.append(form, h("section", {class: "panel"}, h("h2", null, "Setup assistant"), h("p", null, "The questions of the first start, one after the other. What is set now stays unless you change it."), h("div", {class: "row"}, h("a", {class: "button", href: "#/setup"}, "Start the assistant"))), h("section", {class: "panel"}, h("h2", null, "Stored runs"), h("p", null, "Results of finished tests are kept on the server as set under Privacy."), h("div", {class: "row"}, wipe, count)));
+  box.append(form, h("section", {class: "panel"}, h("h2", null, "Setup assistant"), h("p", null, "The questions of the first start, one after the other. What is set now stays unless you change it."), h("div", {class: "row"}, h("a", {class: "button", href: "#/setup"}, "Start the assistant"))), makersPanel(), h("section", {class: "panel"}, h("h2", null, "Stored runs"), h("p", null, "Results of finished tests are kept on the server as set under Privacy."), h("div", {class: "row"}, wipe, count)));
 }
 
 // --- saved services ---------------------------------------------------------------------------------

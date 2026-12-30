@@ -187,9 +187,10 @@ class Watching(Office):
         self.go()
         self.x.watch.warn(self.clock)
         found = {w["key"].split(":")[1]: w for w in self.m.store.all("SELECT * FROM warning WHERE ended IS NULL AND key LIKE 'meraki:%'")}
-        self.assertEqual(set(found), {"busy", "failed", "ports", "licence"})
+        self.assertEqual(set(found), {"busy", "failed", "find", "licence"})
         self.assertIn("signing in", found["failed"]["text"])
-        self.assertIn("Port 7: Very high proportion of CRC errors", found["ports"]["text"])
+        self.assertIn("Very high proportion of CRC errors", found["find"]["text"])
+        self.assertIn("port 7", found["find"]["title"])
 
 
 class Picture(Office):

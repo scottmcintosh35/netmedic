@@ -12,7 +12,7 @@ import json
 import secrets
 import time
 
-from . import addresses, addresslog, glpi_import, inventory, journal, matching, netrules, unify
+from . import addresses, addresslog, glpi_import, inventory, journal, matching, merakifind, netrules, unify
 from .core import UserError
 
 STATES = [("repair", "Can be repaired by itself"), ("review", "Somebody has to look"), ("cannot", "Cannot be repaired"), ("ok", "Complete"), ("ignored", "Ignored")]
@@ -396,7 +396,7 @@ def preview(links, body, now):
         (gone if why else rows).append(dict(shown(r) if r else {"device": key, "name": "Device %d" % key}, why_not=why))
     count = lambda x: sum(x in r["do"] for r in rows)          # noqa: E731
     rows = ordered(rows)
-    return {"now": now, "rows": rows[:LISTED], "count": len(rows), "gone": gone[:LISTED], "skipped": len(gone), "ips": count("ip"), "macs": count("mac"), "joins": count("join"), "replaced": count("address") + sum(1 for r in rows if "ip" in r["do"] and r["now_ip"]), "low": sum(r["confidence"] < HIGH for r in rows), "marks": {str(r["device"]): r["mark"] for r in rows}}
+    return {"now": now, "rows": rows[:LISTED], "count": len(rows), "gone": gone[:LISTED], "skipped": len(gone), "cloud": [[r["name"], t] for r in rows[:40] for t in merakifind.lines(links, r["device"])[:2]][:20], "ips": count("ip"), "macs": count("mac"), "joins": count("join"), "replaced": count("address") + sum(1 for r in rows if "ip" in r["do"] and r["now_ip"]), "low": sum(r["confidence"] < HIGH for r in rows), "marks": {str(r["device"]): r["mark"] for r in rows}}
 
 
 def judge(r, mark):

@@ -3,6 +3,7 @@
 Addresses, parameters, limits of the pages and fields follow the OpenAPI description that Cisco publishes (github.com/meraki/openapi,
 version 1.77.0). Names, serial numbers and addresses are made up.
 """
+import datetime
 import re
 import time
 
@@ -20,8 +21,9 @@ class Meraki(Site):
 
     def __init__(self, port=0, cert=None):
         self.key, self.limit, self.wait, self.broken, self.hidden = KEY, 0, "1", {}, []          # limit: so many requests get 429 first; broken: {pattern: status}; hidden: patterns that this key may not read
-        self.orgs, self.nets, self.devices, self.stacks, self.clients, self.links, self.vpn, self.upgrades, self.vlans, self.alerts = {}, {}, {}, {}, {}, {}, {}, [], {}, []
+        self.orgs, self.nets, self.devices, self.stacks, self.clients, self.links, self.vpn, self.upgrades, self.vlans, self.alerts, self.spares, self.fails, self.signals = {}, {}, {}, {}, {}, {}, {}, [], {}, [], {}, {}, {}
         self.licence = {"status": "OK", "expirationDate": "Feb 8, 2030 UTC", "licensedDeviceCounts": {"MS": 10, "MR": 10}, "states": {"active": {"count": 20}, "expired": {"count": 0}, "expiring": {"count": 0}}}
+        self.seats, self.plans = [], []
         self.admins, self.me, self.page = [{"email": "reader@example.com", "orgAccess": "read-only"}], {"name": "Reader", "email": "reader@example.com"}, None
         super().__init__(port, cert)
         self.url += "/api/v1"
@@ -114,15 +116,25 @@ class Meraki(Site):
     places = [("/organizations", "orgs", 9000), ("/administered/identities/me", "me", 0), (O + "/admins", "admins", 0), (O + "/networks", "networks", 100000), (O + "/devices", "devices", 5000), (O + "/devices/availabilities", "status", 1000), (O + "/devices/uplinks/addresses/byDevice", "addresses", 1000),
               (O + "/switch/ports/bySwitch", "ports", 50), (O + "/switch/ports/statuses/bySwitch", "portstatus", 20), (O + "/switch/ports/usage/history/byDevice/byInterval", "portuse", 50), (O + "/switch/ports/topology/discovery/byDevice", "neighbours", 20), (O + "/appliance/uplink/statuses", "uplinks", 1000),
               (O + "/devices/uplinksLossAndLatency", "quality", 0), (O + "/appliance/uplinks/usage/byNetwork", "usage", 0), (O + "/appliance/vpn/statuses", "vpn", 300), (O + "/wireless/ssids/statuses/byDevice", "radio", 500), (O + "/wireless/clients/overview/byDevice", "wireless", 1000),
-              (O + "/wireless/devices/channelUtilization/byDevice", "channels", 1000), (O + "/wireless/devices/ethernet/statuses", "cables", 1000), (O + "/assurance/alerts", "alerts", 300), (O + "/firmware/upgrades", "firmware", 1000), (O + "/licenses/overview", "licences", 0), (N + "/clients", "clients", 5000), (N + "/switch/stacks", "stacks", 0),
-              (N + "/topology/linkLayer", "links", 0), (N + "/appliance/vlans", "vlans", 0), (N + "/wireless/devices/connectionStats", "success", 0), (N + "/wireless/devices/latencyStats", "delays", 0), (N + "/events", "events", 0), (D + "/switch/ports/statuses/packets", "packets", 0),
-              (N + "/wireless/signalQualityHistory", "signal", 0), (N + r"/wireless/clients/([^/]+)/connectivityEvents", "roams", 1000), (N + "/wireless/failedConnections", "failures", 0)]
+              (O + "/wireless/devices/channelUtilization/byDevice", "channels", 1000), (O + "/wireless/devices/ethernet/statuses", "cables", 1000), (O + "/assurance/alerts", "alerts", 300), (O + "/firmware/upgrades", "firmware", 1000), (O + "/licenses/overview", "licences", 0), (O + "/licenses", "seats", 1000), ("/administered/licensing/subscription/subscriptions", "subscriptions", 1000), (N + "/clients", "clients", 5000), (N + "/switch/stacks", "stacks", 0),
+              (N + "/topology/linkLayer", "links", 0), (N + "/appliance/vlans", "vlans", 0), (N + "/appliance/warmSpare", "spare", 0), (N + "/appliance/singleLan", "lan", 0), (N + "/wireless/devices/connectionStats", "success", 0), (N + "/wireless/devices/latencyStats", "delays", 0), (N + "/events", "events", 0), (D + "/switch/ports/statuses/packets", "packets", 0),
+              (N + "/wireless/signalQualityHistory", "signal", 0), (N + r"/wireless/clients/([^/]+)/connectivityEvents", "roams", 1000), (N + "/wireless/failedConnections", "failures", 0), (N + "/wireless/clients/connectionStats", "attempts", 0)]
 
     def of(self, org, kind=None):
         return [d for d in self.devices.values() if self.nets[d["networkId"]]["organizationId"] == org and kind in (None, d["productType"])]
 
     def here(self, d):
         return {"name": d["name"], "serial": d["serial"], "mac": d["mac"], "network": {"id": d["networkId"], "name": self.nets[d["networkId"]]["name"]}, "model": d["model"]}
+
+    def do_spare(self, q, net):
+        """By itself as the uplinks say it; m.spares changes it."""
+        mx = [d for d in self.devices.values() if d["networkId"] == net and d["productType"] == "appliance"]
+        both = {d["ha"][1]: d["serial"] for d in mx if d["ha"][0]}
+        out = {"enabled": bool(both.get("spare")), "primarySerial": both.get("primary") or (mx[0]["serial"] if mx else None), "spareSerial": both.get("spare"), "uplinkMode": "virtual", "wan1": {"ip": "203.0.113.9" if both.get("spare") else None, "subnet": "203.0.113.0/24"}, "wan2": {"ip": None, "subnet": None}}
+        return dict(out, **self.spares.get(net, {}))
+
+    def do_lan(self, q, net):
+        return {"subnet": "192.168.50.0/24", "applianceIp": "192.168.50.1", "mandatoryDhcp": {"enabled": False}}
 
     def do_orgs(self, q):
         return list(self.orgs.values())
@@ -156,7 +168,7 @@ class Meraki(Site):
 
     def do_portuse(self, q, org):
         now = time.time() // 300 * 300
-        return [dict(self.here(d), ports=[{"portId": n, "intervals": [{"startTs": iso(now - 300 * i), "endTs": iso(now - 300 * i + 300), "data": {"usage": {"total": 1, "upstream": 1, "downstream": 0}}, "bandwidth": {"usage": {"total": p["kbps"], "upstream": p["kbps"] / 4, "downstream": p["kbps"] * 3 / 4}}, "energy": {"usage": {"total": p["wh"]}}} for i in range(1, 4)]}
+        return [dict(self.here(d), ports=[{"portId": n, "intervals": [{"startTs": iso(now - 300 * i), "endTs": iso(now - 300 * i + 300), "data": {"usage": {"total": 1, "upstream": 1, "downstream": 0}}, "bandwidth": {"usage": {"total": p["kbps"], "upstream": p.get("out", p["kbps"] / 4), "downstream": p["kbps"] - p.get("out", p["kbps"] / 4)}}, "energy": {"usage": {"total": p["wh"]}}} for i in range(1, 4)]}
                                           for n, p in d["ports"].items()]) for d in self.of(org, "switch")]
 
     def do_neighbours(self, q, org):
@@ -186,16 +198,27 @@ class Meraki(Site):
         return [{"serial": d["serial"], "mac": d["mac"], "network": {"id": d["networkId"]}, "byBand": [{"band": b, "wifi": {"percentage": v - 2}, "nonWifi": {"percentage": 2.0}, "total": {"percentage": v}} for b, v in d["busy"].items()]} for d in self.of(org, "wireless")]
 
     def do_cables(self, q, org):
-        return [{"serial": d["serial"], "name": d["name"], "network": {"id": d["networkId"]}, "power": {"mode": "full", "ac": {"isConnected": False}, "poe": {"isConnected": True}}, "ports": [{"name": "Ethernet 0", "poe": {"standard": "802.3at"}, "linkNegotiation": {"duplex": "full", "speed": 1000}}], "aggregation": {"enabled": False, "speed": 1000}} for d in self.of(org, "wireless")]
+        return [{"serial": d["serial"], "name": d["name"], "network": {"id": d["networkId"]}, "power": {"mode": "full", "ac": {"isConnected": False}, "poe": {"isConnected": True}}, "ports": [{"name": "Ethernet 0", "poe": {"standard": "802.3at"}, "linkNegotiation": {"duplex": "full", "speed": d.get("cable", 1000)}}], "aggregation": {"enabled": False, "speed": 1000}} for d in self.of(org, "wireless")]
 
     def do_firmware(self, q, org):
         return [u for u in self.upgrades if self.nets[u["network"]["id"]]["organizationId"] == org]
 
     def do_alerts(self, q, org):
-        return [a for a in self.alerts if self.nets[a["network"]["id"]]["organizationId"] == org]
+        want = [k for k, given in (("active", "true"), ("resolved", "false"), ("dismissed", "false")) if q.get(k, [given])[0] == "true"]
+        kind = lambda a: "resolved" if a["resolvedAt"] else "dismissed" if a["dismissedAt"] else "active"          # noqa: E731
+        return [a for a in self.alerts if self.nets[a["network"]["id"]]["organizationId"] == org and kind(a) in want and a["startedAt"] >= q.get("tsStart", [""])[0]]
 
     def do_licences(self, q, org):
-        return self.licence
+        model = self.orgs[org]["licensing"]["model"]
+        if model == "subscription":
+            return 400, {"errors": ["Organization does not support this licensing model"]}
+        return {"states": self.licence["states"], "licenseCount": 20, "licenseTypes": []} if model == "per-device" else self.licence
+
+    def do_seats(self, q, org):
+        return self.seats if self.orgs[org]["licensing"]["model"] == "per-device" else (400, {"errors": ["Organization does not support per-device licensing"]})
+
+    def do_subscriptions(self, q):
+        return self.plans if q.get("organizationIds[]", [""])[0] in self.orgs else (400, {"errors": ["'organizationIds' is required"]})
 
     def do_clients(self, q, net):
         return [dict(c, lastSeen=int(time.time() - 30)) if c["status"] == "Online" else c for c in self.clients[net]]
@@ -225,18 +248,48 @@ class Meraki(Site):
                                                                                                                                  "eventData": {"port": "3", "status": "down"}} for d in self.devices.values() if d["networkId"] == net and d["productType"] == q.get("productType", [d["productType"]])[0]]}
 
     def do_packets(self, q, serial):
-        kinds = lambda p: [("Total", 112081), ("Broadcast", 900), ("CRC align errors", p["crc"]), ("Fragments", 0), ("Collisions", 0), ("Topology changes", 1)]          # noqa: E731
+        kinds = lambda p: [("Total", 112081), ("Broadcast", 900), ("CRC align errors", p["crc"]), ("Fragments", p.get("fragments", 0)), ("Collisions", 0), ("Topology changes", 1)]          # noqa: E731
         return [{"portId": n, "packets": [{"desc": k, "total": v, "sent": v, "recv": 0, "ratePerSec": {"total": v / 86400, "sent": 0, "recv": 0}} for k, v in kinds(p)]} for n, p in self.devices[serial]["ports"].items()]
 
     def do_signal(self, q, net):
-        return [{"startTs": iso(time.time() - 3600 * i), "endTs": iso(time.time() - 3600 * i + 3600), "snr": 30 - i % 5, "rssi": -60 - i % 7} for i in range(24, 0, -1)]
+        """Values by client number, hardware address or access point. self.signals: {one of them: [(snr, rssi, minutes ago)], or None for empty values}"""
+        who = (q.get("clientId") or q.get("deviceSerial") or [""])[0]
+        some, step, span = self.signals.get(who, "usual"), int(q["resolution"][0]), int(q["timespan"][0])
+        if step not in (300, 600, 1200, 3600, 14400, 86400):
+            return 400, {"errors": ["'resolution' is wrong"]}
+        n = min(24, span // step)
+        t = time.time()
+        if some == "usual":
+            return [{"startTs": iso(t - step * i), "endTs": iso(t - step * i + step), "snr": 30 - i % 5, "rssi": -60 - i % 7} for i in range(n, 0, -1)]
+        if not some:
+            return [{"startTs": iso(t - step * i), "endTs": iso(t - step * i + step), "snr": None, "rssi": None} for i in range(n, 0, -1)]
+        return [{"startTs": iso(t - ago * 60 - step), "endTs": iso(t - ago * 60), "snr": snr, "rssi": rssi} for snr, rssi, ago in some if ago * 60 <= span]
 
     def do_roams(self, q, net, client):
         aps = [d for d in self.devices.values() if d["networkId"] == net and d["productType"] == "wireless"]
         return [{"occurredAt": iso(time.time() - 600 * (i + 1)), "band": "5", "ssidNumber": 0, "type": ("assoc", "roam")[i % 2], "subtype": "", "severity": "good", "durationMs": 20, "channel": 36, "rssi": 40, "eventData": {}, "deviceSerial": d["serial"]} for i, d in enumerate(aps * 2)]
 
+    def fail(self, net, mac, serial, n, step="auth", type="WPA-PSK auth fail", ssid=0, last=300, every=80):
+        """This device has failed to connect n times, the last time so many seconds ago."""
+        t = time.time()
+        self.fails.setdefault(net, []).extend({"ssidNumber": ssid, "vlan": 1, "clientMac": mac, "serial": serial, "radio": 0, "failureStep": step, "type": type, "ts": t - last - every * i} for i in range(n))
+
     def do_failures(self, q, net):
-        return [{"ssidNumber": 0, "vlan": 1, "clientMac": c["mac"], "serial": c["recentDeviceSerial"], "radio": 0, "failureStep": "auth", "type": "802.1X auth fail", "ts": iso(time.time() - 300)} for c in self.clients[net] if c["ssid"]][:1]
+        t0, t1 = (datetime.datetime.strptime(q[k][0], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp() for k in ("t0", "t1"))
+        if t1 - t0 > 7 * 86400 + 1 or t0 < time.time() - 180 * 86400:
+            return 400, {"errors": ["t1 can be a maximum of 7 days after t0"]}
+        want = {"serial": q.get("serial"), "clientMac": q.get("clientId"), "ssidNumber": q.get("ssid")}
+        return [dict(e, ts=iso(e["ts"])) for e in self.fails.get(net, []) if t0 <= e["ts"] < t1 and all(not v or str(e[k]) == v[0] for k, v in want.items())]
+
+    def do_attempts(self, q, net):
+        since, out = time.time() - float(q["timespan"][0]), {}
+        for e in self.fails.get(net, []):
+            if e["ts"] >= since:
+                out.setdefault(e["clientMac"], {"assoc": 0, "auth": 0, "dhcp": 0, "dns": 0, "success": 0})[e["failureStep"]] += 1
+        for c in self.clients[net]:
+            if c["ssid"]:
+                out.setdefault(c["mac"], {"assoc": 0, "auth": 0, "dhcp": 0, "dns": 0, "success": 0})["success"] += 6
+        return [{"mac": m, "connectionStats": c} for m, c in out.items()]
 
 
 SW1, SW2, SW3, AP1, AP2, MX1, MX2, MXB = "Q2AA-0001-0001", "Q2AA-0001-0002", "Q2AA-0001-0003", "Q2BB-0001-0001", "Q2BB-0001-0002", "Q2CC-0001-0001", "Q2CC-0001-0002", "Q2CC-0002-0001"
@@ -276,12 +329,13 @@ def sample(port=0):
     m.client("N_1", PHONE, "SIP-T54W", "198.51.100.31", SW2, "12", "20")
     m.client("N_1", PC, "PC-RECEPTION", "192.0.2.120", SW2, "12", "10", user="d.reed")
     m.client("N_1", PRINTER, "PRN-HALL", "192.0.2.77", SW2, "24", "30")
+    m.fail("N_1", LAPTOP, AP1, 3, type="802.1X auth fail")
     m.client("N_1", LAPTOP, "LAPTOP-7", "192.0.2.140", AP1, "", "40", "Staff")
     peer = lambda net, name, state="reachable": {"networkId": net, "networkName": name, "reachability": state, "priority": 1}          # noqa: E731
     m.vpn["N_1"] = {"networkId": "N_1", "networkName": "Main office", "deviceSerial": MX1, "deviceStatus": "online", "uplinks": [], "vpnMode": "hub", "exportedSubnets": [{"subnet": "192.0.2.0/24", "name": "Office"}], "merakiVpnPeers": [peer("N_2", "Branch North")], "thirdPartyVpnPeers": [{"name": "Supplier", "publicIp": "198.51.100.200", "reachability": "reachable"}]}
     m.vpn["N_2"] = {"networkId": "N_2", "networkName": "Branch North", "deviceSerial": MXB, "deviceStatus": "online", "uplinks": [], "vpnMode": "spoke", "exportedSubnets": [{"subnet": "198.51.100.0/24", "name": "Branch"}], "merakiVpnPeers": [peer("N_1", "Main office")], "thirdPartyVpnPeers": []}
     m.vlans["N_1"] = [{"id": 10, "name": "Office", "subnet": "192.0.2.0/24", "applianceIp": "192.0.2.1", "dhcpHandling": "Run a DHCP server"}, {"id": 20, "name": "Voice", "subnet": "198.51.100.0/26", "applianceIp": "198.51.100.2", "dhcpHandling": "Do not respond to DHCP requests"}]
-    m.alerts.append({"id": "5001", "categoryType": "connectivity", "network": {"id": "N_1", "name": "Main office"}, "startedAt": iso(time.time() - 7000), "resolvedAt": None, "dismissedAt": None, "deviceType": "switch", "type": "vlan_mismatch", "title": "VLAN mismatch", "description": "The ports at both ends have different VLANs.", "severity": "warning", "scope": {"devices": [{"serial": SW3, "name": "Floor 1 B", "lldp": {"port": "9"}}]}})
+    m.alerts.append({"id": "5001", "categoryType": "connectivity", "network": {"id": "N_1", "name": "Main office"}, "startedAt": iso(time.time() - 7000), "resolvedAt": None, "dismissedAt": None, "deviceType": "switch", "type": "vlan_mismatch", "title": "VLAN mismatch", "description": 'VLAN mismatch: the ports at both ends have different VLANs. <a href="https://documentation.meraki.com/MS/Port" target="_blank">How to resolve this error</a>', "severity": "warning", "scope": {"devices": [{"serial": SW3, "name": "Floor 1 B", "lldp": {"port": "9"}}]}})
     m.upgrades.append({"upgradeId": "900", "upgradeBatchId": "901", "network": {"id": "N_1", "name": "Main office"}, "status": "Scheduled", "time": iso(time.time() + 86400 * 5), "completedAt": None, "productTypes": "switch", "toVersion": {"id": "1", "shortName": "MS 17.2.1", "firmware": "switch-17-2-1", "releaseType": "stable"}, "fromVersion": {"id": "2", "shortName": "MS 17.1.4", "firmware": "switch-17-1-4", "releaseType": "stable"}})
     return m
 

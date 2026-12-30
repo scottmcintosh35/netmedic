@@ -16,7 +16,7 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from netmedic import alerts, baselines, core, localtime, monitoring, profiles, reports, settings, store, summaries  # noqa: E402
+from netmedic import alerts, baselines, core, kernel, localtime, monitoring, profiles, reports, settings, store, summaries  # noqa: E402
 
 GOOD = {"ok": True, "words": "192.0.2.1 answers", "ms": 20.0, "loss": 0.0, "jitter": 1.0, "ip": "192.0.2.1", "skip": False}
 BAD = dict(GOOD, ok=False, words="no answer from 192.0.2.1", ms=None, loss=100.0, jitter=None)
@@ -314,6 +314,9 @@ class Messages(Base):
         self.mail = profiles.save(self.dir, {"name": "Company Email", "type": "website", "address": "https://203.0.113.9/"})["id"]
         self.m = self.monitor()
         self.service = "service:" + self.mail
+        away = mock.patch.object(kernel, "route_get", lambda ip: {"gateway": "192.168.50.1"})          # also where this computer itself is in the network of the examples
+        away.start()
+        self.addCleanup(away.stop)
         self.m.alerts.webhook = dict(alerts.WEBHOOK, on=True, url="http://127.0.0.1:1/hook")
         self.m.targets[self.service].ip = "9.9.9.9"
 

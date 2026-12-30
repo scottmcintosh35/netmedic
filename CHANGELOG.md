@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.13.1
+
+The pages about Cisco Meraki now say what is wrong, why, and what to check. All data and settings stay as they are. The guide: [Cisco Meraki](docs/meraki.md).
+
+### Corrected
+
+* **The connection was called disconnected although data came in.** One kind of information that the key may not read, such as licenses, no longer counts as a failure of the whole connection.
+* **HTML in alerts.** Texts of Cisco Meraki are shown without markup, and links only lead to its documentation.
+* **Alerts that were over for months looked like open ones.**
+* **The signal of wireless clients was empty** without a reason, and one client without a value could stop the others. A missing value is now explained, and never counted as weak. In the history of a client, the strength of the signal was shown as the distance to the noise.
+* **The load of a port** added both directions. They are separate now, each with its peak.
+* **Who is affected** at an access point opened the whole network.
+* **"Many devices cannot connect"** was also said when a single device caused nearly all failures.
+* A network without devices, or with devices that are not used, was counted as broken.
+* Internal, public and other addresses of appliances were mixed up.
+* The report about devices and firmware failed if the key may not read licenses.
+* `Build-NetMedic.ps1` compared the version of the new image with an old one, and stopped.
+
+### New
+
+* **Failed wireless connections**: which client, access point, wireless network and reason, over up to 90 days, with filters that stay when you go back. If one client causes most of it, NetMedic says so. Each failing client has a page, also if nobody knows it.
+* **Findings** for ports, access points and clients: what was recognized, measurements, causes, checks, how certain it is, and whether it gets worse. They are also on the pages and in the history of your devices, after guided tests, at outages, in Network Repair, tickets and reports.
+* **Switch ports**: a link that fell back to a lower speed, is almost full, has errors or goes up and down; and both ends of the cable of an access point side by side.
+* **Alerts** can be acknowledged and suppressed for a time, with notes and history. A pair of appliances whose spare is not in use can be marked as a known exception.
+* **Synchronization**: how the connection is, what was read when, what the key may read, and a log.
+* **Manufacturers of network cards** come from the lists of the IEEE that are part of NetMedic, for all devices. No hardware address is sent anywhere.
+* **Names of clients** come from the best source, and the page says which. Possible assets of GLPI are shown with what speaks for them; nothing is joined by a guess.
+* An overview whose parts can be chosen, and two reports: alerts, and failed wireless connections.
+
+### Good to know
+
+* NetMedic still only reads. It never blocks a client, changes a password or tests a cable.
+* It reads more than before: errors of ports, failed connections and signals, in small portions. Three settings say how often; 0 turns one off.
+* The first time, failed connections of one week are read.
+* It was tested with a simulated Meraki. What your models and firmware really send, above all the signal, has to be seen with them. See [Limits](docs/meraki.md#limits).
+
 ## 1.13.0
 
 NetMedic reads Cisco Meraki, finds everything with one search, and shows the known way from a device to the internet. All data and settings stay as they are. The guide, with the steps to make a key that can only read: [Cisco Meraki](docs/meraki.md).

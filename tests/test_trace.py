@@ -85,11 +85,13 @@ class Traces(Office):
         self.assertFalse(d["complete"], "the cables between the switches are not known any more")
         self.assertIn("is not known", d["gap"])
 
-    def test_an_offline_client_has_no_seat(self):
+    def test_an_offline_client_is_shown_where_it_was_last(self):
         self.go()
         net = self.net(PRINTER)
         self.x.db.write(("UPDATE client SET online = 0 WHERE mac = ?", (PRINTER,)))
-        self.assertEqual(len(self.way((net, PRINTER))["hops"]), 1)
+        d = self.way((net, PRINTER))
+        first = d["hops"][0]["link"]
+        self.assertEqual((d["past"], d["sure"], first["cls"], first["basis"]), (True, False, "Historical association", "inferred"))
 
     def test_a_written_down_connection(self):
         a, b = self.device("Desk"), self.device("Little switch")

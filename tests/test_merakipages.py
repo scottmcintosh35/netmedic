@@ -196,7 +196,7 @@ class Pages(Office):
         self.g.devices[MX2]["status"] = "offline"
         self.go()
         p = self.get("/appliances")["pairs"][0]
-        self.assertEqual((p["status"], "no spare" in p["state"]), ("attention", True))
+        self.assertEqual((p["status"], p["state"]), ("attention", "Spare offline"))
 
     def test_history_of_ports(self):
         self.go()

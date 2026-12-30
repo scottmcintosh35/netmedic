@@ -1,13 +1,13 @@
 """The addresses under /api/meraki/. Nothing here changes anything at Cisco Meraki; what people decide is only written down in NetMedic."""
 import re
 
-from . import merakiview, merakiwatch, unify, virtview
+from . import merakifail, merakifind, merakiha, merakisync, merakiview, merakiwatch, unify, virtview
 from .core import UserError
 from .linkroutes import MISSING
 from .permissions import allowed
 from .virtview import order, page
 
-FILTERS = ("q", "org", "net", "place", "health", "type", "look", "vlan", "way", "at")
+FILTERS = ("q", "org", "net", "place", "health", "type", "look", "vlan", "way", "at", "state", "severity", "category", "kind", "source", "device", "days")
 KINDS = {"appliances": "appliance", "switches": "switch", "aps": "wireless", "devices": None}
 COMMON = ("name", "status", "model", "ip", "firmware", "net", "place", "since", "type", "serial")
 SORTS = {"devices": COMMON, "switches": COMMON + ("used", "free", "errors", "watts"), "aps": COMMON + ("clients", "busy", "failed", "delay"), "appliances": COMMON, "networks": ("name", "status", "org", "devices", "clients", "offline"), "organizations": ("name", "status", "devices", "networks"),
@@ -17,9 +17,9 @@ MAC = r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}"
 
 def _ready(c, view):
     x = view.x
-    s = x.state()
-    return {"now": c.now, "on": x.on, "ready": bool(view.db and view.parts("org")), "may": allowed(c.who, "connections"), "edit": allowed(c.who, "devices"), "people": view.people, "worked": s["worked"], "busy": s["busy"],
-            "stale": [{"name": x.title, "id": x.name, "error": s["error"], "worked": s["worked"]}] if x.on and (s["error"] or not s["worked"] or c.now - s["worked"] > 3 * x.every() + 600) else []}
+    s = merakisync.standing(x, c.now)
+    return {"now": c.now, "on": x.on, "ready": bool(view.db and view.parts("org")), "may": allowed(c.who, "connections"), "edit": allowed(c.who, "devices"), "decide": allowed(c.who, "incidents"), "people": view.people, "worked": s["worked"], "busy": x.busy, "sync": s,
+            "stale": [{"name": x.title, "id": x.name, "error": s["error"], "worked": s["worked"], "title": s["text"], "about": s["about"]}] if s["broken"] else []}
 
 
 def _meraki(c, rest):
@@ -43,6 +43,13 @@ def _get(c, view, f, what, key, more):
         return view.overview(f)
     if not view.db and what != "review":
         return {"rows": [], "total": 0, "page": 0, "pages": 0, "choices": view.choices()}
+    if what == "sync" and not key:
+        x = view.x
+        if c.get("brief"):
+            return {}
+        return {"log": merakisync.log(x, c.now), "abilities": merakisync.abilities(x), "usage": x.usage(c.now)}
+    if what == "alerts" and isinstance(key, int) and not more:
+        return view.alarms().one(key)
     if isinstance(key, int):
         return _one(c, view, what, key, more)
     if more:
@@ -55,6 +62,16 @@ def _get(c, view, f, what, key, more):
         if not re.match("^%s$" % MAC, mac):
             raise UserError("bad request")
         return view.wireless(net, mac) if c.get("wireless") else view.one_client(net, mac)
+    if what == "about" and not key:
+        d = c.get("device")
+        return {"rows": merakifind.about(c.app.links, int(d) if re.match(r"^\d{1,12}$", d or "") else None, unify.plain_ip(c.get("address")[:60]) or None)}
+    if what == "failures" and key in ("single", "one", "text"):
+        q, mac = {k: c.get(k)[:120] for k in merakifail.KEYS if c.get(k)}, unify.clean_mac(c.get("mac")[:40]) or ""
+        if key == "single":
+            return view.fails().single(q)
+        if not mac:
+            raise UserError("bad request")
+        return view.fails().one(q.get("net") or "", mac) if key == "one" else c.handler.send_file("netmedic-client-%s.txt" % mac.replace(":", ""), "text/plain; charset=utf-8", view.fails().text(q.get("net") or "", mac).encode())
     if key:
         return MISSING
     if what in KINDS:
@@ -78,20 +95,20 @@ def _get(c, view, f, what, key, more):
     if what == "events":
         return dict(view.net_events(f["net"], c.get("kind"), f.get("q")) if f.get("net") else {"rows": [], "kinds": []}, choices=view.choices(), own=view.events(60))
     if what == "failures":
-        return view.failures(f.get("net") or "")
+        return dict(view.fails().page({k: c.get(k)[:120] for k in merakifail.KEYS if c.get(k)}, at), choices=view.choices())
     if what == "history":
         if c.get("part"):
             return view.curve(c.number("part"), c.get("metric"), c.get("range") or "7d")
         return {"parts": [{"id": p["id"], "name": p["name"], "type": p["data"]["type"], "net": view.net(p["data"]["net"])["name"], "metrics": ms} for p in view.parts("dev") for ms in [[m for m in merakiview.METRICS.get(p["data"]["type"], []) if view.db.one("SELECT 1 AS x FROM series WHERE part = ? AND metric = ?", p["id"], m[0])]] if ms]}
     if what == "alerts":
-        return {"alerts": view.alerts(), "warnings": view.warnings(), "events": view.events(100)}
+        return dict(view.alarms().page(f, at, virtview.PAGE), choices=view.choices())
     if what == "review":
         return view.review()
     return MISSING
 
 
 def _ports(view, f, sort, at, size=virtview.PAGE):
-    key, keys = sort.lstrip("-"), {"name": lambda r: r["order"], "status": lambda r: virtview.RANK.get(r["status"], 9), "speed": lambda r: r["speed"], "traffic": lambda r: r["traffic"], "watts": lambda r: r["watts"], "since": lambda r: r["since"]}
+    key, keys = sort.lstrip("-"), {"name": lambda r: r["order"], "status": lambda r: virtview.RANK.get(r["status"], 9), "speed": lambda r: r["speed"], "used": lambda r: r["used"], "traffic": lambda r: r["traffic"], "watts": lambda r: r["watts"], "since": lambda r: r["since"]}
     if key not in keys:
         raise UserError("bad request")
     rows = sorted(view.ports(f), key=lambda r: r["order"])
@@ -128,10 +145,29 @@ def _one(c, view, what, key, more):
 
 
 def _post(c, x, view, what, key, more):
-    c.need("devices")
+    c.need("incidents" if what == "alerts" else "connections" if what == "pairs" else "devices")
     body = c.body(1 << 18)
     if not isinstance(body, dict):
         raise UserError("bad request")
+    if what == "sync" and not key and not body:            # it changes nothing, and x.order takes care that it does not come too often
+        x.order(c.now)
+        return {"ok": True, "sync": merakisync.standing(x, c.now)}
+    if what == "alerts" and key and key.isdigit() and more:
+        view.alarms().decide(int(key), more, c.who["name"], body)
+        view.kept.clear()
+        return dict(_ready(c, view), **view.alarms().one(int(key)))
+    if what == "pairs" and key and key.isdigit() and more:
+        merakiha.decide(view, int(key), more, c.who["name"], body)
+        view.kept.clear()
+        x.watch.looked = 0.0
+        return dict(_ready(c, view), pairs=view.pairs())
+    if what == "who" and key in ("name", "asset", "note") and not more:
+        mac = unify.clean_mac(str(body.pop("mac", ""))[:40])
+        if not mac or not view.db:
+            raise UserError("bad request")
+        view.who_is().decide(mac, key, c.who["name"], body)
+        x.watch.looked = 0.0
+        return {"ok": True}
     if what == "devices" and key and key.isdigit() and more == "device":
         p = view.part(int(key), "dev")
         if set(body) != {"device"} or not (body["device"] is None or isinstance(body["device"], int) and not isinstance(body["device"], bool)):

@@ -17,7 +17,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from . import journal, profiles, tickettext, unify, workflows
+from . import journal, merakifind, profiles, tickettext, unify, workflows
 from .connections import Refused, Service, Unsure, patience, request, without
 from .core import UserError
 from .devices import CATEGORIES
@@ -654,7 +654,12 @@ class Desk(Service):
     def ended(self, kind, ref, now):
         """(began, ended) of something that is over for good, None if it still goes on, or False if nobody knows any more."""
         db, sql = (self.links.db, "SELECT start, end FROM problem WHERE event = ?") if kind == "zabbix" else (self.links.monitor.store, "SELECT start, end FROM cases WHERE id = ?" if kind == "case" else "SELECT first AS start, ended AS end FROM warning WHERE id = ?")
-        r = db.one(sql, ref)
+        if kind == "warning" and str(ref).isdigit() and int(ref) >= tickettext.SPOT:
+            db = self.links.services["meraki"].db
+            ref, sql = db and merakifind.by_number(db, int(ref)), "SELECT ifnull(begun, first) AS start, ended AS end FROM finding WHERE key = ?"
+        elif kind == "warning" and str(ref).isdigit() and int(ref) >= tickettext.CLOUD:          # an alert of Cisco Meraki, from its own database
+            db, ref, sql = self.links.services["meraki"].db, int(ref) - tickettext.CLOUD, "SELECT ifnull(start, first) AS start, coalesce(resolved, dismissed, gone) AS end FROM alert WHERE id = ?"
+        r = db.one(sql, ref) if db else None
         return False if not r else (r["start"], r["end"]) if r["end"] and now - r["end"] > AGAIN else None
 
     def recovered(self, now):
@@ -793,7 +798,16 @@ class Desk(Service):
             if kind == "port":
                 r = self.links.db.one("SELECT device FROM nic WHERE id = ?", ref)
                 link = "#/devices/%d/ports" % r["device"] if r else ""
-            abouts.append({"kind": kind, "kind_text": tickettext.KINDS[kind], "text": re.sub("^Problem with ", "", data.get("names", {}).get("%s:%s" % (kind, ref), "")), "link": link % ref if "%s" in link else link})
+            cloud = kind == "warning" and ref.isdigit() and int(ref) >= tickettext.CLOUD
+            spot = cloud and int(ref) >= tickettext.SPOT
+            if spot:
+                db = self.links.services["meraki"].db
+                key = db and merakifind.by_number(db, int(ref))
+                found = key and db.one("SELECT body FROM finding WHERE key = ?", key)
+                link = json.loads(found["body"])["link"] if found else "#/meraki/failures?net=%s&mac=%s&one=1" % tuple(key.split(":", 2)[1:]) if key else "#/meraki"
+            elif cloud:
+                link = "#/meraki/alerts/%d" % (int(ref) - tickettext.CLOUD)
+            abouts.append({"kind": kind, "kind_text": "Finding in Cisco Meraki" if spot else "Alert of Cisco Meraki" if cloud else tickettext.KINDS[kind], "text": re.sub("^Problem with ", "", data.get("names", {}).get("%s:%s" % (kind, ref), "")), "link": link if spot else link % ref if "%s" in link else link})
         look = "untested" if t["closed"] or t["state"] in ("dropped", "withdrawn", "gone") else "problem" if t["state"] == "failed" else "attention" if t["state"] in ("unsure", "waiting") and t["error"] else "running" if t["state"] in ("waiting", "sending", "unsure") else "healthy" if t["assignee"] else "attention"
         return {"id": t["id"], "number": t["number"], "link": t["url"] or "", "subject": t["subject"], "state": t["state"], "state_text": STATES[t["state"]] or t["status"] or "In Zoho Desk", "status": look, "closed": bool(t["closed"]), "priority": t["priority"] or "", "assignee": t["assignee"] or "", "auto": bool(t["auto"]),
                 "created": t["created"], "changed": t["changed"], "checked": t["checked"], "who": t["who"], "next": t["next"] if t["state"] in ("waiting", "unsure") else None, "error": t["error"], "about": abouts}

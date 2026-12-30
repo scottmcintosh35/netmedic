@@ -28,7 +28,7 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import accesslog, boards, branding, dns, early, endpoints, glpi_oauth, guide, journal, kernel, lookroutes, permissions, profiles, reports, results, settings, signin, sso, summaries, terminal, wallboards, workflows
+from . import accesslog, boards, branding, dns, early, endpoints, glpi_oauth, guide, journal, kernel, lookroutes, makers, permissions, profiles, reports, results, settings, signin, sso, summaries, terminal, wallboards, workflows
 from .access import Access
 from .backup import Backups
 from .connections import installed
@@ -46,8 +46,8 @@ from .mailing import Mailing
 from .trail import Trail
 from .wizard import Wizard
 
-SCRIPTS = ["terminal", "app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "reporting", "mailings", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "outages", "outageview", "depend", "changelog", "tablekit", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "glpiimport", "glpirepair", "glpinets", "devicenet", "importpreview", "virt", "virtparts", "virtguests", "virtha", "virtceph", "virtsave", "virtplan", "virtset", "meraki", "merakiparts", "merakiswitch", "merakidevice", "merakiclients", "merakireview", "merakiset", "trace", "columns", "importer", "tickets", "termview", "termlink", "termpanes", "termguide", "termready", "termssh", "pdf", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "known", "techhome", "statusview", "statuspage", "status", "map", "mapdraw", "mapmany", "mapside", "maplayout"]
-STYLES = ["style", "frame", "boards", "wall", "map", "device", "status", "reports", "terminal", "virt"]
+SCRIPTS = ["terminal", "app", "api", "access", "account", "qr", "dashboard", "simple", "advanced", "results", "charts", "reports", "reporting", "mailings", "settings", "help", "icons", "print", "monitor", "changes", "watching", "incidents", "notices", "calendar", "warnings", "outages", "outageview", "depend", "changelog", "tablekit", "devices", "device", "sites", "system", "setup", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "glpiimport", "glpirepair", "glpinets", "devicenet", "importpreview", "virt", "virtparts", "virtguests", "virtha", "virtceph", "virtsave", "virtplan", "virtset", "meraki", "merakiparts", "merakiswitch", "merakidevice", "merakiclients", "merakireview", "merakiset", "merakisync", "merakiwifi", "makers", "merakialerts", "merakihome", "trace", "columns", "importer", "tickets", "termview", "termlink", "termpanes", "termguide", "termready", "termssh", "pdf", "about", "frame", "search", "branding", "widgets", "boardgrid", "boards", "boardedit", "wall", "walls", "known", "techhome", "statusview", "statuspage", "status", "map", "mapdraw", "mapmany", "mapside", "maplayout"]
+STYLES = ["style", "frame", "boards", "wall", "map", "device", "status", "reports", "terminal", "virt", "meraki"]
 VENDOR = {"xterm.mjs": "text/javascript; charset=utf-8", "xterm-fit.mjs": "text/javascript; charset=utf-8", "xterm-search.mjs": "text/javascript; charset=utf-8", "xterm-links.mjs": "text/javascript; charset=utf-8", "xterm.css": "text/css; charset=utf-8", "xterm-license.txt": "text/plain; charset=utf-8"}          # xterm.js, unchanged; only the Live Terminal loads it
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/wall": ("wall.html", "text/html; charset=utf-8"), "/status": ("status.html", "text/html; charset=utf-8"), "/icon.svg": ("icon.svg", "image/svg+xml")}
 ASSETS.update({"/%s.js" % n: (n + ".js", "text/javascript; charset=utf-8") for n in SCRIPTS})
@@ -332,7 +332,7 @@ SSO_PAGE = """<!DOCTYPE html>
 """
 SSO_DONE = (SSO_PAGE % ('<meta http-equiv="refresh" content="0; url=/">', "You are signed in", "One moment, NetMedic opens.", "/")).encode()
 ONLY_ASKS = ("/api/terminal", "/api/widgets", "/api/notices/read", "/api/brand/try", "/api/map/layout")        # sent often, and nothing changes that others see
-HERE = tuple("/api/" + x for x in ("solve", "status", "jobs", "commands", "overview", "favorites", "files", "monitor", "changes", "baselines", "warnings", "devices", "device", "addresses", "map", "services", "system", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "tickets", "about", "trail", "dependencies", "mailings", "virtual", "meraki", "trace"))       # what is about this installation itself
+HERE = tuple("/api/" + x for x in ("solve", "status", "jobs", "commands", "overview", "favorites", "files", "monitor", "changes", "baselines", "warnings", "devices", "device", "addresses", "map", "services", "system", "connections", "ports", "traps", "zabbix", "netbox", "glpi", "tickets", "about", "trail", "dependencies", "mailings", "virtual", "meraki", "trace", "makers"))       # what is about this installation itself
 
 
 class App:
@@ -354,6 +354,7 @@ class App:
         self.comparing, self.compared = threading.Lock(), (None, 0.0, None)
         self._load_runs()
         self.clean_up()
+        makers.use(data)
         self.links, self.look = installed(self.monitor, data, self.log), Look(data)
         self.links.notes = lambda device: self.look.usable() and self.look.db.one("SELECT 1 AS x FROM remark WHERE device = ?", device)
         self.links.ports.told, self.monitor.alerts.letterhead = Recorder(self.look), self.letterhead

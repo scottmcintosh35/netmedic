@@ -49,6 +49,8 @@ class Log:
             add = lambda kind, a, b: events.append((now, kind, data["serial"], data["port"], "", "", said(a), said(b)))          # noqa: B023, E731
             if old["status"] != live["status"]:
                 add("link", old["status"], live["status"])
+                if live["status"] == "connected" and old.get("ran") and live["speed"] and old["ran"] != live["speed"]:
+                    add("speed", old["ran"], live["speed"])          # it came back with another speed
             elif live["status"] == "connected":
                 if old.get("speed") != live["speed"] or old.get("duplex") != live["duplex"]:
                     add("speed", "%s %s" % (old.get("speed") or "?", old.get("duplex") or ""), "%s %s" % (live["speed"] or "?", live["duplex"]))

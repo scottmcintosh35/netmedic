@@ -103,7 +103,9 @@ class Access(Base):
         self.assertEqual(self.x.picks("nets"), [["N_2", "Branch North"], ["N_1", "Main office"]])
         self.g.hidden, self.g.admins = ["/appliance/", "/licenses/"], [{"email": "reader@example.com", "orgAccess": "full"}]
         text = " ".join(s["text"] for s in self.x.try_settings({"url": self.g.url, "key": KEY}))
-        self.assertIn("may not read the internet uplinks, the VPN connections, the licenses", text)
+        self.assertIn("may not read the internet uplinks, the VPN connections. Those", text)
+        self.assertIn("the licenses could not be read (not permitted)", text)
+        self.assertNotIn("licenses", text.partition("the licenses could not be read")[0], "they are no reason to doubt the rest")
         self.assertIn("could also change settings", text)
         self.g.orgs["200"]["api"] = {"enabled": False}
         self.assertIn("Example Branches: the API is turned off", " ".join(s["text"] for s in self.x.try_settings({"url": self.g.url, "key": KEY})))
@@ -197,7 +199,7 @@ class Reading(Base):
     def test_whole_organizations_are_asked_at_once(self):
         self.connect()
         self.read()
-        self.assertEqual([a[1] for a in self.g.asked if "/devices/Q2" in a[1]], [], "no request for a single device")
+        self.assertEqual([a[1] for a in self.g.asked if "/devices/Q2" in a[1] and not a[1].endswith("/ports/statuses/packets")], [], "no request for a single device")
         first = len(self.g.asked)
         self.read(300)
         self.assertLess(len(self.g.asked) - first, 20)

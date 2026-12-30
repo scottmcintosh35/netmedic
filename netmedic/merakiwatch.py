@@ -5,8 +5,10 @@ all other parts. When Meraki itself cannot be reached, nothing is judged: that n
 """
 import time
 
-from . import unify
+from . import merakifind, unify
 from .localtime import lasting
+from .merakiports import classify, load
+from .merakitext import plain
 from .parts import CISCO
 
 CATEGORY = {"switch": "switch", "wireless": "access_point", "appliance": "router", "camera": "camera", "cellularGateway": "router", "wirelessController": "router", "campusGateway": "router"}
@@ -92,14 +94,14 @@ class Watch:
         self.stale, targets, states = False, [], {}
         if x.set["incidents"]:
             busy = {(u["data"]["net"], t.strip().lower()) for u in db.parts("upgrade") if u["data"]["status"].lower() == "started" for t in u["data"]["types"].split(",")}
-            devs, read = db.by_ref("dev"), {r["scope"]: r["worked"] for r in db.all("SELECT scope, worked FROM job WHERE name = 'status'")}
+            devs, read = {k: p for k, p in db.by_ref("dev").items() if x.loud(p["data"]["net"])}, {r["scope"]: r["worked"] for r in db.all("SELECT scope, worked FROM job WHERE name = 'status'")}
             gap = 4 * x.every() + 600
             add = lambda kind, p, icon, *state: (targets.append(("%s:%d" % (kind, p["id"]), p["name"], kind, icon, None)), states.__setitem__("%s:%d" % (kind, p["id"]), state + (gap,)))          # noqa: B023, E731
             for ref, p in devs.items():
                 live, state = p["live"], p["live"].get("status")
                 if not state or state == "unknown" or state == "dormant" and not live.get("up") or now - (read.get(p["data"]["org"]) or 0) > gap:
                     continue
-                words = [a["name"] for a in db.parts("alert") if ref in a["data"]["serials"]] if state == "alerting" else []
+                words = [plain(a["name"])[0] for a in db.parts("alert") if ref in a["data"]["serials"]] if state == "alerting" else []
                 add("mdevice", p, CATEGORY.get(p["data"]["type"], "other"), state in ("online", "alerting"), live.get("since") or now, "Cisco Meraki has a connection to it." if state in ("online", "alerting") else "Cisco Meraki has no connection to it.", "; ".join(words[:4]) or "Cisco Meraki shows an alert for it." if state == "alerting" else "", (p["data"]["net"], p["data"]["type"].lower()) in busy)
             for p in db.parts("wan"):
                 d, u = devs.get(p["data"]["serial"]), p["live"]
@@ -163,7 +165,9 @@ def warnings(x, s, now):
 
     def say(key, severity, title, text, link, level=0, basis="read"):
         out["meraki:" + key] = {"kind": "meraki", "severity": severity, "basis": basis, "title": title[:200], "text": text[:500], "link": link, "level": level, "technical": True}
-    devs = db.by_ref("dev")
+    devs = {k: p for k, p in db.by_ref("dev").items() if x.loud(p["data"]["net"])}
+    found = {r["key"] for r in db.all("SELECT key FROM finding WHERE ended IS NULL")}
+    known = {k for k, r in db.remarks("ha", now).items() if r["value"] in ("spare", "failover")}          # somebody has said that this is as it should be
     for p in devs.values():
         q, page = p["live"], "#/meraki/devices/%d" % p["id"]
         if p["data"]["type"] != "wireless" or q.get("status") not in ("online", "alerting"):
@@ -171,11 +175,11 @@ def warnings(x, s, now):
         for a in overloaded(q, s):
             say("busy:%d" % p["id"], "attention", "%s: %s" % (p["name"], a[0]), a[1], page)
         share = failed(q)
-        if share is not None and share >= s["meraki_failed"]:
-            say("failed:%d" % p["id"], "attention", "%s: many devices cannot connect" % p["name"], "%.0f%% of the tries of the last 24 hours failed, most of them %s." % (share, worst_step(q)), page, basis="measured")
+        if share is not None and share >= s["meraki_failed"] and "wifi:" + p["ref"] not in found:
+            say("failed:%d" % p["id"], "attention", "%s: many wireless connections fail" % p["name"], "%.0f%% of the tries of the last 24 hours failed, most of them %s. The single records were not read, so it is not known whether this is one client or many." % (share, worst_step(q)), page, basis="measured")
     pairs = {}
     for p in devs.values():
-        if p["data"]["type"] == "appliance" and p["live"].get("ha"):
+        if p["data"]["type"] == "appliance" and p["live"].get("ha") and p["data"]["net"] not in known:
             pairs.setdefault(p["data"]["net"], {})[p["live"].get("role")] = p
     for pair in pairs.values():
         main, spare = pair.get("primary"), pair.get("spare")
@@ -184,9 +188,10 @@ def warnings(x, s, now):
             say("spare:%d" % spare["id"], "attention", "%s is in use, the spare appliance" % spare["name"], "%s, which is meant to carry the traffic, %s. If %s fails as well, there is no internet." % (main["name"], "has no active internet uplink" if works(main) else "is offline", spare["name"]), "#/meraki/appliances")
         elif main and spare and works(main) and not works(spare):
             say("spare:%d" % spare["id"], "attention", "%s, the spare appliance, is offline" % spare["name"], "Everything works, but if %s fails, nothing takes over." % main["name"], "#/meraki/appliances")
-    bad = {}
+    bad, told = {}, {r["key"].partition(":")[2] for r in db.all("SELECT key FROM finding WHERE ended IS NULL AND severity != 'information' AND port != ''")}          # a finding says more
+    out.update(merakifind.warnings(x, now))
     for p in db.parts("port"):
-        errors = [e for e in p["live"].get("errors") or [] if e not in ("Port disconnected", "Port disabled")]
+        errors = [e for e in p["live"].get("errors") or [] if e not in ("Port disconnected", "Port disabled") and p["ref"] not in told]
         if errors:
             bad.setdefault(p["data"]["serial"], []).append((p["data"]["port"], errors[0]))
     for serial, rows in bad.items():
@@ -249,7 +254,7 @@ def port_health(p):
         return {"status": "problem" if q.get("status") == "disconnected" else "untested", "text": "The port has no link." if q.get("status") == "disconnected" else "The port was turned off."}
     bad = q.get("errors") or q.get("warnings") or []
     kbps = q.get("kbps") or [None, None, None]
-    return {"status": "attention" if bad else "healthy", "text": "; ".join(bad) or "It works.", "speed": speed(q.get("speed")), "input": kbps[1] and kbps[1] * 1000, "output": kbps[2] and kbps[2] * 1000}
+    return {"status": "attention" if bad else "healthy", "text": "; ".join(bad) or "Healthy", "speed": speed(q.get("speed")), "input": kbps[2] and kbps[2] * 1000, "output": kbps[1] and kbps[1] * 1000, "used": load(q)["most"]}
 
 
 def speed(v):
@@ -301,7 +306,7 @@ def on_map(links, rows, nodes, found, now):
         if p["data"]["type"] in ("appliance", "cellularGateway"):
             for u in p["live"].get("uplinks") or []:
                 if u["status"] in ("active", "ready"):
-                    found.add(key_of[p["ref"]], "internet", "verified", "%s of this appliance is connected to the internet (%s), says Cisco Meraki." % (u["port"].upper(), u["status"]), u["port"].upper(), live={"status": "healthy", "text": "It works."})
+                    found.add(key_of[p["ref"]], "internet", "verified", "%s of this appliance is connected to the internet (%s), says Cisco Meraki." % (u["port"].upper(), u["status"]), u["port"].upper(), live={"status": "healthy", "text": "Healthy"})
     _clients(db, rows, found, key_of, ports, wired, live, macs, now)
 
 
@@ -313,20 +318,10 @@ def neighbours(db, now):
     return out
 
 
-def relation(c, others, port, wired):
-    """How a client is connected at a port: (certainty, words, hardware address of what is in between or None).
-    Several clients at one port share a cable: something is in between, and only LLDP or CDP can tell what it is."""
-    near = (port or {}).get("live", {}).get("near") or {}
-    if near.get("chassis") == c["mac"]:
-        return "verified", "It has introduced itself at port %s (%s)." % (c["port"], near.get("how") or "LLDP"), None
-    between = next((o for o in others if o["mac"] == near.get("chassis")), None)
-    if between:
-        return "inferred", "The switch sees it at the same port as %s, which has introduced itself there. It is probably connected behind it." % (between["name"] or between["mac"]), between["mac"]
-    if wired or (port or {}).get("live", {}).get("uplink"):
-        return "inferred", "The switch sees it at port %s, which leads to another network device. Something in between does not tell NetMedic about it." % c["port"], None
-    if others or near:
-        return "inferred", "The switch sees it at port %s, together with %s. Something may be in between." % (c["port"], "%d other%s" % (len(others), "" if len(others) == 1 else "s") if others else near.get("name") or "another device"), None
-    return "verified", "The switch sees this device, and only this one, at port %s." % c["port"], None
+def relation(c, others, port, wired, macs=None):
+    """How a client is connected at a port: (certainty, words, hardware address of what is in between or None). See merakiports.classify."""
+    r = classify(c, others, port, wired, macs)
+    return r["basis"], r["why"], r["between"]
 
 
 def _clients(db, rows, found, key_of, ports, wired, live, macs, now):

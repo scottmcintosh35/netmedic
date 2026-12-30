@@ -1,6 +1,6 @@
 # Cisco Meraki
 
-New in 1.13.0. NetMedic reads your Cisco Meraki organizations and shows switches with every port, access points, security appliances, internet uplinks, VPN connections and clients in one place. It remembers where each device was connected, and shows the known way from a device to the internet.
+New in 1.13.0, and much extended in 1.13.1. NetMedic reads your Cisco Meraki organizations and shows switches with every port, access points, security appliances, internet uplinks, VPN connections and clients in one place. It remembers where each device was connected, and shows the known way from a device to the internet.
 
 **NetMedic only reads.** It sends only questions (`GET`) to Cisco Meraki. There is no function in it that changes a setting, turns a port off, restarts a device or switches power.
 
@@ -14,6 +14,10 @@ New in 1.13.0. NetMedic reads your Cisco Meraki organizations and shows switches
 * [Who is behind a port?](#who-is-behind-a-port)
 * [Trace Connection](#trace-connection)
 * [Search](#search)
+* [Failed wireless connections](#failed-wireless-connections)
+* [Signal of wireless clients](#signal-of-wireless-clients)
+* [Findings: what is wrong and what to check](#findings-what-is-wrong-and-what-to-check)
+* [Names and manufacturers](#names-and-manufacturers)
 * [Incidents and warnings](#incidents-and-warnings)
 * [Requests and limits of the API](#requests-and-limits-of-the-api)
 * [Where it is stored](#where-it-is-stored)
@@ -54,7 +58,7 @@ The server of NetMedic needs a way to `https://api.meraki.com` (port 443). For C
 
 An administrator with **read-only access to the organization** may read everything that NetMedic asks for. With access to single networks only, Meraki refuses the questions about whole organizations, and most pages stay empty.
 
-If something is refused, everything else goes on. The Integration Health Center names what the key may not read.
+If something is refused, everything else goes on. **Cisco Meraki → Synchronization** shows for each kind of information whether the key may read it, when it was read last, and what helps if it does not work. A missing right to read licenses, for example, changes nothing else.
 
 | Information | Address of the API (v1) |
 |---|---|
@@ -66,8 +70,11 @@ If something is refused, everything else goes on. The Integration Health Center 
 | VPN, VLANs | `/organizations/{id}/appliance/vpn/statuses`, `/networks/{id}/appliance/vlans` |
 | Access points | `/organizations/{id}/wireless/ssids/statuses/byDevice`, `/wireless/clients/overview/byDevice`, `/wireless/devices/channelUtilization/byDevice`, `/wireless/devices/ethernet/statuses`, `/networks/{id}/wireless/devices/connectionStats`, `/latencyStats` |
 | Clients | `/networks/{id}/clients` |
+| Failed wireless connections | `/networks/{id}/wireless/failedConnections`, `/wireless/clients/connectionStats` |
+| Signal of wireless clients | `/networks/{id}/wireless/signalQualityHistory` |
+| Errors of switch ports | `/devices/{serial}/switch/ports/statuses/packets` |
 | Alerts, firmware, licenses | `/organizations/{id}/assurance/alerts`, `/firmware/upgrades`, `/licenses/overview` |
-| Only when somebody opens the page | `/devices/{serial}`, `/devices/{serial}/switch/ports/statuses/packets`, `/networks/{id}/events`, `/wireless/failedConnections`, `/wireless/signalQualityHistory`, `/wireless/clients/{id}/connectivityEvents` |
+| Only when somebody opens the page | `/devices/{serial}`, `/networks/{id}/events`, `/wireless/clients/{id}/connectivityEvents` |
 
 ## The pages
 
@@ -75,7 +82,10 @@ If something is refused, everything else goes on. The Integration Health Center 
 
 | Page | Shows |
 |---|---|
-| Overview | devices online and offline, clients, ports, power, internet uplinks, VPN, updates, licenses; and for each network whether a failure is in the internet or inside |
+| Overview | how everything is and why, what needs attention, devices, clients, ports, power, internet uplinks, VPN, failed wireless connections, updates and licenses. What is shown can be chosen |
+| Synchronization | how the connection is, what was read when, what the key may read, and the log of the last synchronizations |
+| Alerts | what Cisco Meraki and NetMedic have reported, what is acknowledged, suppressed, resolved or long over |
+| Failed wireless connections | who could not connect, where, at which step and why |
 | Organizations, Networks | each with its devices and clients |
 | All devices, Security appliances, Switches, Access points | lists with filters for organization, network, location and state |
 | Switch ports | every port of every switch, for example all with errors, all uplinks or one VLAN |
@@ -84,13 +94,13 @@ If something is refused, everything else goes on. The Integration Health Center 
 | Port history | where a device was connected before, and what happened at a port |
 | Performance | curves of uplinks, access points and power, up to a year |
 
-**A switch** is drawn with its ports. The color and a sign say how a port is: connected, disconnected, turned off, warning, error, not known; a lightning bolt means that it gives power, a blue corner is an uplink, and **T** a trunk. The same is in a table below it. Choose a port to see its settings, what is connected, traffic, power, neighbors and history. **Ask now** reads the counted packets, errors and drops of this port at that moment.
+**A switch** is drawn with its ports. The color and a sign say how a port is: connected, disconnected, turned off, warning, error, not known; a lightning bolt means that it gives power, a blue corner is an uplink, and **T** a trunk. The same is in a table below it. Choose a port to see its settings, what is connected, traffic, power, neighbors and history. **Retrieve statistics** reads the counted packets, errors and drops of this port at that moment. Traffic into and out of the switch is shown separately, because a cable carries both at the same time.
 
-**An access point** shows its clients, channels and how busy they are, and at which step devices fail to connect: joining, signing in, getting an address, or resolving names. Under **Signal of the clients**, choose **Ask now** to read the signal of the 20 clients that use the most.
+**An access point** shows its clients, channels and how busy they are, and at which step devices fail to connect: joining, signing in, getting an address, or resolving names. **View affected clients** opens the failed connections of this access point only.
 
 **A pair of appliances** shows which one is meant to work, which one is the spare, and which one carries the traffic. Meraki does not say the last one directly: NetMedic concludes it from the uplinks and the VPN, and says so.
 
-All lists can be searched, sorted and saved as a CSV file, and columns can be chosen. There are also a dashboard *Cisco Meraki* with six widgets for your own dashboards and wallboards, and four reports: devices and firmware, switch ports, internet uplinks and VPN, wireless network.
+All lists can be searched, sorted and saved as a CSV file, and columns can be chosen. There are also a dashboard *Cisco Meraki* with six widgets for your own dashboards and wallboards, and six reports: devices and firmware, switch ports, internet uplinks and VPN, wireless network, alerts, and failed wireless connections.
 
 ## Meraki devices and your list of devices
 
@@ -130,6 +140,47 @@ It also works without Cisco Meraki, with what SNMP, NetBox, Proxmox and your own
 * `Floor 2 port 12` finds a port, `vlan 20` a VLAN, `ext. 2235` everything with this number in its name.
 * Below a hit are the next steps, as far as your account may use them: open it, GLPI, Cisco Meraki, Trace connection, Ping, Diagnostics, Monitoring, Terminal, Create ticket.
 
+## Failed wireless connections
+
+The page is below **Access points**, on the overview and behind the button **View affected clients** of an access point. It says first whether **one client causes most of the failures**, for example: *One client accounts for approximately 99% of wireless connection failures on this access point. Check the client's saved wireless credentials before troubleshooting the access point.*
+
+![One client causes nearly all failures of an access point](meraki-failures.jpg)
+
+* **Filters**: organization, network, access point, wireless network, client, hardware address, manufacturer, step, reason, time, and a smallest number of failures. The address of the page keeps them, so you can go back or send it to somebody.
+* **Groups**: by client, access point, wireless network or reason, or each failure on its own. Every number leads to what is behind it.
+* **How shares are counted**: only among records of the same time, the same access point and the same meaning of "failed". Successful attempts come from another statistic of Meraki. If the two do not agree, the page says so.
+
+**A client that fails** has a page of its own, also if nobody knows it: *No matching inventory record. This device may have attempted to connect without completing authentication.* It shows when, where and why it fails, the manufacturer, assets of GLPI that it may be, and what to check. There you can give it a name, write a note, make a ticket, or save everything as a text file.
+
+A device that tries again and again with an old password looks the same as one that guesses passwords. NetMedic does not call it an attack, and never blocks anything.
+
+## Signal of wireless clients
+
+On the page of an access point or client, **Retrieve statistics** reads the signal now. NetMedic also reads it by itself, a few clients at a time. If there is no value, you see why, and it is **never counted as a weak signal**:
+
+| | |
+|---|---|
+| Waiting for data | the client is new here |
+| No recent measurement | the last value is older than two hours; it is shown with its time |
+| Unsupported by this model | Meraki has no value for any client of this access point |
+| Insufficient permissions | the key may not read it |
+| API temporarily unavailable | Meraki did not answer this time |
+| Measurement unavailable | Meraki answered without a value for this client only |
+
+## Findings: what is wrong and what to check
+
+After each synchronization NetMedic compares what it has read. A finding says what was recognized, why it matters, the measurements, possible causes, what to check, since when, whether it gets better or worse, and **how certain it is**: confirmed, probable or possible. Examples: a port that fell back to a lower speed, a link that is almost full in one direction, errors on a cable, a link that goes up and down, both ends of a cable saying different speeds, one client that fails again and again.
+
+Findings are on the pages of the Meraki device, port or client, on the page and in the history of a device of your list, after a guided test, in the preview of Network Repair, as evidence at outages, in tickets and in reports. Those that matter are early warnings.
+
+## Names and manufacturers
+
+The name of a client is the best one that is known, in this order: entered in NetMedic, GLPI, the description at Meraki, the name that the device gives itself, manufacturer and end of the hardware address, the hardware address. The page says where it comes from; the number at Meraki is in the Advanced mode.
+
+**The manufacturer of a network card** comes from the public lists of the IEEE, which are part of NetMedic. No hardware address is sent anywhere. *Randomized address* means that a phone or computer has made it up; *Unknown manufacturer* that it is not in the lists. **Settings → Server → Manufacturers of network cards** shows how old the lists are. An administrator can download newer ones there, or choose files on a server without internet access.
+
+**Assets of GLPI** are joined only if the hardware address is the same, or somebody has said so. Everything else is a *possible match* with what speaks for and against it. The same manufacturer, location or address is never enough. NetMedic writes nothing into GLPI.
+
 ## Incidents and warnings
 
 Meraki devices, internet uplinks and VPN connections get incidents, messages and dependencies like everything else. If a switch fails, the devices behind it do not get an incident each. **Watch devices, internet uplinks and VPNs** in the settings of the connection turns this off.
@@ -141,7 +192,7 @@ Early warnings tell of ports with errors, busy access points and channels, devic
 
 ## Requests and limits of the API
 
-Meraki allows 10 requests a second for each organization, for all programs together. NetMedic uses at most 4; that can be changed. It asks for whole organizations wherever that is possible, reads long lists page by page, and asks for what changes rarely only every hour or every six hours. When Meraki asks it to wait, NetMedic waits exactly as long. After failures the pauses get longer. Two synchronizations never run at the same time.
+Meraki allows 10 requests a second for each organization, for all programs together. NetMedic uses at most 4; that can be changed. It asks for whole organizations wherever that is possible, reads long lists page by page, and asks for what changes rarely only every hour or every six hours. When Meraki asks it to wait, NetMedic waits exactly as long. Errors of ports, failed connections and signals need a request for each switch, network or client. They are read less often and in small portions, and what has a problem comes first. How often is set at **Settings → Connections → Cisco Meraki**; 0 turns one of them off. After failures the pauses get longer. Two synchronizations never run at the same time.
 
 **Settings → Connections → Integration Health Center** shows how many requests were made in the last 24 hours, how often NetMedic had to wait, and for each kind of information when it was last read and whether that worked.
 
@@ -151,7 +202,8 @@ Meraki allows 10 requests a second for each organization, for all programs toget
 |---|---|
 | `meraki.json` | the settings; the key is encrypted |
 | `terminal.key` | the key for the stored secrets, the same as for the Live Terminal |
-| `meraki.db` | what was read, the history of ports, measured values and events |
+| `meraki.db` | what was read, the history of ports, measured values, events, failed connections (90 days), findings, and what people have decided or written about alerts and clients |
+| `makers.gz` | newer lists of manufacturers, only if an administrator has loaded them |
 
 The key is never shown again, and is not in answers to the browser, logs, reports or files that you save. A [backup of NetMedic](administrator-guide.md#backup-and-restore) without a password contains neither the key nor the names of people who are signed in at devices. After a restore on another server, enter the key again. With a password, both are in the encrypted file.
 
@@ -160,10 +212,13 @@ Names of people from Meraki are only shown to accounts that may see who uses a d
 ## Limits
 
 * **It was tested with a simulated Meraki, not with a real one.** Addresses, fields and limits were taken from the description of the API that Cisco publishes (version 1.77.0). Start with one network.
-* Most values of Meraki are up to five minutes old, and clients can be older. **Ask now** and the live parts of the pages are newer.
+* Most values of Meraki are up to five minutes old, and clients can be older. **Retrieve statistics** and the live parts of the pages are newer.
 * The API does not tell how much power a switch could deliver. NetMedic shows the average power that it calculates from the energy, and how many ports give power, but no percentage.
-* Dropped packets and CRC counts are only told for one switch at a time. They are read when somebody opens a port; warnings about CRC errors come from Meraki for all switches.
-* The signal of wireless clients is only told for one client at a time, so it is read when somebody asks, for 20 clients at most.
+* Dropped packets and CRC counts are only told for one switch at a time. NetMedic reads at most 12 switches in each round, those with a problem first.
+* The speeds that the other side of a cable offers, the result of a cable test and discarded packets are not told. NetMedic never starts a cable test, because it interrupts the port.
+* The signal of wireless clients is only told for one client at a time. Some models and versions of the firmware give no values at all, although Meraki answers; NetMedic then says so. Whether that is so for your access points only shows with the real devices.
+* Failed connections are told for the last 180 days at most, and for seven days in one answer. The first time, NetMedic reads one week. The reason is the one that the access point gives; the device itself is not asked.
+* There is no history of failovers. NetMedic writes down those that it sees.
 * Which appliance of a pair carries the traffic is concluded, not told.
 * The history begins when NetMedic is connected. A device that was moved twice between two readings is seen only at the last place.
 * Two devices at one port are only put in an order if LLDP or CDP shows it.
@@ -182,4 +237,6 @@ Names of people from Meraki are only shown to accounts that may see who uses a d
 | it cannot be reached | May the server reach `api.meraki.com` on port 443? Is there a proxy or a firewall in between? |
 | something about the certificate | If a firewall of your company looks into encrypted connections, paste its authority into the settings. |
 | Meraki asks to wait | Another program uses the same limit. Lower **Requests per second at most**, or read less often. |
+| failed connections or signals are missing | Look at **Cisco Meraki → Synchronization**: it says whether the key may read them. Is their time in the settings 0? |
+| newer lists of manufacturers cannot be downloaded | May the server reach `standards-oui.ieee.org` on port 443? Otherwise choose the files. |
 | there are no clients | Is **Read the clients every** set to 0? Is client tracking turned on in the Meraki network? |

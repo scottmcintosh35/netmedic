@@ -1,5 +1,5 @@
 // What the pages about Cisco Meraki have in common.
-import {api, bits, empty, errorLine, h, linkButton, statusIcon, when} from "/api.js";
+import {api, bits, can, empty, errorLine, h, linkButton, linked, queryText, redraw, statusIcon, table, when} from "/api.js";
 import {bytes, curves, listPage, livePage, mark, none, nothingYet, panel} from "/virtparts.js";
 
 export const AREA = "meraki";
@@ -27,7 +27,7 @@ export function direct(id) {
   place.append(b); return place;
 }
 /** Asks Meraki for something when somebody wants to see it. make(d) gives the elements. */
-export function onDemand(title, text, path, make, label = "Ask now") {
+export function onDemand(title, text, path, make, label = "Retrieve statistics") {
   const box = h("div", {class: "stack"}), error = errorLine(), b = h("button", {type: "button", onclick: async () => {
     b.disabled = true; error.textContent = ""; b.textContent = "Asking…";
     try { box.replaceChildren(...[make(await api(path))].flat(3).filter(Boolean)); } catch (e) { error.textContent = e.message; }
@@ -36,6 +36,31 @@ export function onDemand(title, text, path, make, label = "Ask now") {
   return panel(title, text, h("div", {class: "row"}, b), error, box);
 }
 export const eventList = (events, most = 10) => events.length ? h("ul", {class: "plainlist"}, events.slice(0, most).map(e => h("li", {class: "row nowrap start"}, statusIcon(e.severity === "information" ? "healthy" : e.severity, 18), h("span", null, h("b", null, e.what + ": "), e.link ? h("a", {href: e.link}, e.name) : e.name, ". ", e.text, h("span", {class: "dim small"}, h("br"), when(e.time)))))) : h("p", {class: "dim"}, "Nothing has happened since NetMedic began to watch.");
-export const alertList = alerts => alerts.length ? h("ul", {class: "plainlist"}, alerts.map(a => h("li", {class: "row nowrap start"}, statusIcon(a.severity === "information" ? "untested" : a.severity, 18), h("span", null, h("b", null, a.name), a.text && a.text !== a.name ? ". " + a.text : "", h("span", {class: "dim small"}, h("br"), a.start ? "Since " + when(a.start) + " · " : "", a.net, a.devices.map(d => [" · ", h("a", {href: "#/meraki/devices/" + d.id + (d.port ? "?port=" + encodeURIComponent(d.port) : "")}, d.name + (d.port ? ", port " + d.port : ""))])))))) : h("p", {class: "dim"}, "Cisco Meraki reports no problem.");
+/** Ways to the documentation of Cisco. The server lets only its own addresses through. */
+export const docs = links => (links || []).map(k => h("a", {class: "small", href: k.url, target: "_blank", rel: "noopener noreferrer", title: k.text || null}, "View Meraki documentation"));
+export const alertList = alerts => alerts.length ? h("ul", {class: "plainlist"}, alerts.map(a => h("li", {class: "row nowrap start"}, statusIcon(a.severity === "information" ? "untested" : a.severity, 18), h("span", null, h("b", null, a.source ? h("a", {href: "#/meraki/alerts/" + a.id}, a.name) : a.name), a.text && ". " + a.text, " ", docs(a.links), h("span", {class: "dim small"}, h("br"), a.start ? "Since " + when(a.start) + " · " : "", a.net, a.devices.map(d => [" · ", h("a", {href: "#/meraki/devices/" + d.id + (d.port ? "?port=" + encodeURIComponent(d.port) : "")}, d.name + (d.port ? ", port " + d.port : ""))])))))) : h("p", {class: "dim"}, "Cisco Meraki reports no problem.");
+const SURE = {confirmed: "healthy", probable: "", possible: ""};
+/** What NetMedic has recognized: what it is, why it matters, what it rests on, and what to check. */
+export const findings = (rows, title = "What NetMedic found") => rows.length ? panel(title, "", h("div", {class: "stack"}, rows.map(f => h("article", {class: "finding " + f.severity},
+  h("div", {class: "row spread start"}, h("h3", {class: "row nowrap start"}, statusIcon(f.severity === "information" ? "untested" : f.severity, 20), h("span", null, f.title)), h("span", {class: "row"}, h("span", {class: "badge " + SURE[f.sure], title: "How certain it is"}, f.sure_text), f.trend && h("span", {class: "badge" + (f.trend === "Getting worse" ? " attention" : "")}, f.trend))),
+  h("p", null, f.text), f.why && h("p", {class: "dim"}, f.why),
+  f.checks.length > 0 && [h("h4", null, "What to check"), h("ol", {class: "plainsteps"}, f.checks.map(t => h("li", null, t)))],
+  h("details", null, h("summary", null, "Measurements and possible causes"), f.measured.length > 0 && h("dl", {class: "facts"}, f.measured.map(([k, v]) => h("div", null, h("dt", null, k), h("dd", null, String(v))))), f.causes.length > 0 && [h("h4", null, "Possible causes"), h("ul", null, f.causes.map(t => h("li", null, t)))], f.affected.length > 0 && h("p", null, h("b", null, "Affected: "), f.affected.join(", ")), h("p", {class: "dim small"}, "NetMedic only reads. It never changes anything in Cisco Meraki.")),
+  h("p", {class: "dim small"}, `First detected ${when(f.begun)}, last detected ${when(f.last)}`))))) : null;
+/** Both ends of the cable of an access point, side by side. */
+export function speedPair(d) {
+  if (!d) return null;
+  const bad = d.status === "attention", sure = {confirmed: "Confirmed", probable: "Probable", possible: "Possible"}[d.sure];
+  return h("div", {class: "stack tight"}, h("h3", null, "Speed at both ends"), h("p", {class: "row nowrap start"}, statusIcon(d.status, 20), h("span", null, d.text)),
+    table(["Reported by", "Speed", "Duplex", "Read", "Source"], [[h("span", null, "Switch: ", portLink(d.switch.id, d.switch.port, `${d.switch.name}, port ${d.switch.port}`)), d.switch.text, d.switch.duplex || "–", d.switch.time ? when(d.switch.time) : "–", d.switch.source], ...d.ap.map(a => [h("span", null, "Access point: ", h("a", {href: "#/meraki/devices/" + d.ap_id}, d.ap_name), `, ${a.name}`), a.text, a.duplex || "–", a.time ? when(a.time) : "–", a.source])], {label: "Speed at both ends"}),
+    h("p", {class: "dim small"}, `That they are connected: ${sure ? sure.toLowerCase() : "not known"}. ${d.reason}`), bad && d.notes.map(t => h("p", {class: "dim small"}, t)));
+}
 export const usage = r => none(r.usage) ? "–" : h("span", {title: `Received ${bytes((r.recv || 0) * 1000)}, sent ${bytes((r.sent || 0) * 1000)}`}, bytes(r.usage * 1000));
 export const missing = () => empty("search", "This page does not exist", "", linkButton("To the overview", null, "#/meraki"));
+/** What NetMedic has recognized about a device or address, for pages outside of this area: a section that fills itself, or null. q: {device} or {address} */
+export function aboutHere(q) {
+  if (!linked("meraki") || !can("technical details") || !can("devices")) return null;
+  const box = h("div", {hidden: true});
+  api("/api/meraki/about" + queryText(q)).then(d => { if (d.rows && d.rows.length) { box.hidden = false; redraw(box, findings(d.rows, "What Cisco Meraki shows")); } }).catch(() => {});          // the page is complete without it
+  return box;
+}
