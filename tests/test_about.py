@@ -216,7 +216,7 @@ class Backups(Everything):
         self.assertEqual(len(p["warnings"]), 4, p)
         self.assertEqual([c for c in p["changes"] if c.startswith(("Zabbix", "NetBox", "Zoho"))], ["Zabbix: changed", "NetBox: changed", "Zoho Desk: changed"])
         b.restore(plain, ["connections"], None, "Ada")
-        self.assertEqual({k: x.on for k, x in self.links.services.items()}, {"zabbix": False, "netbox": False, "glpi": False, "desk": False, "meraki": False}, "nothing is on without its token")
+        self.assertEqual({k: x.on for k, x in self.links.services.items()}, {"zabbix": False, "netbox": False, "glpi": False, "desk": False, "meraki": False, "wazuh": False}, "nothing is on without its token")
         self.assertEqual((self.links.services["zabbix"].set["url"], self.links.services["netbox"].set["write"]), (self.zab.url, False))
         b.restore(sealed, ["connections"], self.PASSWORD, "Ada")
         self.assertEqual(self.now_(), before)

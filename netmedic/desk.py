@@ -794,7 +794,7 @@ class Desk(Service):
         """One ticket for the pages."""
         data, abouts = _json(t["data"]), []
         for kind, ref in data.get("main", [])[:30]:
-            link = {"case": "#/incidents/%s", "device": "#/devices/%s", "zabbix": "#/zabbix/%s", "warning": "#/warnings", "run": "#/job/%s", "port": ""}[kind]
+            link = {"wazuh": "#/wazuh?problem=%s", "case": "#/incidents/%s", "device": "#/devices/%s", "zabbix": "#/zabbix/%s", "warning": "#/warnings", "run": "#/job/%s", "port": ""}[kind]
             if kind == "port":
                 r = self.links.db.one("SELECT device FROM nic WHERE id = ?", ref)
                 link = "#/devices/%d/ports" % r["device"] if r else ""

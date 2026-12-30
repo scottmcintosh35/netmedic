@@ -4,6 +4,7 @@ import {preferences} from "/frame.js";
 import {icon} from "/icons.js";
 
 const PARTS = {
+  wazuh: ["Wazuh", "shield", "Group repeated alerts by agent and problem, with optional agent and vulnerability snapshots."],
   zabbix: ["Zabbix", "gauge", "Show its problems here, take over its hosts, and send the measurements of NetMedic to it."],
   netbox: ["NetBox", "archive", "Take over devices from your inventory, and see where it differs from what is really there."],
   glpi: ["GLPI", "folder", "Compare your devices with the assets of your company, and take over who uses them, their model and their serial number."],

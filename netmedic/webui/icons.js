@@ -1,5 +1,6 @@
 // Every icon is drawn here, on a 24 x 24 grid, so that the page needs no icon font and no internet.
 const PATHS = {
+  shield: ["M12 2 21 6v5q0 7-9 11Q3 18 3 11V6z", "m8 12 3 3 5-6"],
   // status: the shapes differ as well as the colors
   healthy: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M8 12.5l2.7 2.7L16 9.6"],
   attention: ["M12 3.8 2.8 19.7h18.4z", "M12 10v4.6", "M12 17.2v.1"],

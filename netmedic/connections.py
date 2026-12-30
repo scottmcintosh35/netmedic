@@ -54,6 +54,8 @@ CREATE INDEX trap_last ON trap (last);
 # Came with the connection to GLPI. The number of the schema stays, so that version 1.7 can still open the file; it does not look at these tables.
 PEOPLE = ("user", "text")                              # what GLPI says about a device and may name a person
 MORE = """
+CREATE TABLE IF NOT EXISTS wazuh_issue (id INTEGER PRIMARY KEY AUTOINCREMENT, signature TEXT UNIQUE, last REAL, level INTEGER, payload TEXT, quiet INTEGER, ack TEXT, muted REAL, current INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS wazuh_extra (kind TEXT PRIMARY KEY, payload TEXT);
 CREATE TABLE IF NOT EXISTS sync_round (id INTEGER PRIMARY KEY, service TEXT NOT NULL, time REAL NOT NULL, seconds REAL NOT NULL, got INTEGER, changed INTEGER, problem TEXT, error TEXT);
 CREATE INDEX IF NOT EXISTS sync_round_service ON sync_round (service, id);
 CREATE TABLE IF NOT EXISTS certificate (service TEXT PRIMARY KEY, url TEXT NOT NULL, time REAL NOT NULL, end REAL, issuer TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '');
@@ -564,7 +566,7 @@ class Connections:
         """Put the settings of a backup in the place of those of now. Devices that do not exist any more are left out."""
         ours = {x.name for x in self.virtual.all()} if self.virtual else set()
         for x in self.all():
-            if x.name == "meraki" and x.name not in content["services"]:
+            if x.name in ("meraki", "wazuh") and x.name not in content["services"]:
                 continue                                   # a backup from before 1.13.0 does not know it: it stays as it is
             if x.name not in ours and (x.name in content["services"] or os.path.exists(x.path)):
                 x.restore(content["services"].get(x.name))
@@ -726,9 +728,10 @@ def installed(monitor, data, log=None):
     from .ports import Ports
     from .traps import Traps
     from .virtual import Virtuals
+    from .wazuh import Wazuh
     from .zabbix import Zabbix
     links = Connections(monitor, data, log)
-    links.services = {x.name: x for x in (Zabbix(links), NetBox(links), Glpi(links), Desk(links), Meraki(links))}
+    links.services = {x.name: x for x in (Zabbix(links), NetBox(links), Glpi(links), Desk(links), Meraki(links), Wazuh(links))}
     links.ports = Ports(links)
     links.traps = Traps(links, links.ports)
     links.parts += [links.ports, links.traps]
