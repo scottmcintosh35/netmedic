@@ -7,7 +7,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from meraki_case import Case  # noqa: E402
-from netmedic import makers, merakifail, merakifind, merakiradio, tickettext  # noqa: E402
+from netmedic import early, makers, merakifail, merakifind, merakiradio, tickettext  # noqa: E402
 from netmedic.core import UserError  # noqa: E402
 from netmedic.merakiread import moment, tried  # noqa: E402
 from sim_meraki import AP1, AP2, LAPTOP, PC, PRINTER  # noqa: E402
@@ -92,6 +92,22 @@ class Failing(Case):
         self.x.watch.warn(self.clock)
         w = [x for x in self.m.store.all("SELECT * FROM warning WHERE ended IS NULL AND key LIKE 'meraki:%'")]
         self.assertEqual(len(w), 1, [x["title"] for x in w])
+
+    def test_measured_and_unrecognized_warnings(self):
+        self.flood()
+        self.go()
+        self.x.watch.warn(self.clock)
+        warning = self.m.store.one("SELECT id, basis FROM warning WHERE key LIKE 'meraki:find:%'")
+        self.assertEqual(warning["basis"], "measured")
+
+        def visible(technical):
+            return [row for row in early.view(self.m, technical, self.clock)["warnings"] if row["id"] == warning["id"]]
+
+        self.assertEqual(visible(True)[0]["basis_text"], "Inferred from measurements")
+        self.assertFalse(visible(False))
+        self.m.store.write(("UPDATE warning SET basis = ?, ended = ? WHERE id = ?", ("future", self.clock, warning["id"])))
+        self.assertEqual(visible(True)[0]["basis_text"], "Source unknown")
+        self.assertFalse(visible(False))
 
     def test_a_share_needs_the_same_records(self):
         self.flood()
