@@ -1,4 +1,5 @@
 """Widgets about Cisco Meraki. They read what the pages under "Cisco Meraki" read, and ask Meraki nothing themselves."""
+from . import merakisync
 from .merakiview import View
 from .widgets import RANK, off, widget, worst
 
@@ -23,7 +24,7 @@ def view(r, o):
 
 def aged(d):
     s = d.x.state()
-    return {"asof": s["worked"], "trouble": "Cisco Meraki cannot be read." if s["error"] else ""}
+    return {"asof": s["worked"], "trouble": "%s. What you see is older." % s["text"] if merakisync.standing(d.x, d.now)["broken"] else ""}
 
 
 @widget("mstate", "Meraki devices", SECTION, "How many appliances, switches and access points are online, and which are not.", need=DETAILS, size=(4, 4), options=[ONE], icon="wifi")
@@ -52,7 +53,7 @@ def uplinks(r, f, o):
     out = [{"status": u["status"], "title": "%s, %s" % (u["name"], u["port"].upper()), "text": said(u), "note": u["net"], "link": "#/meraki/devices/%d" % u["id"] if "id" in u else "#/meraki/uplinks"} for u in rows]
     out += [{"status": p["status"], "title": "Spare appliance of %s" % p["net"], "text": p["state"], "note": "In use: %s" % p["on"] if p["on"] else "", "link": "#/meraki/appliances"} for p in pairs]
     up = sum(u["raw"] in ("active", "ready") for u in rows)
-    return dict({"shape": "list", "status": worst([x["status"] for x in out]) if out else "untested", "figures": [{"label": "Uplinks that work", "value": "%d of %d" % (up, len(rows)), "status": "healthy" if up == len(rows) else "problem"}] if rows else [], "rows": sorted(out, key=lambda x: (RANK.get(x["status"], 2), x["title"].lower()))[:20], "total": len(out), "empty": "No uplink is known yet.", "link": "#/meraki/uplinks"}, **aged(d))
+    return dict({"shape": "list", "status": worst([x["status"] for x in out]) if out else "untested", "figures": [{"label": "Working uplinks", "value": "%d of %d" % (up, len(rows)), "status": "healthy" if up == len(rows) else "problem"}] if rows else [], "rows": sorted(out, key=lambda x: (RANK.get(x["status"], 2), x["title"].lower()))[:20], "total": len(out), "empty": "No uplink is known yet.", "link": "#/meraki/uplinks"}, **aged(d))
 
 
 @widget("mvpn", "VPN connections (Meraki)", SECTION, "Which locations are reachable through the VPN.", need=DETAILS, size=(4, 3), options=[ONE], icon="vpn")

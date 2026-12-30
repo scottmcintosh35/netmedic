@@ -5,7 +5,7 @@ details that Meraki keeps itself (traffic of a port, packets, events, signals) a
 """
 import re
 
-from . import inventory, merakiwatch, unify, virtview
+from . import inventory, makers, merakialerts, merakifail, merakifind, merakiha, merakihealth, merakiports, merakiradio, merakiwatch, merakiwho, unify, virtview
 from .core import UserError
 from .merakilog import WORDS
 from .merakiread import moment, ref_of, speed
@@ -55,7 +55,20 @@ class View:
 
     def own(self):
         """{hardware address: device of NetMedic}"""
-        return self.once("own", lambda: {d["mac"]: d for d in self.app.monitor.store.all("SELECT id, name, mac, category, location, department FROM device WHERE state = 'known' AND mac IS NOT NULL")} if self.app.monitor.store else {})
+        return self.once("own", lambda: {d["mac"]: d for d in self.app.monitor.store.all("SELECT id, name, mac, category, location, department, source FROM device WHERE state = 'known' AND mac IS NOT NULL")} if self.app.monitor.store else {})
+
+    def own_rows(self):
+        return self.app.monitor.store.all("SELECT id, name, mac, category, location, department, source FROM device WHERE state = 'known'") if self.app.monitor.store else []
+
+    def who_is(self):
+        return self.once("who is", lambda: merakiwho.Who(self))
+
+    def called(self, mac, said=""):
+        """The best name of a client in a few places where only the name counts."""
+        return self.who_is().name(mac, said)["name"]
+
+    def fails(self):
+        return self.once("fails", lambda: merakifail.Failures(self))
 
     def employees(self):
         """{device: who uses it}, only for those who may see it."""
@@ -85,7 +98,7 @@ class View:
         read, old = self.stale(d["org"], "status")
         status, words = merakiwatch.WORDS.get(q.get("status"), ("untested", "Not known"))
         out = dict(self.base(d["net"]), id=p["id"], serial=p["ref"], name=p["name"], type=d["type"], model=d["model"], mac=d["mac"], ip=d["ip"], public=d.get("public", ""), firmware=d["firmware"], address=d["address"], tags=d["tags"], status="untested" if old and status == "healthy" else status, state=words, raw=q.get("status"),
-                   since=q.get("since"), up=q.get("up"), read=read, stale=old, device=self.linked().get(p["id"]))
+                   addresses=(ways := self.addresses(p)), all_ip=[w["ip"] for w in ways], since=q.get("since"), up=q.get("up"), read=read, stale=old, device=self.linked().get(p["id"]))
         if d["type"] == "switch":
             ports = self.by_switch().get(p["ref"], [])
             looks = [look(x) for x in ports]
@@ -111,15 +124,28 @@ class View:
         return self.once("by switch", make)
 
     def active(self, p):
-        """Does this appliance of a pair carry the traffic now? The API does not say it; it follows from which one answers for the VPN, or has an active uplink. None: nobody can tell."""
+        """Does this appliance of a pair carry the traffic now? See merakiha: it is inferred. None: nobody can tell."""
         pair = [d for d in self.parts("dev") if d["data"]["type"] == "appliance" and d["data"]["net"] == p["data"]["net"]]
-        if len(pair) < 2:
-            return None
-        vpn = self.refs("vpn").get(p["data"]["net"])
-        if vpn and vpn["live"].get("serial") in {d["ref"] for d in pair}:
-            return vpn["live"]["serial"] == p["ref"]
-        works = [d for d in pair if merakiwatch.carries(d) and d["live"].get("status") in ("online", "alerting")]
-        return works[0]["id"] == p["id"] if len(works) == 1 else None
+        on = merakiha.evidence(pair, self.refs("vpn").get(p["data"]["net"]))[1] if len(pair) > 1 else None
+        return None if on is None else on == p["ref"]
+
+    def addresses(self, p):
+        net = self.refs("net").get(p["data"]["net"], {"data": {}})["data"]
+        if p["data"]["type"] != "appliance":
+            return merakiha.addresses(p["data"], p["live"])
+        lan = [{"ip": v["data"]["ip"], "about": "VLAN %s, %s" % (v["data"]["vlan"], v["name"])} for v in self.once("vlans of", self._vlans_of).get(p["data"]["net"], []) if v["data"].get("ip")]
+        one = net.get("lan") or {}
+        return merakiha.addresses(p["data"], p["live"], lan or ([{"ip": one["ip"], "about": one.get("subnet", "")}] if one.get("ip") else []), net.get("spare"))
+
+    def _vlans_of(self):
+        out = {}
+        for v in self.parts("vlan"):
+            out.setdefault(v["data"]["net"], []).append(v)
+        return out
+
+    def words_of(self, ref, kind):
+        """What was written when something was decided last."""
+        return next((w["text"] for w in self.db.words(ref, kind) if w["text"]), "")
 
     def port(self, p, clients=None):
         d, q, k = p["data"], p["live"], look(p)
@@ -127,7 +153,7 @@ class View:
         dev = self.refs("dev").get(serial)
         there = (self.seats() if clients is None else clients).get((serial, d["port"]), [])
         return dict(self.base(dev["data"]["net"]) if dev else {}, id=p["id"], switch=dev and dev["name"], switchid=dev and dev["id"], port=d["port"], name=d.get("label") or "", tags=d.get("tags") or [], look=k, state=LOOKS[k], status=q.get("status"), on=d.get("enabled", q.get("on")), type=d.get("type") or "", vlan=d.get("vlan"), voice=d.get("voice"), allowed=d.get("allowed") or "",
-                    uplink=bool(q.get("uplink")), trunk=d.get("type") == "trunk", speed=q.get("speed") or "", mbit=(speed(q.get("speed")) or 0) / 1e6 or None, duplex=q.get("duplex") or "", poe=d.get("poe"), power=q.get("power"), watts=q.get("watts"), kbps=q.get("kbps"), traffic=(q.get("kbps") or [None])[0], errors=[e for e in q.get("errors") or [] if e not in PLAIN], warnings=q.get("warnings") or [],
+                    uplink=bool(q.get("uplink")), trunk=d.get("type") == "trunk", speed=q.get("speed") or "", mbit=(speed(q.get("speed")) or 0) / 1e6 or None, duplex=q.get("duplex") or "", poe=d.get("poe"), power=q.get("power"), watts=q.get("watts"), kbps=q.get("kbps"), traffic=max((v for v in (q.get("kbps") or [None])[1:] if v is not None), default=None), used=merakiports.load(q), errors=[e for e in q.get("errors") or [] if e not in PLAIN], warnings=q.get("warnings") or [],
                     near=q.get("near") and {n: q["near"].get(n) for n in ("name", "port", "ip", "about", "how")}, since=q.get("since"), clients=[self.who(c) for c in there[:6]], count=len(there))
 
     def seats(self):
@@ -135,12 +161,14 @@ class View:
 
     def who(self, c):
         """A client in a few words."""
-        d = self.own().get(c["mac"])
-        return {"mac": c["mac"], "name": d["name"] if d else c["name"] or c["mac"], "ip": c["ip"], "device": d and d["id"], "category": d and d["category"], "vlan": c["vlan"], "net": c.get("net")}
+        d = self.who_is().device(c["mac"])
+        return {"mac": c["mac"], "name": self.called(c["mac"], c["name"]), "ip": c["ip"], "device": d and d["id"], "category": d and d["category"], "vlan": c["vlan"], "net": c.get("net")}
 
     def client(self, c):
-        d, dev = self.own().get(c["mac"]), self.refs("dev").get(c["serial"])
-        return dict(self.base(c["net"]), mac=c["mac"], name=c["name"] or c["mac"], ip=c["ip"], vlan=c["vlan"], ssid=c["ssid"], wired=bool(c["wired"]), online=bool(c["online"]), status="healthy" if c["online"] else "untested", state="Connected" if c["online"] else "Not connected now", first=c["first"], last=c["last"], maker=c["maker"], os=c["os"],
+        d, dev = self.who_is().device(c["mac"]), self.refs("dev").get(c["serial"])
+        near = (self.refs("port").get("%s/%s" % (c["serial"], c["port"]), {"live": {}})["live"].get("near") or {}) if c["wired"] else {}
+        n = self.who_is().name(c["mac"], c["name"], c["ref"], near.get("name", "") if near.get("chassis") == c["mac"] else "")
+        return dict(self.base(c["net"]), mac=c["mac"], name=n["name"], name_from=n["from_text"], raw=n["raw"], random=makers.find(c["mac"])["state"] == "random", ip=c["ip"], vlan=c["vlan"], ssid=c["ssid"], wired=bool(c["wired"]), online=bool(c["online"]), status="healthy" if c["online"] else "untested", state="Connected" if c["online"] else "Not connected now", first=c["first"], last=c["last"], maker=self.made(c), os=c["os"],
                     sent=c["sent"], recv=c["recv"], usage=(c["sent"] or 0) + (c["recv"] or 0) if c["sent"] is not None or c["recv"] is not None else None, at=dev and dev["name"], atid=dev and dev["id"], port=c["port"], device=d and d["id"], device_name=d and d["name"], user=(c["user"] or self.employees().get(d["id"] if d else 0, "")) if self.people else "")
 
     # --- lists
@@ -165,7 +193,7 @@ class View:
 
     def devices(self, f, kind=None):
         wanted = [p for p in self.parts("dev") if kind in (None, p["data"]["type"])]
-        return [r for r in map(self.device, wanted) if self.fits(r, f, "name", "serial", "model", "mac", "ip", "public", "firmware", "address", "tags", "net")]
+        return [r for r in map(self.device, wanted) if self.fits(r, f, "name", "serial", "model", "mac", "ip", "public", "firmware", "address", "tags", "net", "all_ip")]
 
     def ports(self, f):
         """Ports of all switches. Rows are made only for the page that is shown; what decides about it is looked at before."""
@@ -183,91 +211,64 @@ class View:
                 continue
             there = seats.get((d["serial"], d["port"]), [])
             r = dict(self.base(dev["data"]["net"]), part=p, name=dev["name"], order=(dev["name"].lower(), port_order(d["port"])), text=" ".join([dev["name"], "port " + d["port"], d.get("label") or "", " ".join(d.get("tags") or []), (q.get("near") or {}).get("name") or ""] + ["%s %s %s" % (c["name"], c["mac"], c["ip"]) for c in there]),
-                     status={"fault": "problem", "warning": "attention", "connected": "healthy"}.get(k, "untested"), speed=speed(q.get("speed")), traffic=(q.get("kbps") or [None])[0], watts=q.get("watts"), since=q.get("since"))
+                     status={"fault": "problem", "warning": "attention", "connected": "healthy"}.get(k, "untested"), speed=speed(q.get("speed")), used=merakiports.load(q)["most"], traffic=max((v for v in (q.get("kbps") or [None])[1:] if v is not None), default=None), watts=q.get("watts"), since=q.get("since"))
             if self.fits(r, f, "text", "net"):
                 out.append(r)
         return out
 
     def client_page(self, f, sort, at, size=virtview.PAGE):
-        """The clients. There can be many thousands, so the file does the search."""
-        cond, values = ["1"], []
-        if f.get("health"):
-            cond.append("online = %d" % (f["health"] == "healthy"))
-        if f.get("way") in ("wired", "wireless"):
-            cond.append("wired = %d" % (f["way"] == "wired"))
-        if f.get("vlan"):
-            cond.append("vlan = ?")
-            values.append(f["vlan"])
-        nets = [p["ref"] for p in self.parts("net") if (not f.get("net") or p["ref"] == f["net"]) and (not f.get("org") or p["data"]["org"] == f["org"]) and (not f.get("place") or self.x.place(p["ref"]) == f["place"])]
-        cond.append("net IN (%s)" % ",".join("?" * len(nets)))
-        values += nets
-        if f.get("at"):
-            cond.append("serial = ?")
-            values.append(self.part(int(f["at"]), "dev")["ref"] if str(f["at"]).isdigit() else "")
-        for w in (f.get("q") or "").lower().split()[:6]:
-            like = "%" + re.sub(r"([\\%_])", r"\\\1", w) + "%"
-            bare = re.sub(r"[^0-9a-f]", "", w)
-            named = [m for m, d in self.own().items() if w in d["name"].lower()][:300]
-            fields = ["name", "ip", "maker", "os", "ssid", "vlan"] + ["user"] * self.people
-            part = " OR ".join("%s LIKE ? ESCAPE '\\'" % k for k in fields)
-            values += [like] * len(fields)
-            if len(bare) >= 4 and re.match(r"^[0-9a-f:.-]+$", w):
-                part += " OR replace(mac, ':', '') LIKE ?"
-                values.append("%" + bare + "%")
-            if named:
-                part += " OR mac IN (%s)" % ",".join("?" * len(named))
-                values += named
-            cond.append("(%s)" % part)
-        key = sort.lstrip("-")
-        column = {"name": "name COLLATE NOCASE", "ip": "ip", "vlan": "CAST(vlan AS INTEGER)", "last": "last", "usage": "ifnull(sent, 0) + ifnull(recv, 0)", "maker": "maker COLLATE NOCASE", "status": "online", "ssid": "ssid", "at": "serial, CAST(port AS INTEGER)"}.get(key)
-        if not column:
+        """The clients that fit. Names and manufacturers are not only those of Meraki, so they are compared here and not by the database."""
+        nets = {p["ref"] for p in self.parts("net") if (not f.get("net") or p["ref"] == f["net"]) and (not f.get("org") or p["data"]["org"] == f["org"]) and (not f.get("place") or self.x.place(p["ref"]) == f["place"])}
+        serial = (self.part(int(f["at"]), "dev")["ref"] if str(f["at"]).isdigit() else "?") if f.get("at") else None
+        key, words = sort.lstrip("-"), (f.get("q") or "").lower().split()[:6]
+        keys = {"name": lambda c: self.named(c).lower(), "maker": lambda c: self.made(c).lower(), "ip": lambda c: tuple(int(x) for x in c["ip"].split(".")) if re.match(r"^\d+(\.\d+){3}$", c["ip"]) else None, "vlan": lambda c: int(c["vlan"]) if c["vlan"].isdigit() else None, "last": lambda c: c["last"], "status": lambda c: -c["online"], "ssid": lambda c: c["ssid"].lower() or None,
+                "usage": lambda c: (c["sent"] or 0) + (c["recv"] or 0) if c["sent"] is not None or c["recv"] is not None else None, "at": lambda c: ((self.refs("dev").get(c["serial"]) or {"name": ""})["name"].lower(), port_order(c["port"]))}
+        if key not in keys:
             raise UserError("bad request")
-        down = " DESC" if sort.startswith("-") != (key == "status") else ""
-        where = " AND ".join(cond)
-        total = self.db.one("SELECT count(*) AS n FROM client WHERE " + where, *values)["n"] if self.db and nets else 0
-        found = self.db.all("SELECT * FROM client WHERE %s ORDER BY %s%s, mac LIMIT ? OFFSET ?" % (where, column, down), *(values + [size, at * size])) if total else []
-        return {"rows": [self.client(c) for c in found], "total": total, "page": at, "pages": -(-total // size)}
+        found = []
+        for c in self.db.all("SELECT * FROM client") if self.db else []:
+            if c["net"] not in nets or serial is not None and c["serial"] != serial or f.get("vlan") and c["vlan"] != f["vlan"] or f.get("health") and bool(c["online"]) != (f["health"] == "healthy") or f.get("way") in ("wired", "wireless") and bool(c["wired"]) != (f["way"] == "wired"):
+                continue
+            if words:
+                hay = " ".join([self.named(c), c["name"], c["ip"], self.made(c), c["maker"], c["os"], c["ssid"], c["vlan"], c["user"] if self.people else ""]).lower()
+                bare = c["mac"].replace(":", "")
+                if not all(w in hay or len(re.sub(r"[^0-9a-f]", "", w)) >= 4 and re.match(r"^[0-9a-f:.-]+$", w) and re.sub(r"[^0-9a-f]", "", w) in bare for w in words):
+                    continue
+            found.append((keys[key](c), c))
+        there = sorted((x for x in found if x[0] is not None), key=lambda x: x[1]["mac"])
+        there.sort(key=lambda x: x[0], reverse=sort.startswith("-"))
+        rows_ = [c for _, c in there] + [c for k, c in found if k is None]
+        return {"rows": [self.client(c) for c in rows_[at * size:(at + 1) * size]], "total": len(rows_), "page": at, "pages": -(-len(rows_) // size)}
+
+    def named(self, c):
+        return self.called(c["mac"], c["name"])
+
+    @staticmethod
+    def made(c):
+        return makers.name(c["mac"]) or (c["maker"] if makers.find(c["mac"])["state"] == "unknown" else "") or makers.words(c["mac"])
 
     # --- pages
 
     def networks(self, f):
         out, count = [], {}
         for p in self.parts("dev"):
-            c = count.setdefault(p["data"]["net"], {"devices": 0, "offline": 0, "alerting": 0})
+            c = count.setdefault(p["data"]["net"], {"devices": 0, "offline": 0, "inactive": 0, "alerting": 0})
             c["devices"] += 1
-            c["offline"] += p["live"].get("status") in ("offline", "dormant")
+            c["offline"] += p["live"].get("status") == "offline"
+            c["inactive"] += p["live"].get("status") == "dormant"
             c["alerting"] += p["live"].get("status") == "alerting"
         clients = {r["net"]: r["n"] for r in self.db.all("SELECT net, count(*) AS n FROM client WHERE online = 1 GROUP BY net")} if self.db else {}
         for p in self.parts("net"):
-            c = count.get(p["ref"], {"devices": 0, "offline": 0, "alerting": 0})
+            c = count.get(p["ref"], {"devices": 0, "offline": 0, "inactive": 0, "alerting": 0})
             say = self.verdict(p["ref"])
-            r = dict(self.base(p["ref"]), **c, id=p["id"], name=p["name"], types=p["data"]["types"], tags=p["data"]["tags"], url=p["data"]["url"], clients=clients.get(p["ref"], 0), status=say["status"], state=say["short"], text=say["text"])
+            r = dict(self.base(p["ref"]), **c, id=p["id"], name=p["name"], types=p["data"]["types"], tags=p["data"]["tags"], url=p["data"]["url"], clients=clients.get(p["ref"], 0), status=say["status"], state=say["short"], text=say["text"], key=say["key"], score=say.get("score", 0), step=say.get("step", ""), link=say["link"], quiet=not self.x.loud(p["ref"]))
             if self.fits(r, f, "name", "org", "tags"):
                 out.append(r)
         return out
 
     def verdict(self, net):
-        """Is it the internet, or something inside? {"status", "short", "text"} of one network, with what it rests on."""
-        devs = [p for p in self.parts("dev") if p["data"]["net"] == net]
-        state = lambda p: p["live"].get("status")          # noqa: E731
-        off, mx = [p for p in devs if state(p) == "offline"], [p for p in devs if p["data"]["type"] == "appliance"]
-        ways = [u for p in mx if state(p) in ("online", "alerting") for u in p["live"].get("uplinks") or []]
-        bad = [u for u in ways if u["status"] in ("failed", "connecting")]
-        if not devs or all(state(p) is None for p in devs):
-            return {"status": "untested", "short": "Nothing known yet", "text": ""}
-        if self.stale(devs[0]["data"]["org"], "status")[1]:
-            return {"status": "untested", "short": "Old values", "text": "Cisco Meraki has not been read for a while, so nobody can say how this network is now."}
-        if off and len(off) == len([p for p in devs if state(p) != "dormant"]):
-            return {"status": "problem", "short": "Nothing answers", "text": "Cisco Meraki has lost every device of this network at once. That is most likely its internet connection or its power. From outside, nobody can tell whether the network inside still works."}
-        if mx and all(state(p) == "offline" for p in mx):
-            return {"status": "problem", "short": "The appliance is offline", "text": "Other devices of this network still reach Cisco Meraki, so there is a way to the internet that does not lead through the appliance. Look at the appliance and its power."}
-        if off:
-            return {"status": "problem", "short": "%d offline" % len(off), "text": "The internet connection works: other devices of this network reach Cisco Meraki. The problem is inside, at %s." % ", ".join(p["name"] for p in off[:3])}
-        if bad:
-            return {"status": "attention", "short": "An uplink does not work", "text": "%s does not work, and the network is still connected through the other uplink. Ask the provider of this line." % bad[0]["port"].upper()}
-        if any(state(p) == "alerting" for p in devs):
-            return {"status": "attention", "short": "Alerts", "text": "Everything is connected. Cisco Meraki shows alerts for some devices."}
-        return {"status": "healthy", "short": "It works", "text": "All devices are connected, and the uplinks work."}
+        """How one network is, with what it rests on. See merakihealth."""
+        return self.once(("verdict", net), lambda: merakihealth.verdict(self, net))
 
     def organizations(self, f):
         out = []
@@ -299,20 +300,8 @@ class View:
         return out
 
     def pairs(self):
-        """The pairs of appliances: [{"net", "members", "active", "spare_ok", "text"}]."""
-        out = []
-        for n in self.parts("net"):
-            members = [self.device(p) for p in self.parts("dev") if p["data"]["type"] == "appliance" and p["data"]["net"] == n["ref"]]
-            if len(members) < 2:
-                continue
-            spare = next((m for m in members if m["role"] == "spare"), None)
-            on = next((m for m in members if m["active"]), None)
-            ready = [m for m in members if m["raw"] in ("online", "alerting")]
-            enabled = any(m["ha"] for m in members)
-            status, words = ("attention", "High availability is not turned on") if not enabled else ("problem", "Neither of them is online") if not ready else ("attention", "%s is offline, so there is no spare one now" % next(m["name"] for m in members if m not in ready)) if len(ready) < len(members) else \
-                ("attention", "The spare appliance carries the traffic") if on and spare and on["id"] == spare["id"] else ("healthy", "Both are online")
-            out.append(dict(self.base(n["ref"]), members=members, on=on and on["name"], status=status, state=words, history=[e for e in self.events(200) if e["kind"] == "failover" and e["net"] == n["ref"]][:20]))
-        return out
+        """The pairs of appliances. See merakiha."""
+        return self.once("pairs", lambda: merakiha.pairs(self) if self.db else [])
 
     def tunnels(self, f):
         out = []
@@ -378,23 +367,47 @@ class View:
                 "powered": sum(r["powered"] for r in switches), "watts": round(sum(r["watts"] or 0 for r in switches), 1) if any(r["watts"] is not None for r in switches) else None, "wans": len(real), "wans_up": sum(u["raw"] in ("active", "ready") and u["status"] != "untested" for u in real), "vpns": sum(len(v["peers"]) for v in vpns), "vpns_up": sum(len(v["peers"]) - v["bad"] for v in vpns),
                 "upgrades": len(plans), "next": min((p["data"]["time"] for p in plans if p["data"]["time"]), default=None), "licence": min(ends) if ends else None}
         states = sorted((r for r in devs if r["status"] in ("problem", "attention")), key=lambda r: (r["status"] != "problem", r["name"].lower()))
-        return {"sums": sums, "nets": [r for r in self.networks({k: f.get(k) for k in ("org", "net", "place")}) if r["netref"] in nets], "bad": states[:12], "bad_total": len(states), "uplinks": real[:12], "events": [e for e in self.events(60) if not e["net"] or e["net"] in nets][:10], "alerts": self.alerts(nets)[:10], "warnings": self.warnings(), "pairs": [p for p in self.pairs() if p["netref"] in nets],
+        kinds = []
+        for t in sorted({r["type"] for r in devs}, key=lambda t: ("appliance", "switch", "wireless").index(t) if t in ("appliance", "switch", "wireless") else 9):
+            raw = [r["raw"] for r in devs if r["type"] == t]
+            kinds.append({"type": t, "total": len(raw), "online": raw.count("online"), "alerting": raw.count("alerting"), "offline": raw.count("offline"), "inactive": raw.count("dormant"), "unknown": sum(x not in ("online", "alerting", "offline", "dormant") for x in raw)})
+        serials, looks = {r["serial"] for r in switches}, dict.fromkeys(LOOKS, 0)
+        for p in self.parts("port"):
+            if p["data"]["serial"] in serials:
+                k = look(p)
+                looks[k] += 1
+        times = [[r["name"], r["t"]] for r in self.db.all("SELECT name, min(worked) AS t FROM job WHERE worked IS NOT NULL GROUP BY name")] if self.db else []
+        open_ = self.alerts(nets)
+        rows = [r for r in self.networks({k: f.get(k) for k in ("org", "net", "place")}) if r["netref"] in nets]
+        rows.sort(key=lambda r: (r["quiet"], -r["score"], {"healthy": 0, "untested": 1}.get(r["status"], 0), r["name"].lower()))
+        return {"sums": sums, "nets": rows, "health": merakihealth.overall(self, rows), "bad": states[:12], "bad_total": len(states), "uplinks": real[:12], "events": [e for e in self.events(60) if not e["net"] or e["net"] in nets][:10], "alerts": self.alerts(nets)[:10], "warnings": self.warnings(), "pairs": [p for p in self.pairs() if p["netref"] in nets],
+                "kinds": kinds, "looks": looks, "switches": sorted(switches, key=lambda r: -r["used"] / max(1, r["ports"]))[:8], "times": times, "cases": self.cases(nets), "wireless": self.fails().short(f),
+                "alert_counts": dict({k: sum(a["state"] == k for a in open_) for k in ("active", "acknowledged")}, critical=sum(a["state"] == "active" and a["severity"] == "problem" for a in open_)),
                 "busiest": sorted((r for r in aps if r["clients"] and r["raw"] != "offline"), key=lambda r: -r["clients"])[:6], "types": sorted({r["type"] for r in map(lambda p: {"type": p["data"]["type"]}, self.parts("dev"))}), "choices": self.choices()}
 
+    def cases(self, nets):
+        """The open incidents about parts of Meraki, or about devices that are joined with one."""
+        store, ids = self.app.monitor.store, {p["id"]: p["data"]["net"] for k in ("dev", "wan", "vpn") for p in self.parts(k)}
+        twin, out = {d: i for i, d in self.linked().items()}, {}
+        for r in store.all("SELECT DISTINCT c.id, c.name, c.start, t.key FROM incident i JOIN target t ON t.id = i.target JOIN cases c ON c.id = i.cid WHERE i.end IS NULL AND c.end IS NULL") if store else ():
+            kind, _, n = r["key"].partition(":")
+            part = int(n) if kind in ("mdevice", "mwan", "mvpn") and n.isdigit() else twin.get(int(n)) if kind == "device" and n.isdigit() else None
+            if ids.get(part) in nets:
+                out[r["id"]] = {"id": r["id"], "name": r["name"], "start": r["start"]}
+        return list(out.values())
+
+    def alarms(self):
+        return self.once("alarms", lambda: merakialerts.Alerts(self))
+
     def alerts(self, nets=None):
-        """What Cisco Meraki itself finds wrong."""
-        devs = self.refs("dev")
-        out = []
-        for p in self.parts("alert"):
-            d = p["data"]
-            if nets is None or d["net"] in nets:
-                about = [(devs[s], port) for s, port in zip(d["serials"], d["ports"] + [""] * len(d["serials"])) if s in devs]
-                out.append(dict(self.base(d["net"]), id=p["id"], name=p["name"], text=d["text"], severity={"critical": "problem", "warning": "attention"}.get(d["severity"], "information"), start=d["start"], devices=[{"id": x["id"], "name": x["name"], "port": port} for x, port in about]))
-        return sorted(out, key=lambda a: (a["severity"] != "problem", -(a["start"] or 0)))
+        """What Cisco Meraki itself finds wrong, and is not over."""
+        return self.alarms().open(nets)
 
     def warnings(self):
         store = self.app.monitor.store
-        return [{"title": w["title"], "text": w["text"], "severity": w["severity"], "link": w["link"], "first": w["first"]} for w in (store.all("SELECT * FROM warning WHERE ended IS NULL AND key LIKE 'meraki:%' ORDER BY first DESC") if store else [])]
+        devs = {p["id"]: p["data"]["net"] for p in self.parts("dev")}
+        about = lambda link: devs.get(int(m.group(1))) if (m := re.match(r"^#/meraki/devices/(\d+)", link or "")) else None          # noqa: E731
+        return [{"title": w["title"], "text": w["text"], "severity": w["severity"], "link": w["link"], "first": w["first"], "net": about(w["link"])} for w in (store.all("SELECT * FROM warning WHERE ended IS NULL AND key LIKE 'meraki:%' ORDER BY first DESC") if store else [])]
 
     # --- one device
 
@@ -402,25 +415,22 @@ class View:
         p = self.part(key, "dev")
         d, q, r = p["data"], p["live"], self.device(p)
         ports = self.db.ports_of(p["ref"])
-        r.update(ways=d.get("ways") or [], events=self.events(20, part=p["id"]), alerts=[a for a in self.alerts() if any(x["id"] == p["id"] for x in a["devices"])], metrics=[m for m in METRICS.get(d["type"], []) if self.db.one("SELECT 1 AS x FROM series WHERE part = ? AND metric = ?", p["id"], m[0])], online=self.db.one("SELECT count(*) AS n FROM client WHERE serial = ? AND online = 1", p["ref"])["n"], linked=self.joined(p),
+        r.update(findings=merakifind.of(self.db, part=p["id"]), ways=d.get("ways") or [], events=self.events(20, part=p["id"]), alerts=self.alarms().of_device(p["id"]), metrics=[m for m in METRICS.get(d["type"], []) if self.db.one("SELECT 1 AS x FROM series WHERE part = ? AND metric = ?", p["id"], m[0])], online=self.db.one("SELECT count(*) AS n FROM client WHERE serial = ? AND online = 1", p["ref"])["n"], linked=self.joined(p),
                  upgrade=next((u for u in self.firmware({"net": d["net"]})["plans"] if u["state"].lower() in ("scheduled", "started") and d["type"] in u["types"].lower()), None))
         if ports:
             rows_, stack = [self.port(x) for x in ports], next((s for s in self.parts("stack") if p["ref"] in s["data"]["members"]), None)
             r.update(face=face(d["model"], rows_), rows=rows_, read_ports=self.stale(d["org"], "portstatus"), stacked=stack and {"name": stack["name"], "members": [{"id": x["id"], "name": x["name"], "serial": s, "role": stack["data"]["roles"].get(s, ""), "status": merakiwatch.WORDS.get(x["live"].get("status"), ("untested", ""))[0]} for s in stack["data"]["members"] for x in [self.refs("dev").get(s)] if x]})
         if d["type"] == "wireless":
             step = merakiwatch.failed(q)
-            r.update(cable=q.get("cable") or [], feed=q.get("feed", ""), fed=q.get("fed", ""), tries=q.get("tries"), worst=merakiwatch.worst_step(q) if step else "", uplink=self.above(p))
+            r.update(cable=q.get("cable") or [], feed=q.get("feed", ""), fed=q.get("fed", ""), tries=q.get("tries"), worst=merakiwatch.worst_step(q) if step else "", uplink=self.above(p), speeds=self.speeds(p))
         if d["type"] == "appliance":
             r.update(pair=next((x for x in self.pairs() if x["netref"] == d["net"]), None), vpn=next((v for v in self.tunnels({}) if v["netref"] == d["net"]), None), verdict=self.verdict(d["net"]))
         return r
 
     def above(self, p):
-        """The port that an access point is connected with."""
-        devs = self.refs("dev")
-        w = self.db.one("SELECT b, bport FROM wire WHERE a = ? ORDER BY seen DESC LIMIT 1", p["ref"])
-        d = w and devs.get(w["b"])
-        port = d and self.refs("port").get("%s/%s" % (w["b"], w["bport"]))
-        return {"id": d["id"], "name": d["name"], "port": w["bport"], "speed": port["live"].get("speed") if port else "", "watts": port["live"].get("watts") if port else None} if d else None
+        """The port that an access point is connected with, and how sure that is."""
+        d, port, sure, reason = merakiports.seat_of(self.db, self.refs("dev"), self.refs("port"), p)
+        return {"id": d["id"], "name": d["name"], "port": port["data"]["port"], "speed": port["live"].get("speed"), "watts": port["live"].get("watts"), "sure": sure, "reason": reason} if d else None
 
     def joined(self, p):
         """The device of NetMedic that this is."""
@@ -441,12 +451,26 @@ class View:
         full = {c["mac"]: c for c in self.db.all("SELECT * FROM client WHERE serial = ? AND port = ?", dev["ref"], port)}
         r["clients"] = []
         for c in there:
-            basis, why, between = merakiwatch.relation(c, [o for o in there if o["mac"] != c["mac"]], p, wired)
-            r["clients"].append(dict(self.client(full[c["mac"]]), basis=basis, why=why, behind=next((self.who(o)["name"] for o in there if o["mac"] == between), None)))
+            k = merakiports.classify(c, [o for o in there if o["mac"] != c["mac"]], p, wired, self.macs())
+            r["clients"].append(dict(self.client(full[c["mac"]]), basis=k["basis"], why=k["why"], cls=k["cls"], cls_text=k["text"], behind=next((self.who(o)["name"] for o in there if o["mac"] == k["between"]), None)))
         far = self.db.one("SELECT * FROM wire WHERE a = ? AND aport = ? ORDER BY seen DESC LIMIT 1", dev["ref"], port)
         other = far and self.refs("dev").get(far["b"])
         r.update(leads=other and {"id": other["id"], "name": other["name"], "port": far["bport"], "how": far["how"], "seen": far["seen"]}, near=p["live"].get("near"), stp=p["live"].get("stp") or [], policy=p["data"].get("policy"), negotiation=p["data"].get("link"), guard=p["data"].get("guard"), read=self.stale(dev["data"]["org"], "portstatus"), history=self.told(log["events"]), seats=[self.seat(s) for s in log["seats"]])
+        want, reason = merakiports.expected(p)
+        q = p["live"]
+        r.update(findings=merakifind.of(self.db, part=dev["id"], port=port), expected={"text": merakiports.said(want), "why": reason} if want else None, best=q.get("best"), speedat=q.get("speedat"), counted=q.get("pk"), day=merakiports.past(self.db, p["ref"], self.now), week=merakiports.past(self.db, p["ref"], self.now, 7), flaps=self.db.one("SELECT count(*) AS n FROM happen WHERE serial = ? AND port = ? AND kind = 'link' AND time > ?", dev["ref"], port, self.now - DAY)["n"])
+        near = (q.get("near") or {}).get("chassis")
+        ap = next((d for d in self.parts("dev") if d["data"]["type"] == "wireless" and (d["data"]["mac"] == near or far and d["ref"] == far["b"])), None)
+        r["speeds"] = self.speeds(ap) if ap else None
         return r
+
+    def macs(self):
+        return self.once("macs", lambda: {p["data"]["mac"]: p["name"] for p in self.parts("dev") if p["data"]["mac"]})
+
+    def speeds(self, ap):
+        """What both ends of the cable of an access point say about its speed."""
+        switch, p, sure, reason = merakiports.seat_of(self.db, self.refs("dev"), self.refs("port"), ap)
+        return dict(merakiports.speeds(ap, switch, p, sure, reason, merakiports.read_at(self.db, ap["data"]["org"]), self.now), ap_name=ap["name"], ap_id=ap["id"]) if p else None
 
     def told(self, events):
         """Events at ports in words."""
@@ -456,12 +480,12 @@ class View:
             d = devs.get(e["serial"])
             mine = self.own().get(e["mac"]) if e["mac"] else None
             a, b = (place(e["before"]), place(e["after"])) if e["kind"] == "moved" else (e["before"], e["after"])
-            out.append({"time": e["time"], "kind": e["kind"], "what": WORDS.get(e["kind"], e["kind"]), "switch": d and d["name"], "switchid": d and d["id"], "port": e["port"], "mac": e["mac"], "name": mine["name"] if mine else e["name"], "device": mine and mine["id"], "before": a, "after": b})
+            out.append({"time": e["time"], "kind": e["kind"], "what": WORDS.get(e["kind"], e["kind"]), "switch": d and d["name"], "switchid": d and d["id"], "port": e["port"], "mac": e["mac"], "name": self.called(e["mac"], e["name"]) if e["mac"] else e["name"], "device": mine and mine["id"], "before": a, "after": b})
         return out
 
     def seat(self, s):
         d, mine = self.refs("dev").get(s["serial"]), self.own().get(s["mac"])
-        return {"mac": s["mac"], "name": mine["name"] if mine else s["name"] or s["mac"], "device": mine and mine["id"], "user": self.employees().get(mine["id"], "") if mine else "", "ip": s["ip"], "vlan": s["vlan"], "ssid": s["ssid"], "wired": bool(s["wired"]), "at": d["name"] if d else s["serial"], "atid": d and d["id"], "port": s["port"], "start": s["start"], "end": s["end"], "last": s["last"], "now": s["end"] is None}
+        return {"mac": s["mac"], "name": self.called(s["mac"], s["name"]), "device": mine and mine["id"], "user": self.employees().get(mine["id"], "") if mine else "", "ip": s["ip"], "vlan": s["vlan"], "ssid": s["ssid"], "wired": bool(s["wired"]), "at": d["name"] if d else s["serial"], "atid": d and d["id"], "port": s["port"], "start": s["start"], "end": s["end"], "last": s["last"], "now": s["end"] is None}
 
     def port_log(self, f, kind, days, at):
         """The history of all ports, searched by hardware address, address, name of the device, person or switch."""
@@ -559,18 +583,29 @@ class View:
         return {"url": url or self.net(p["data"]["net"])["data"]["url"], "exact": bool(url)}
 
     def signals(self, key):
-        """How well an access point hears its clients. One question for each client, so only the 20 that use most, and only when somebody asks."""
-        p, out, limit = self.part(key, "dev"), [], self.limits()["meraki_snr"]
+        """How well an access point hears its clients. One question or more for each client, so only the 20 that use most, and only when somebody asks."""
+        p, out, limit, whole = self.part(key, "dev"), [], self.limits()["meraki_snr"], {}
         found = self.db.all("SELECT * FROM client WHERE serial = ? AND online = 1 AND wired = 0 ORDER BY ifnull(sent, 0) + ifnull(recv, 0) DESC LIMIT 20", p["ref"])
+        stop = None
         for c in found:
-            s = self.signal(c)
-            out.append(dict(self.client(c), snr=s["snr"], rssi=s["rssi"], weak=s["snr"] is not None and s["snr"] < limit))
-        return {"rows": sorted(out, key=lambda r: (r["snr"] is None, r["snr"] or 0)), "limit": limit, "total": p["live"].get("clients")}
+            m = stop or merakiradio.measure(self.ask_live, c, p, self.now, moment, whole)
+            stop = m if m["state"] in ("denied", "away") else None          # it would be the same for the others
+            self.db.write(("INSERT OR REPLACE INTO signal (net, mac, time, state, why, snr, rssi, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (c["net"], c["mac"], self.now, m["state"], m["why"], m["snr"], m["rssi"], m["at"])))
+            out.append(self.heard(c, m, p, limit))
+        return {"rows": sorted(out, key=lambda r: (r["snr"] is None, r["snr"] or 0)), "limit": limit, "total": p["live"].get("clients"), "asked": self.now}
+
+    def ask_live(self, path, query):
+        return self.x.live(path, query, 240)
+
+    def heard(self, c, m, ap, limit):
+        """A client with its signal. Without a measurement there is no judgement."""
+        band, channel = merakiradio.place(ap, c["ssid"])
+        look, word = merakiradio.quality(m["snr"], limit)
+        return dict(self.client(c), snr=m["snr"], rssi=m["rssi"], at=m["at"], signal=m["state"], signal_text=merakiradio.STATES[m["state"]], why=m["why"], look=look, quality=word, weak=look == "attention", band=band, channel=channel, ap=ap["name"] if ap else "")
 
     def signal(self, c, span=2 * HOUR, step=300):
         got = [s for s in rows(self.x.live("/networks/%s/wireless/signalQualityHistory" % c["net"], {"clientId": c["ref"], "timespan": span, "resolution": step}, 240)) if number(s.get("snr")) is not None]
-        last = got[-1] if got else {}
-        return {"snr": number(last.get("snr")), "rssi": number(last.get("rssi")), "points": [{"t": moment(s.get("startTs")), "snr": number(s.get("snr")), "rssi": number(s.get("rssi"))} for s in got if moment(s.get("startTs"))]}
+        return {"points": [{"t": moment(s.get("startTs")), "snr": number(s.get("snr")), "rssi": number(s.get("rssi"))} for s in got if moment(s.get("startTs"))]}
 
     def one_client(self, net, mac):
         c = self.db.one("SELECT * FROM client WHERE net = ? AND mac = ?", net, mac) if self.db else None
@@ -587,24 +622,17 @@ class View:
         if not c or c["wired"] or net not in self.refs("net"):
             raise UserError("Meraki does not know this wireless client any more")
         devs, names = self.refs("dev"), {"assoc": "Connected", "disassoc": "Disconnected", "auth": "Signed in", "deauth": "Signed out", "dns": "Name lookup", "dhcp": "Address (DHCP)", "roam": "Moved to another access point", "connection": "Connection", "sticky": "Stays at a far access point"}
-        events = [{"time": moment(e.get("occurredAt")), "what": names.get(e.get("type"), text(e.get("type"), 40)), "kind": text(e.get("type"), 20), "severity": {"bad": "problem", "warn": "attention"}.get(e.get("severity"), "healthy"), "band": text(e.get("band"), 5), "channel": number(e.get("channel")), "snr": number(e.get("rssi")), "ap": devs[e["deviceSerial"]]["name"] if e.get("deviceSerial") in devs else text(e.get("deviceSerial"), 40)}
+        events = [{"time": moment(e.get("occurredAt")), "what": names.get(e.get("type"), text(e.get("type"), 40)), "kind": text(e.get("type"), 20), "severity": {"bad": "problem", "warn": "attention"}.get(e.get("severity"), "healthy"), "band": text(e.get("band"), 5), "channel": number(e.get("channel")), "rssi": number(e.get("rssi")), "ap": devs[e["deviceSerial"]]["name"] if e.get("deviceSerial") in devs else text(e.get("deviceSerial"), 40)}
                   for e in rows(self.x.live("/networks/%s/wireless/clients/%s/connectivityEvents" % (net, c["ref"]), {"timespan": DAY, "perPage": 200, "sortOrder": "descending"}, 120))]
-        return dict(self.signal(c, DAY, 3600), events=[e for e in events if e["time"]], limit=self.limits()["meraki_snr"])
-
-    def failures(self, net):
-        """Tries to connect that failed in one network in the last day, the devices with most of them first."""
-        if net not in self.refs("net"):
-            raise UserError("choose a network")
-        devs, by, steps = self.refs("dev"), {}, {"assoc": "Connecting", "auth": "Signing in", "dhcp": "Address (DHCP)", "dns": "Name lookup"}
-        got = rows(self.x.live("/networks/%s/wireless/failedConnections" % net, {"timespan": DAY}, 240))
-        for e in got:
-            mac = unify.clean_mac(str(e.get("clientMac") or "")) or ""
-            r = by.setdefault((mac, ref_of(e.get("serial")), str(e.get("failureStep"))), {"n": 0, "last": 0, "type": text(e.get("type"), 80)})
-            r["n"] += 1
-            r["last"] = max(r["last"], moment(e.get("ts")) or 0)
-        names = {c["mac"]: c["name"] for c in self.db.all("SELECT mac, name FROM client WHERE net = ?", net)}
-        out = [{"mac": m, "name": self.own()[m]["name"] if m in self.own() else names.get(m) or m, "device": self.own()[m]["id"] if m in self.own() else None, "ap": devs[s]["name"] if s in devs else s, "apid": devs[s]["id"] if s in devs else None, "step": steps.get(step, step), "text": r["type"], "n": r["n"], "last": r["last"]} for (m, s, step), r in by.items()]
-        return {"rows": sorted(out, key=lambda r: -r["n"])[:100], "total": len(got)}
+        ap, limit = devs.get(c["serial"]), self.limits()["meraki_snr"]
+        r = self.heard(c, merakiradio.measure(self.ask_live, c, ap, self.now, moment), ap, limit)
+        events = [e for e in events if e["time"]]
+        try:
+            points = self.signal(c, DAY, 3600)["points"]
+        except UserError:
+            points = []
+        last = max((e for e in events if e["band"]), key=lambda e: e["time"], default={})
+        return {"points": points, "events": events, "limit": limit, "signal": dict({k: r[k] for k in ("snr", "rssi", "at", "signal", "signal_text", "why", "look", "quality")}, band=r["band"] or last.get("band", ""), channel=r["channel"] or last.get("channel"))}
 
     def net_events(self, net, kind, words):
         """The event log of one network. Meraki keeps it; NetMedic does not copy it."""

@@ -895,12 +895,13 @@ Measured for 1.12.0 with 3 simulated clusters (20 nodes, 500 guests, 150 disks o
 
 ### Cisco Meraki
 
-Measured for 1.13.0 with a simulated network of 100 switches with 48 ports, 100 access points and 5,000 clients:
+Measured with a simulated network of 100 switches with 48 ports, 100 access points and 5,000 clients (clients and failures: almost 7,000 clients and 6,000 failing devices):
 
 | | |
 |---|---|
 | Overview | 0.1 seconds |
-| Search of the clients | 0.01 seconds |
+| Search of the clients | 0.2 seconds |
+| Failed wireless connections | 0.4 seconds |
 | Page of a switch, search for everything, Trace Connection | 0.2 seconds |
 | Each widget | below 0.2 seconds |
 
@@ -966,6 +967,8 @@ From 1.7.1 or any earlier version, nothing has to be converted by hand. Everythi
 2. Reload the page in the browser and sign in with the same password as before.
 3. What you turned on before stays on, and everything new that contacts somebody or sends something is off: speed test, scans, scheduled backups, summaries, quiet hours, other locations, connections.
 
+**Coming from 1.13.0**: nothing has to be done. `meraki.db` gets additional tables at the first start and keeps its format; nothing that is there is converted. The first synchronization takes a little longer, because failed wireless connections of the last week are read. Alerts that were over long ago move to *Historical*.
+
 **Coming from 1.12.1**: nothing has to be done, and no file is converted. [Cisco Meraki](meraki.md) is off, and has an entry in the menu only after somebody has connected it; until then nothing new runs. The file `meraki.db` is made with the first connection. New for everybody: **Trace Connection** on the page of a device, and next steps below the hits of the search.
 
 **Coming from 1.11.0**: nothing has to be done, and no file is converted. There is a new entry in the menu only after you have connected a [Proxmox cluster or backup server](virtualization.md); until then nothing new runs. The file `virt.db` is made with the first connection.
@@ -1012,6 +1015,8 @@ docker start netmedic
 ```
 
 **To go back to an earlier version**, set `NETMEDIC_VERSION` of the stack to it, for example `1.11.0`, and update the stack with **Re-pull image** on. The volume stays. What to know about each version:
+
+**To go back to 1.13.0**, set `NETMEDIC_VERSION` to `1.13.0`. Everything goes on. Failed connections, findings, and what was decided about alerts and clients are not shown there, and are back when you return. The settings that 1.13.0 does not know are ignored there, and have their usual values again after the return.
 
 **To go back to 1.12.1**, set `NETMEDIC_VERSION` to `1.12.1`. Everything goes on. Cisco Meraki is not read there, and its files (`meraki.json`, `meraki.db`) stay in the volume for your return. Incidents of Meraki devices that are open end there, because nobody watches them. A dashboard shows an empty place where a widget about Meraki was. 1.12.1 cannot read a backup that contains Cisco Meraki; use one that was made before the update.
 
@@ -1130,6 +1135,11 @@ Python 3.8 or later and the standard library, nothing else; `cryptography` is op
 | `virtevents.py`, `virtwatch.py`, `virtout.py` | what happened and whether somebody ordered it; what is watched, warnings, devices and map; what an incident means for guests |
 | `protect.py`, `virtplan.py`, `virtview.py`, `virtroutes.py` | which guests have a good backup; capacity; what the pages show; their addresses |
 | `reportvirt.py`, `widgetsvirt.py` | their reports and widgets |
+| `meraki.py`, `meraki_api.py`, `merakiread.py`, `merakistore.py` | the connection to Cisco Meraki, its requests, what is read when, `meraki.db` |
+| `merakisync.py`, `merakihealth.py`, `merakiha.py`, `merakialerts.py`, `merakitext.py` | how the connection is, how the networks are, pairs of appliances, alerts and their texts without markup |
+| `merakifind.py`, `merakiports.py`, `merakifail.py`, `merakiradio.py`, `merakiwho.py` | findings, switch ports, failed wireless connections, signals, names and possible assets of clients |
+| `merakiwatch.py`, `merakilog.py`, `merakiview.py`, `merakiroutes.py`, `reportmeraki.py`, `widgetsmeraki.py`, `tracing.py` | what is watched, the history of ports, what the pages show, their addresses, reports, widgets, Trace Connection |
+| `makers.py`, `makers.gz` | manufacturers of network cards, from the public lists of the IEEE |
 | `unify.py`, `about.py`, `profile.py` | which entries belong to which device, and the page that shows them together, with its history and notes |
 | `dashstore.py`, `lookroutes.py`, `lookbackup.py` | `dash.db`; the addresses of dashboards, wallboards, map, branding and status page; their part of a backup |
 | `boards.py`, `boardplans.py` | dashboards with sharing, export and import; the templates |

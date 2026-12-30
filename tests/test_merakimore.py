@@ -20,7 +20,7 @@ from test_virtpages import Call  # noqa: E402
 from test_virtwatch import ADMIN, Box  # noqa: E402
 
 KINDS = [k for k, x in widgets.KINDS.items() if x["section"] == "Cisco Meraki"]
-REPORTS = ["meraki-devices", "meraki-ports", "meraki-wan", "meraki-wifi"]
+REPORTS = ["meraki-devices", "meraki-ports", "meraki-wan", "meraki-wifi", "meraki-alerts", "meraki-failures"]
 PASSWORD = "a long enough password"
 
 

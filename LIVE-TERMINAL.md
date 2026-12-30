@@ -19,19 +19,19 @@ It is **off by default**. An administrator turns it on under **Settings → Serv
 
 ## Upgrade and build
 
-Make a backup under **Settings → Backup**, set `NETMEDIC_VERSION` of the stack to `1.13.0`, and update the stack in Portainer with **Re-pull image** on. Keep the `data` volume. Everything stays as it is, and the Live Terminal stays as you had set it. As after every restart, everybody signs in again. The first login or connection that you store makes the files `terminal.db` and `terminal.key` in the data folder.
+Make a backup under **Settings → Backup**, set `NETMEDIC_VERSION` of the stack to `1.13.1`, and update the stack in Portainer with **Re-pull image** on. Keep the `data` volume. Everything stays as it is, and the Live Terminal stays as you had set it. As after every restart, everybody signs in again. The first login or connection that you store makes the files `terminal.db` and `terminal.key` in the data folder.
 
 **To go back**, set `NETMEDIC_VERSION` to the earlier version. 1.9.1 knows everything that is stored. 1.9.0 does not know the stored connections and leaves their files alone; they are there again when you return.
 
-**To build the image on a Windows PC** instead, extract the source and run `./Build-NetMedic.ps1` in PowerShell. It builds the image, checks the version and the SSH client, and writes `netmedic-1.13.0.tar` next to the folder. If scripts are not allowed there, use these commands in the folder with the `Dockerfile`:
+**To build the image on a Windows PC** instead, extract the source and run `./Build-NetMedic.ps1` in PowerShell. It builds the image, checks the version and the SSH client, and writes `netmedic-1.13.1.tar` next to the folder. If scripts are not allowed there, use these commands in the folder with the `Dockerfile`:
 
 ```powershell
-docker build --tag ghcr.io/scottmcintosh35/netmedic:local-1.13.0 .
-docker run --rm ghcr.io/scottmcintosh35/netmedic:local-1.13.0 --version
-docker save --output "$env:USERPROFILE\Downloads\netmedic-1.13.0.tar" ghcr.io/scottmcintosh35/netmedic:local-1.13.0
+docker build --tag ghcr.io/scottmcintosh35/netmedic:local-1.13.1 .
+docker run --rm ghcr.io/scottmcintosh35/netmedic:local-1.13.1 --version
+docker save --output "$env:USERPROFILE\Downloads\netmedic-1.13.1.tar" ghcr.io/scottmcintosh35/netmedic:local-1.13.1
 ```
 
-In Portainer, import the TAR under **Images**, set `NETMEDIC_VERSION` of the stack to `local-1.13.0`, and redeploy with **Re-pull image** off. Images with other tags stay, so you can go back to them.
+In Portainer, import the TAR under **Images**, set `NETMEDIC_VERSION` of the stack to `local-1.13.1`, and redeploy with **Re-pull image** off. Images with other tags stay, so you can go back to them.
 
 ## The workspace
 

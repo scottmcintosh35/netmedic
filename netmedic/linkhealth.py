@@ -118,8 +118,7 @@ def cloud(x, now):
 def j_limit(x, name):
     """When something of Meraki counts as out of date: after three times its usual pause."""
     from . import merakiread
-    pause = next((j[1] for j in merakiread.JOBS if j[0] == name), None)
-    return 3 * (pause or x.set["clients"] * 60 if name == "clients" else pause or x.every()) + 900
+    return 3 * merakiread.pause(x.set, name, x.every()) + 900
 
 
 def view(links, now):
@@ -145,7 +144,7 @@ def view(links, now):
                 r["cause"], r["advice"] = r["cause"] or told["problem"], r["advice"] + [told["help"]] * bool(told.get("help"))
         if x.on and x.name == "meraki" and x.used():
             r["cloud"] = cloud(x, now)
-            r["advice"] = r["advice"] + ["The API key may not read: %s. Everything else goes on." % ", ".join(sorted(j["title"] for j in r["cloud"]["jobs"] if j["refused"]))] * any(j["refused"] for j in r["cloud"]["jobs"])
+            r["advice"] = r["advice"] + ["The API key may not read: %s. The connection works, and everything else goes on." % ", ".join(sorted(j["title"] for j in r["cloud"]["jobs"] if j["refused"]))] * any(j["refused"] for j in r["cloud"]["jobs"])
         c = db.one("SELECT * FROM certificate WHERE service = ?", x.name) if db and x.on else None
         if x.on and r["syncs"]:
             url = address(x)

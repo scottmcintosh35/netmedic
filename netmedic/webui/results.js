@@ -4,6 +4,7 @@ import {formLink, launch, star} from "/advanced.js";
 import {delayChart, diagram, ring} from "/charts.js";
 import {explain} from "/help.js";
 import {icon} from "/icons.js";
+import {aboutHere} from "/merakiparts.js";
 import {ticketBox} from "/tickets.js";
 
 const MARK = {ok: "✔", warn: "!", bad: "✖", info: "·", skip: "–"}, SAY = {ok: "OK", warn: "Warning", bad: "Problem", info: "", skip: "Not tested"};
@@ -92,7 +93,7 @@ export async function jobPage(main, id, query) {
     job = d.run; head(); live.hidden = true;
     if (query.get("then") === "report" && job.status !== "unable" && job.status !== "stopped") { location.replace("#/report/" + id); return; }
     answer.replaceChildren(...(d.result ? resultView(d, {job, plain, error, w, again}) : toolView(job, plain, error, again)));
-    if (d.result && !["stopped", "unable"].includes(job.status)) answer.append(ticketBox("run", id) || "");
+    if (d.result && !["stopped", "unable"].includes(job.status)) answer.append((job.values && job.values.target && aboutHere({address: job.values.target})) || "", ticketBox("run", id) || "");
     if (noOutput) out.replaceChildren(h("p", {class: "dim"}, "The output of this run was not stored."));
     else if (!out.children.length) out.append(h("p", {class: "dim"}, job.stopped ? "Stopped before there was any output." : "No output."));
     if (was) { say(`${statusText(job.status)}. ${job.headline || ""}`); scrollTo(0, 0); }

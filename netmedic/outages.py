@@ -12,7 +12,7 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
-from . import devices, incidents, journal, localtime, notices, unify, virtwatch
+from . import devices, incidents, journal, localtime, merakifind, notices, unify, virtwatch
 from .core import UserError
 from .parts import VIRTUAL, plain
 from .reports import when
@@ -375,6 +375,9 @@ class Outages:
                 out.append({"for": True, "sure": True, "text": "Zabbix reports about it since %s: %s." % (when(r["start"]), r["name"].rstrip("."))})
             for w in self.monitor.store.all("SELECT title, first FROM warning WHERE ended IS NULL AND link = ? LIMIT 3", "#/devices/%d" % key):
                 out.append({"for": True, "sure": True, "text": "There is a warning since %s: %s." % (when(w["first"]), w["title"].rstrip("."))})
+            for x in merakifind.about(links, key)[:3]:
+                if not any(x["title"] in o["text"] for o in out):
+                    out.append({"for": True, "sure": x["sure"] == "confirmed", "text": "Cisco Meraki shows since %s: %s." % (when(x["begun"]), x["title"].rstrip("."))})
         return out
 
     # --- the cause works again, and something does not

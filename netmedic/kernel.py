@@ -507,24 +507,8 @@ def sysctl(name):
     return read_file("/proc/sys/" + name.replace(".", "/"))
 
 
-_vendors = None
-
-
 def vendor(mac):
-    """NIC vendor, if some package on this host ships the IEEE OUI list."""
-    global _vendors
-    if not mac:
-        return None
-    if int(mac[:2], 16) & 2:
-        return "(locally administered)"
-    if _vendors is None:
-        _vendors = {}
-        for path in ("/usr/share/nmap/nmap-mac-prefixes", "/usr/share/arp-scan/ieee-oui.txt",
-                     "/usr/share/ieee-data/oui.txt", "/var/lib/ieee-data/oui.txt", "/usr/share/hwdata/oui.txt"):
-            for line in (read_file(path, "") or "").splitlines():
-                m = re.match(r"\s*([0-9A-Fa-f]{6})\s+(?:\(base 16\)\s*)?(\S.*)", line)
-                if m:
-                    _vendors[m.group(1).lower()] = m.group(2).strip()
-            if _vendors:
-                break
-    return _vendors.get(mac.replace(":", "")[:6])
+    """Who made this network card, from the lists of the IEEE that come with NetMedic, or None."""
+    from . import makers
+    f = makers.find(mac) if mac else {"state": ""}
+    return "(locally administered)" if f["state"] == "random" else f.get("name") or None

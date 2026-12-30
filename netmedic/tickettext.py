@@ -4,8 +4,9 @@ The same facts decide which things are one and the same trouble, so that it gets
 taken out of the text, and internal addresses and names of servers as well unless an administrator allows them.
 """
 import re
+from types import SimpleNamespace
 
-from . import incidents, localtime, ports, reports, settings, unify, zabbix_words
+from . import incidents, localtime, merakifind, ports, reports, settings, unify, zabbix_words
 from .core import UserError
 from .parts import plain
 from .privacy import Redactor, safe_note
@@ -21,6 +22,12 @@ TODO = {
     "port": ["Check the cable and the device at the other end.", "Look at the errors of this port, and try another cable or another port."],
     "site": ["Ask somebody there whether the internet works.", "If it does, check whether the computer with NetMedic is running."],
 }
+
+
+CLOUD = 10 ** 12                                       # an alert of Cisco Meraki is a warning with a number from here on; an older version then only misses it
+
+
+SPOT = 10 ** 14                                        # and a finding of NetMedic in the values of Cisco Meraki from here on
 
 
 def device_in(link):
@@ -65,6 +72,7 @@ def _case(links, ref, now, run):
     if c["root"].startswith(("device:", "port:")):         # the device that failed first comes first
         first = int(c["root"].split(":")[1])
         f["devices"].sort(key=lambda d: d != first)
+    f["found"] += list(dict.fromkeys(t for d in f["devices"][:5] for t in merakifind.lines(links, d)))[:6]
     n = incidents.before(store, c)
     if n >= incidents.OFTEN:
         f["found"].append("It is incident number %d of this part within %d days." % (n, incidents.OFTEN_DAYS))
@@ -88,6 +96,7 @@ def _of_device(links, ref, now, run):
             f["found"].append("Incident %d since %s: %s" % (c["id"], reports.when(c["start"]), plain("down", c["part"], c["name"])[0]))
             f["also"].add(("case", str(c["id"])))
     f["found"] += ["%s. %s" % (w["title"], w["text"]) for w in store.all("SELECT title, text, link FROM warning WHERE ended IS NULL ORDER BY first DESC") if device_in(w["link"]) == d["id"]][:10]
+    f["found"] += [t for t in merakifind.lines(links, d["id"]) if not any(t[14:60] in x for x in f["found"])]
     return f
 
 
@@ -124,7 +133,54 @@ def _zabbix(links, ref, now, run):
     return f
 
 
+def _alert(links, ref, now):
+    """An alert that Cisco Meraki itself reported."""
+    from .merakialerts import Alerts, CATEGORIES
+    from .merakiview import View
+    v = View(SimpleNamespace(monitor=links.monitor, links=links), now)
+    a = Alerts(v).one(int(ref) - CLOUD)
+    f = _blank("warning", ref, a["name"], a["text"], a["severity"] if a["severity"] != "information" else "attention", a["start"] or a["first"], a["over"])
+    f["place"], f["state"] = a["place"] or a["net"], a["state_text"]
+    f["devices"] = [v.linked()[d["id"]] for d in a["devices"] if d["id"] in v.linked()]
+    f["found"] = ["Reported by Cisco Meraki, network %s, category %s" % (a["net"], CATEGORIES.get(a["category"], a["category"]))] + ["Device: %s%s" % (d["name"], ", port %s" % d["port"] if d["port"] else "") for d in a["devices"]] + ["Documentation: %s" % k["url"] for k in a["links"]]
+    if a["case"]:
+        f["also"] = {("case", str(a["case"]["id"]))}
+    return f
+
+
+def _finding(links, ref, now):
+    """What NetMedic recognized in the values of Cisco Meraki, or a client that cannot connect."""
+    from . import merakifail
+    from .merakiview import View
+    v = View(SimpleNamespace(monitor=links.monitor, links=links), now)
+    key = merakifind.by_number(v.db, int(ref)) if v.db else None
+    r = v.db.one("SELECT * FROM finding WHERE key = ?", key) if key else None
+    if not r and not (key or "").startswith("client:"):
+        raise UserError("that finding no longer exists")
+    if r:
+        x = merakifind.view(r)
+        f = _blank("warning", ref, x["title"], "%s %s" % (x["text"], x["why"]), "attention" if x["severity"] == "information" else x["severity"], x["begun"], x["ended"])
+        f["found"] = ["Certainty: %s" % x["sure_text"]] + ["%s: %s" % (k, t) for k, t in x["measured"][:14]] + (["Development: %s" % x["trend"]] if x["trend"] else [])
+        f["todo"] = x["checks"]
+        net = r["net"]
+        w = links.monitor.store.one("SELECT id FROM warning WHERE key = ? ORDER BY id DESC LIMIT 1", "meraki:find:" + key) if links.monitor.store else None
+        f["also"] = {("warning", str(w["id"]))} if w else set()
+        f["devices"] = [d for d in [v.linked().get(r["part"])] if d]
+    else:
+        _, net, mac = key.split(":", 2)
+        d = merakifail.Failures(v).one(net, mac)
+        f = _blank("warning", ref, "%s cannot connect to the wireless network" % d["name"], d["means"], "attention", d["sum"]["first"])
+        f["found"] = ["Hardware address: %s" % mac, "Manufacturer: %s" % d["maker"], "Failed tries: %d" % d["sum"]["n"], "Most frequent reason: %s" % d["sum"]["reason_text"], "Access points: %s" % ", ".join(p["ap"] for p in d["places"][:6])] + ([] if d["inventory"] else [merakifail.NOBODY])
+        f["todo"], f["devices"] = d["checks"], [d["device"]] if d["device"] else []
+    f["place"] = v.x.place(net) or v.net(net)["name"]
+    return f
+
+
 def _warning(links, ref, now, run):
+    if int(ref) >= SPOT:
+        return _finding(links, ref, now)
+    if int(ref) >= CLOUD:
+        return _alert(links, ref, now)
     w = links.monitor.store.one("SELECT * FROM warning WHERE id = ?", int(ref))
     if not w:
         raise UserError("that warning no longer exists")

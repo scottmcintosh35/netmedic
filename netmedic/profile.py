@@ -3,7 +3,7 @@
 What a system does not say stays empty. Nothing is asked for here: the values are those that the monitoring, SNMP and the
 connections have read already.
 """
-from . import devices, inventory, netinfo, unify
+from . import devices, inventory, merakifind, netinfo, unify
 from . import ports as portpages
 from .alerts import occurrences
 from .core import UserError
@@ -19,7 +19,7 @@ HALF = 1800                                            # seconds of one stored v
 KEEP = 31 * 86400
 GAUGES = {"cpu": ("Processor load", "%"), "memory": ("Memory in use", "%"), "temperature": ("Temperature", "°C"), "battery": ("Battery charge", "%"), "power": ("Load of the power supply", "%")}
 PAGE, MOST_REMARKS = 50, 500
-KINDS = {"incident": "Incidents", "zabbix": "Problems in Zabbix", "port": "Ports", "trap": "Messages of the device", "test": "Tests", "work": "Maintenance", "note": "Notes", "ticket": "Tickets", "inventory": "Inventory"}
+KINDS = {"incident": "Incidents", "zabbix": "Problems in Zabbix", "meraki": "Findings in Cisco Meraki", "port": "Ports", "trap": "Messages of the device", "test": "Tests", "work": "Maintenance", "note": "Notes", "ticket": "Tickets", "inventory": "Inventory"}
 FROM = dict(inventory.SOURCES, netmedic="Read with SNMP", mac="Guessed from the hardware address", watch="Monitoring")
 
 
@@ -285,6 +285,8 @@ def history(app, who, key, now, kind="", page=0):
         host = unify.linked(r.links, "zabbix")[1].get(key) if r.service("zabbix") else None
         if want("zabbix") and host:
             rows += [{"time": x["start"], "kind": "zabbix", "title": x["name"], "text": "", "end": x["end"], "open": x["end"] is None, "status": "problem" if x["end"] is None else "healthy", "link": "#/zabbix/%s" % x["event"]} for x in db.all("SELECT * FROM problem WHERE host = ? ORDER BY start DESC LIMIT ?", host, most)]
+        if want("meraki"):
+            rows += [{"time": f["begun"], "kind": "meraki", "title": f["title"], "text": f["text"], "end": f["ended"], "open": f["ended"] is None, "status": ("attention" if f["severity"] == "information" else f["severity"]) if f["ended"] is None else "healthy", "link": f["link"]} for f in merakifind.about(r.links, key, open_only=False)]
         if want("ticket") and r.service("desk"):
             rows += [{"time": x["created"], "kind": "ticket", "title": x["subject"], "text": "Ticket %s" % x["number"] if x["number"] else "", "status": "healthy" if x["closed"] else "", "link": "#/tickets/%d" % x["id"]} for x in db.all("SELECT t.* FROM ticket t JOIN ticket_about a ON a.ticket = t.id WHERE a.kind = 'device' AND a.ref = ? AND t.state != 'dropped' ORDER BY t.id DESC LIMIT ?", str(key), most)]
         if want("inventory"):

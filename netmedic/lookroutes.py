@@ -4,7 +4,7 @@ import json
 import re
 import time
 
-from . import addresslog, boards, branding, finder, known, linkroutes, merakiroutes, netinfo, profile, reporting, settings, statuspage, topology, tracing, virtroutes, wallboards, widgets
+from . import addresslog, boards, branding, finder, known, linkroutes, makers, merakiroutes, netinfo, profile, reporting, settings, statuspage, topology, tracing, virtroutes, wallboards, widgets
 from .core import UserError
 from .dashstore import only
 from .permissions import allowed
@@ -260,6 +260,7 @@ ROUTES = {"reports": _reports, "addresses": _addresses, "known": _known, "page":
 ROUTES.update(virtroutes.ROUTES)
 ROUTES.update(merakiroutes.ROUTES)
 ROUTES["trace"] = tracing.route
+ROUTES["makers"] = makers.route
 
 
 def public(handler, app, path):

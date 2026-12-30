@@ -4,8 +4,9 @@ It walks along the connections of the network map and never adds one. Where noth
 import heapq
 import json
 
-from . import merakiview, merakiwatch, topology, unify
+from . import makers, merakiview, merakiwatch, reports, topology, unify
 from .core import UserError
+from .merakiports import CLASSES, classify
 from .permissions import allowed
 
 THROUGH = {"firewall", "router", "core", "switch", "access_point", "hypervisor"}          # only through these a way goes on
@@ -49,7 +50,7 @@ def trace(app, who, key, now):
         hops.append(dict(_node(nodes[to]), link=None))
     ids = {h["id"] for h in hops}
     bad = next((i for i, h in enumerate(hops) if h["status"] == "problem" or h["link"] and h["link"]["status"] == "problem"), None)
-    return {"now": now, "hops": hops, "complete": complete, "gap": "" if complete else _gap(d, hops), "vlan": _vlan(view, client, hops, nodes[start]), "problem": _problem(hops, bad), "sure": all(h["link"]["basis"] == "verified" for h in hops if h["link"]),
+    return {"now": now, "hops": hops, "complete": complete, "past": bool(first and client and not client["online"] and path), "gap": "" if complete else _gap(d, hops), "vlan": _vlan(view, client, hops, nodes[start]), "problem": _problem(hops, bad), "sure": all(h["link"]["basis"] == "verified" for h in hops if h["link"]),
             "incidents": [{"id": c["id"], "title": c["title"], "start": c["start"], "suspect": nodes[c["suspect"]]["name"] if c["suspect"] in ids else None} for c in d["incidents"] if ids & set(c["nodes"])], "map": start if start != "client" else None}
 
 
@@ -66,27 +67,30 @@ def _client(app, view, nodes, key):
 def _seat(view, c, nodes, start):
     """The first step of a client: straight to its switch or access point, or through the phone that it is probably plugged into."""
     dev = view.refs("dev").get(c["serial"])
-    if not dev or not c["online"]:
+    if not dev:
         return None
     to = next((n["id"] for n in nodes.values() if n.get("meraki") == dev["id"]), None)
     if not to:
         return None
     base = {"why": [], "ports": {}, "nics": [], "speed": None, "clash": "", "id": None}
+    if not c["online"]:
+        return [dict(base, a=start, b=to, basis="inferred", cls=CLASSES["history"], ports={to: [c["port"]]} if c["port"] else {}, why=["It is not connected now. Cisco Meraki saw it here last, %s." % reports.when(c["last"])], health="untested", state="Not connected now")]
     if not c["wired"]:
-        return [dict(base, a=start, b=to, basis="verified", why=["Cisco Meraki says that it is connected to this access point."], health="healthy", state="It is connected.")]
+        return [dict(base, a=start, b=to, basis="verified", cls=CLASSES["wireless"], why=["Cisco Meraki says that it is connected to this access point."], health="healthy", state="Connected")]
     there = view.seats().get((c["serial"], c["port"]), [])
     port = view.refs("port").get("%s/%s" % (c["serial"], c["port"]))
     h = merakiwatch.port_health(port) if port else {"status": "untested", "text": "Not known"}
-    basis, why, between = merakiwatch.relation(c, [o for o in there if o["mac"] != c["mac"]], port, bool(view.db.one("SELECT 1 AS x FROM wire WHERE a = ? AND aport = ?", c["serial"], c["port"])))
+    k = classify(c, [o for o in there if o["mac"] != c["mac"]], port, bool(view.db.one("SELECT 1 AS x FROM wire WHERE a = ? AND aport = ?", c["serial"], c["port"])), view.macs())
+    basis, why, between = k["basis"], k["why"], k["between"]
     last = dict(base, b=to, ports={to: [c["port"]]}, health=h["status"], state=h["text"])
     if not between:
-        return [dict(last, a=start, basis=basis, why=[why])]
+        return [dict(last, a=start, basis=basis, cls=k["text"], why=[why])]
     own = view.own().get(between)
     middle = "device:%d" % own["id"] if own and "device:%d" % own["id"] in nodes else "between"
     if middle == "between":
-        name = next(o["name"] or o["mac"] for o in there if o["mac"] == between)
+        name = next(makers.short(o) for o in there if o["mac"] == between)
         nodes["between"] = {"id": "between", "name": name, "kind": "phone" if "phone" in str(((port or {}).get("live", {}).get("near") or {}).get("able")).lower() else "other", "status": "healthy", "state": "It is connected to the same port.", "address": "", "link": None}
-    return [dict(base, a=start, b=middle, basis=basis, why=[why], health="untested", state="Nobody measures this connection."), dict(last, a=middle, basis="verified", why=["It has introduced itself at port %s." % c["port"]])]
+    return [dict(base, a=start, b=middle, basis=basis, cls=k["text"], why=[why], health="untested", state="Nobody measures this connection."), dict(last, a=middle, basis="verified", cls=CLASSES["direct"], why=["It has introduced itself at port %s." % c["port"]])]
 
 
 def _walk(view, nodes, edges, start):
@@ -139,7 +143,7 @@ def _node(n):
 
 def _link(app, view, nodes, a, b, e, client, now):
     """One step, with everything that is known about it."""
-    out = {"basis": e["basis"], "sure": SURE[e["basis"]], "why": e["why"], "status": e["health"], "state": e["state"], "port_a": "", "port_b": "", "speed": None, "duplex": "", "vlan": None, "voice": None, "trunk": False, "ssid": "", "power": None, "traffic": None, "used": None, "errors": [], "source": [], "checked": None, "clash": e.get("clash") or "", "loss": None, "delay": None}
+    out = {"basis": e["basis"], "sure": SURE[e["basis"]], "why": e["why"], "cls": e.get("cls", ""), "status": e["health"], "state": e["state"], "port_a": "", "port_b": "", "speed": None, "duplex": "", "vlan": None, "voice": None, "trunk": False, "ssid": "", "power": None, "recv": None, "sent": None, "used": None, "speeds": None, "errors": [], "source": [], "checked": None, "clash": e.get("clash") or "", "loss": None, "delay": None}
     out["port_a"], out["port_b"] = (", ".join(str(p) for p in e["ports"].get(x, [])) for x in (a, b))
     said = " ".join(e["why"])
     for name, words in (("Cisco Meraki", "Meraki"), ("NetBox", "NetBox"), ("Proxmox VE", "Proxmox")):
@@ -150,15 +154,18 @@ def _link(app, view, nodes, a, b, e, client, now):
         rows = app.links.db.all("SELECT n.state, a.worked FROM nic n JOIN agent a ON a.device = n.device WHERE n.id IN (%s)" % ",".join("?" * len(e["nics"])), *e["nics"])
         for r in rows:
             st = json.loads(r["state"] or "{}")
-            out.update(speed=st.get("speed") or out["speed"], duplex=st.get("duplex") or out["duplex"], vlan=st.get("vlan") or out["vlan"], trunk=out["trunk"] or bool(st.get("tagged")), traffic=(st.get("input") or 0) + (st.get("output") or 0) if st.get("input") is not None else out["traffic"], used=st.get("used"), checked=max(out["checked"] or 0, r["worked"] or 0) or None)
+            out.update(speed=st.get("speed") or out["speed"], duplex=st.get("duplex") or out["duplex"], vlan=st.get("vlan") or out["vlan"], trunk=out["trunk"] or bool(st.get("tagged")), recv=st.get("input"), sent=st.get("output"), used=st.get("used"), checked=max(out["checked"] or 0, r["worked"] or 0) or None)
     for x, end in ((b, "port_b"), (a, "port_a")):
         p = _port(view, nodes, x, out[end])
         if p:
             d, q = p["data"], p["live"]
             out["source"].append("Cisco Meraki")
-            out.update(speed=(merakiview.speed(q.get("speed")) or out["speed"]), duplex=q.get("duplex") or out["duplex"], vlan=d.get("vlan"), voice=d.get("voice"), trunk=d.get("type") == "trunk", power=q.get("watts") if q.get("power") else None, traffic=q["kbps"][0] * 1000 if q.get("kbps") and q["kbps"][0] is not None else out["traffic"], errors=[t for t in (q.get("errors") or []) + (q.get("warnings") or []) if t not in merakiview.PLAIN],
+            out.update(speed=(merakiview.speed(q.get("speed")) or out["speed"]), duplex=q.get("duplex") or out["duplex"], vlan=d.get("vlan"), voice=d.get("voice"), trunk=d.get("type") == "trunk", power=q.get("watts") if q.get("power") else None, recv=q["kbps"][2] * 1000 if q.get("kbps") else out["recv"], sent=q["kbps"][1] * 1000 if q.get("kbps") else out["sent"], errors=[t for t in (q.get("errors") or []) + (q.get("warnings") or []) if t not in merakiview.PLAIN],
                        checked=view.stale(view.refs("dev")[d["serial"]]["data"]["org"], "portstatus")[0] or out["checked"])
-            out["used"] = round(100 * out["traffic"] / out["speed"], 1) if out["traffic"] is not None and out["speed"] else out["used"]
+            most = max((v for v in (out["recv"], out["sent"]) if v is not None), default=None)          # each direction has the whole speed
+            out["used"] = round(100 * most / out["speed"], 1) if most is not None and out["speed"] else out["used"]
+            other = next((x for x in view.parts("dev") if x["id"] == nodes[a if end == "port_b" else b].get("meraki") and x["data"]["type"] == "wireless"), None)
+            out["speeds"] = view.speeds(other) if other else None
             break
     if client:
         out["source"].append("Cisco Meraki")

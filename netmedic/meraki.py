@@ -8,12 +8,12 @@ import re
 import threading
 import time
 
-from . import journal, merakiwatch
+from . import journal, merakifind, merakisync, merakiwatch
 from .connections import Service, host_of, without
 from .core import UserError
 from .meraki_api import BASE, Api, Budget, at_home
 from .merakilog import Log
-from .merakiread import WORDS, Reader, ref_of
+from .merakiread import WORDS, Reader, reason, ref_of
 from .merakistore import DAY, FILE, SERVICE, Store
 from .termstore import Vault
 from .virtual import record, rows, text
@@ -26,18 +26,25 @@ FIELDS = [("access", "on", "flag", False, "Use Cisco Meraki", "NetMedic only rea
           ("access", "ca", "pem", "", "Certificate of the authority", "Only if a firewall of your company looks into encrypted connections.", None),
           ("scope", "orgs", "picks", [], "Organizations", "Without a choice, all that the key sees.", None),
           ("scope", "nets", "picks", [], "Networks", "Without a choice, all networks of these organizations.", None),
+          ("scope", "quiet", "picks", [], "Networks without alerts", "They stay visible and are read, but open no incidents and warnings, and do not count for the overall health.", None),
+          ("scope", "empties", "flag", False, "Count networks without devices", "Normally a network without devices, or one whose devices were not used for more than a week, does not influence the overall health.", None),
           ("scope", "places", "rules", [], "Locations", "Which location in NetMedic a Meraki network belongs to.", None),
           ("timing", "every", "number", 5, "Read the status every (minutes)", "Meraki itself renews most of it every five minutes.", (2, 120)),
           ("timing", "clients", "number", 10, "Read the clients every (minutes)", "One request for each network, or more in large ones. 0: never.", (0, 1440)),
+          ("timing", "packets", "number", 60, "Read the packet errors of the switch ports every (minutes)", "One request for each switch, at most 12 at once. Switches with a problem come first, the others follow twice a day. 0: only when somebody asks.", (0, 1440)),
+          ("timing", "failures", "number", 30, "Read failed wireless connections every (minutes)", "Two requests for each network with access points. 0: never.", (0, 1440)),
+          ("timing", "signals", "number", 60, "Read the signal of wireless clients every (minutes)", "One request or more for each client, at most 12 clients at once. 0: only when somebody asks.", (0, 1440)),
           ("timing", "rate", "number", 4, "Requests per second at most", "Meraki allows 10 for each organization, for all programs together.", (1, 8)),
           ("list", "incidents", "flag", True, "Watch devices, internet uplinks and VPNs", "They get incidents, messages and dependencies like everything else that NetMedic watches.", None),
           ("list", "auto_add", "flag", False, "Add new Meraki devices to the list of devices by itself", "Only those that clearly do not exist there yet. Devices that exist are always joined by serial number or hardware address, and what is not clear waits for you under Cisco Meraki, Devices to check.", None),
           ("history", "port_days", "number", 90, "Keep the history of the ports for (days)", "Where devices were connected, and what changed at a port. Links that go up and down are kept for 30 days at most.", (7, 730)),
+          ("history", "fail_days", "number", 90, "Keep failed wireless connections for (days)", "By the hour, for each client and access point.", (7, 180)),
           ("history", "days", "number", 400, "Keep measured values for (days)", "Internet uplinks, access points and power. By the hour for two weeks, then by the day.", (30, 1500))]
 GROUPS = [("access", "Access", "Make an API key in the dashboard of Meraki. The guide shows it step by step."), ("scope", "What is read", "Press Test Connection first; then the organizations and networks can be chosen."), ("timing", "How often", ""), ("list", "Devices of NetMedic", ""), ("history", "How long it is kept", "")]
 # What the test asks for: (address, what it needs in the network, the words)
 PROBES = [("/devices/availabilities", None, "the status of the devices"), ("/switch/ports/statuses/bySwitch", "switch", "the switch ports"), ("/appliance/uplink/statuses", "appliance", "the internet uplinks"), ("/appliance/vpn/statuses", "appliance", "the VPN connections"),
-          ("/wireless/clients/overview/byDevice", "wireless", "the access points"), ("/firmware/upgrades", None, "the firmware updates"), ("/licenses/overview", None, "the licenses")]
+          ("/wireless/clients/overview/byDevice", "wireless", "the access points"), ("/assurance/alerts", None, "the alerts"), ("/firmware/upgrades", None, "the firmware updates")]
+SOON = 20                                                  # seconds after a synchronization in which nobody can order another one
 
 
 class Meraki(Service):
@@ -46,7 +53,7 @@ class Meraki(Service):
 
     def __init__(self, links):
         self.vault, self.budget, self._db, self.files = Vault(links.data), Budget(), None, threading.RLock()
-        self.log, self.seen, self.networks, self.answers = Log(lambda: self.db), {}, {}, {}
+        self.log, self.seen, self.networks, self.answers, self.running = Log(lambda: self.db), {}, {}, {}, None
         super().__init__(links)
         self.watch = merakiwatch.Watch(self)
 
@@ -97,12 +104,16 @@ class Meraki(Service):
     def picks(self, key):
         if key == "orgs":
             return sorted(([k, n] for k, n in dict({p["ref"]: p["name"] for p in self.parts("org")}, **self.seen).items()), key=lambda x: x[1].lower())
-        if key in ("nets", "places"):
+        if key in ("nets", "quiet", "places"):
             names = {p["ref"]: p["name"] for p in self.parts("net")}
             for found in self.networks.values():
                 names.update(found)
             return sorted(([k, n] for k, n in names.items()), key=lambda x: x[1].lower())
         return []
+
+    def loud(self, net):
+        """May this network raise alerts?"""
+        return net not in self.set.get("quiet", [])
 
     def place(self, net):
         """The location in NetMedic that a network of Meraki belongs to."""
@@ -127,7 +138,9 @@ class Meraki(Service):
         try:
             got = api.rows(path, query) if rows else api.ask(path, query)
         except UserError as e:
-            raise UserError(without(e, self.set["key"]))
+            x = UserError(without(e, self.set["key"]))
+            x.status = getattr(e, "status", 0) or 0
+            raise x
         with self.files:
             self.answers[key] = (now + keep, got)
         return got
@@ -178,7 +191,7 @@ class Meraki(Service):
 
     def clean_up(self, db, s, now, born):
         if self.used():
-            self.db.clean_up(now, 15, self.set["days"], self.set["port_days"])
+            self.db.clean_up(now, 15, self.set["days"], self.set["port_days"], self.set["fail_days"])
 
     # --- the test of the settings
 
@@ -227,22 +240,41 @@ class Meraki(Service):
             say(False, "%s: %s." % (name, str(e).rstrip(".")))
             return
         self.networks[org] = {ref_of(n.get("id")): text(n.get("name"), 120) for n in nets if ref_of(n.get("id"))}
-        types, missing = {t for n in nets for t in n.get("productTypes") or [] if isinstance(t, str)}, []
+        types, missing = {t for n in nets for t in n.get("productTypes") or [] if isinstance(t, str)}, {}
+        say(True, "%s: the key sees %d network%s." % (name, len(nets), "" if len(nets) == 1 else "s"))
         for path, needs, words in PROBES:
             if needs and needs not in types:
                 continue
             try:
-                api.ask("/organizations/%s%s" % (org, path), {} if "licenses" in path else {"perPage": 3})
+                api.ask("/organizations/%s%s" % (org, path), {"perPage": 4})
             except UserError as e:
                 if getattr(e, "status", 0) == 429:
                     raise
-                missing.append(words)
-        say(True, "%s: the key sees %d network%s." % (name, len(nets), "" if len(nets) == 1 else "s"))
-        if missing:
-            say(None, "%s: it may not read %s. Those pages stay empty. Give the administrator of this key the right to read the whole organization." % (name, ", ".join(missing)))
+                missing.setdefault(reason(getattr(e, "status", 0)), []).append(words)
+        if missing.get("denied"):
+            say(None, "%s: it may not read %s. Those pages stay empty; everything else works. The account of this key needs the right to read the whole organization. Full rights are not needed." % (name, ", ".join(missing["denied"])))
+        if missing.get("unsupported"):
+            say(None, "%s: Cisco Meraki does not offer %s for this organization. Everything else works." % (name, ", ".join(missing["unsupported"])))
+        if missing.get("failed"):
+            say(None, "%s: %s could not be read just now. This is probably a passing fault of Cisco Meraki; NetMedic tries again at each synchronization." % (name, ", ".join(missing["failed"])))
+        self.try_licences(api, org, name, text(record(x.get("licensing")).get("model"), 40), say)
         mine = next((a for a in rows(self.quiet(api, "/organizations/%s/admins" % org)) if me.get("email") and a.get("email") == me["email"]), None)
         if mine and mine.get("orgAccess") == "full":
             say(None, "%s: this key could also change settings. NetMedic never does, but a key of an administrator with the right to read is safer." % name)
+
+    @staticmethod
+    def try_licences(api, org, name, model, say):
+        """The licenses are asked at the address of their model, and that they cannot be read is no fault of the connection."""
+        try:
+            if model == "subscription":
+                api.ask("/administered/licensing/subscription/subscriptions", {"organizationIds[]": org, "perPage": 3})
+            else:
+                api.ask("/organizations/%s/licenses/overview" % org)
+        except UserError as e:
+            why = reason(getattr(e, "status", 0))
+            if why == "limited":
+                raise
+            say(None, "%s: the licenses could not be read (%s). %s" % (name, merakisync.ABLE[why][1].lower(), merakisync.explain(why, "licences")))
 
     # --- the watched parts, and the devices of NetMedic
 
@@ -255,13 +287,56 @@ class Meraki(Service):
 
     # --- reading
 
+    def state(self):
+        """As for every connection, but with the words of merakisync.standing."""
+        out = super().state()
+        if self.on or self.damaged:
+            d = merakisync.standing(self, time.time())
+            out.update(status=d["status"], text=d["text"])
+        return out
+
+    def run(self):
+        self.later = 0
+        super().run()
+        if self.later:                                     # Meraki has asked for more time than there is between two synchronizations
+            r = self.links.db.one("SELECT tried, next, error FROM service WHERE name = ?", self.name)
+            if r and r["next"] and not r["error"] and r["next"] < r["tried"] + self.later:
+                self.links.db.write(("UPDATE service SET next = ? WHERE name = ?", (r["tried"] + self.later, self.name)))
+
+    def order(self, now):
+        """Somebody wants a synchronization now. Raises UserError if there cannot be one yet."""
+        if not self.on:
+            raise UserError("turn the connection to Cisco Meraki on first")
+        wait = self.budget.ahead()
+        if wait > PATIENCE:
+            raise UserError("Cisco Meraki has asked NetMedic to wait. The synchronization begins by itself in %d seconds" % (wait + 1))
+        r = self.links.db.one("SELECT tried FROM service WHERE name = ?", self.name)
+        if self.busy:
+            return                                         # one is running: a second one beside it would only use up requests
+        if r and r["tried"] and 0 <= now - r["tried"] < SOON:
+            raise UserError("the last synchronization is only a few seconds old; try again in a moment")
+        self.links.hurry(self)
+
     def round(self, now):
         db, t = self.db, time.time()
-        r = Reader(self, self.api(), db, now)
+        r = self.links.db.one("SELECT worked FROM service WHERE name = ?", self.name)
+        p = self.running = merakisync.Progress(not (r and r["worked"]))
+        r = Reader(self, self.api(), db, now, p)
+        asked, error = 0, None
         try:
             r.round(lambda: not self.on)
+        except UserError as e:
+            error = e
+            raise
+        except Exception as e:
+            error = UserError("internal error: %s" % type(e).__name__)
+            raise
         finally:
-            db.note_asked(self.budget.take(), now)
+            use = self.budget.take()
+            asked = use["asked"]
+            db.note_asked(use, now)
+            merakisync.close(db, p, time.time(), asked, without(error, self.set["key"]) if error else None, getattr(error, "status", 0) or 0, r.stopped)
+            self.later = r.later
         n = lambda kind: db.one("SELECT count(*) AS n FROM part WHERE kind = ? AND gone IS NULL", kind)["n"]          # noqa: E731
         self.changed(now)
         return {"organizations": len(r.orgs), "networks": n("net"), "devices": n("dev"), "ports": n("port"), "clients": db.one("SELECT count(*) AS n FROM client WHERE online = 1")["n"], "seconds": round(time.time() - t, 1), "notes": r.notes[:20]}
@@ -269,6 +344,10 @@ class Meraki(Service):
     def changed(self, now):
         """A round has stored something new."""
         merakiwatch.join(self, now)
+        try:
+            merakifind.refresh(self, now)
+        except Exception:                                  # a finding is a help; the values themselves are there without it
+            journal.trouble("Cisco Meraki")
         self.watch.stale = True
         if self.links.trail:
             self.links.trail.safely(self.links.trail.meraki, self, now)
@@ -333,11 +412,11 @@ class Meraki(Service):
         """What was read when, for the Health Center: one row for each kind of information."""
         out = {}
         for r in self.db.all("SELECT * FROM job WHERE scope NOT LIKE '%:all'") if self.used() else ():
-            j = out.setdefault(r["name"], {"name": r["name"], "title": WORDS.get(r["name"], r["name"]), "worked": None, "failed": 0, "error": "", "refused": False, "places": 0, "got": 0})
+            j = out.setdefault(r["name"], {"name": r["name"], "title": WORDS.get(r["name"], r["name"]), "worked": None, "failed": 0, "error": "", "refused": False, "places": 0, "got": 0, "state": "works"})
             j["places"] += 1
             j["got"] += r["got"] or 0
             if r["error"]:
-                j.update(failed=j["failed"] + 1, error=r["error"], refused=j["refused"] or r["status"] in (401, 403))
+                j.update(failed=j["failed"] + 1, error=r["error"], refused=j["refused"] or r["status"] in (401, 403), state=reason(r["status"]))
             if r["worked"]:
                 j["worked"] = min(j["worked"] or r["worked"], r["worked"])
         return [out[k] for k in WORDS if k in out]

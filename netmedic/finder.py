@@ -81,6 +81,12 @@ def _cloudy(c, words):
     for r in rows:
         where = "%s, port %s" % (r["at"], r["port"]) if r["wired"] and r["at"] else "Wireless at %s" % r["at"] if r["at"] else ""
         out.append({"title": r["name"], "text": ", ".join(x for x in (r["ip"], where) if x), "why": ["Hardware address: " + r["mac"]] + (["Used by: " + r["user"]] if r["user"] and text in r["user"].lower() else []), "link": "#/meraki/clients?net=%s&mac=%s" % (quote(r["netref"]), r["mac"]), "icon": "workstation", "key": "client:" + r["mac"], "acts": {"trace": "client?net=%s&mac=%s" % (quote(r["netref"]), r["mac"]), "address": r["ip"]}})
+    bare = re.sub(r"[^0-9a-f]", "", text)
+    if len(bare) >= 4 and re.match(r"^[0-9a-f:. -]+$", text):          # a device that only tried to connect is nobody's client
+        shown = {r["mac"] for r in found}
+        for r in view.db.all("SELECT net, mac, sum(n) AS n FROM fail WHERE replace(mac, ':', '') LIKE ? GROUP BY net, mac LIMIT 20", "%" + bare + "%"):
+            if r["mac"] not in shown and r["net"] in view.refs("net"):
+                out.append({"title": view.called(r["mac"]), "text": "Cannot connect to the wireless network of %s, %d failed attempts" % (view.net(r["net"])["name"], r["n"]), "why": ["Hardware address: " + r["mac"]], "link": "#/meraki/failures?net=%s&mac=%s&one=1" % (quote(r["net"]), r["mac"]), "icon": "wifi", "key": "failed:%s/%s" % (r["net"], r["mac"])})
     from .merakiroutes import _ports
     if words:
         port = re.search(r"(?:^|\s)port\s+(\S+)$", text)

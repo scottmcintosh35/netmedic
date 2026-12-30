@@ -38,6 +38,14 @@ def office():
     g.devices[SW4]["ports"]["40"].update(enabled=False, status="Disabled", errors=["Port disabled"])
     g.plug(SW4, 41, "100 Mbps", duplex="half", warnings=["Port is running at half duplex"], name="Old machine", crc=211)
     g.devices[SW4]["ports"]["42"].update(status="Connected", speed="1 Gbps", duplex="full", errors=["High proportion of CRC errors"])
+    g.fails = {}
+    g.fail("N_1", "00:00:5e:00:63:01", AP1, 840)          # one device with an old password
+    g.fail("N_1", "00:00:5e:00:63:01", AP1, 9, "assoc", "Association fail", every=3000)
+    for n in range(5):
+        g.fail("N_1", "00:00:5e:00:62:%02x" % (2 * n + 2), AP1, 1, "dhcp", "DHCP timeout", last=4000 + 600 * n, ssid=1)
+    g.devices[AP1]["tries"] = {"assoc": 9, "auth": 840, "dhcp": 5, "dns": 0, "success": 310}
+    ap = g.devices[SW2]["ports"]["23"]
+    ap.update(speed="100 Mbps", errors=["1 Gigabit link failed, speed downshifted"], kbps=91000.0, out=86000.0)          # its cable is damaged; the access point still says 1000
     for n in range(1, 24):
         g.client("N_1", "00:00:5e:00:62:%02x" % n, "Tablet %d" % n, "192.0.2.%d" % (200 + n), AP2 if n % 2 else AP1, "", "40", "Staff" if n % 3 else "Guests")
     return g

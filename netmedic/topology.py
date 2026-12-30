@@ -12,7 +12,7 @@ A device without any of these stays without a line. That is no error: the page l
 import json
 import re
 
-from . import merakiwatch, unify, virtwatch
+from . import makers, merakiwatch, unify, virtwatch
 from .core import UserError
 from .dashstore import among, line, only, words
 from .netbox import port_key
@@ -209,7 +209,7 @@ def build(app, who, now):
     for d in rows:
         key = "device:%d" % d["id"]
         nodes.append({"id": key, "name": d["name"], "kind": kind_of(d, of.get(d["id"]), chosen.get(key)), "location": d["location"], "department": d["department"], "status": STATE[d["status"]],
-                      "state": d["status_text"], "address": d["address"] or d.get("ip") or "", "important": bool(d["important"]), "text": d["text"], "chosen": key in chosen})
+                      "state": d["status_text"], "address": d["address"] or d.get("ip") or "", "important": bool(d["important"]), "text": d["text"], "maker": makers.words(d["mac"]) if d["mac"] else "", "chosen": key in chosen})
     for n in db.all("SELECT * FROM node ORDER BY id"):
         nodes.append({"id": "node:%d" % n["id"], "name": n["name"], "kind": n["kind"], "location": n["site"], "department": n["department"], "status": "untested", "state": "Entered by hand. NetMedic does not measure it.", "address": "", "text": n["text"], "own": True})
     _measured(r, rows, found, extra)
