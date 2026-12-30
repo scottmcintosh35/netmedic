@@ -12,12 +12,14 @@ from .core import UserError
 from .merakifind import make, of, text_of
 from .merakistore import DAY, HOUR
 
-STEPS = {"assoc": "Association", "auth": "Authentication", "dhcp": "Address (DHCP)", "dns": "Name lookup (DNS)"}
+STEPS = {"unknown": "Unknown", "assoc": "Association", "auth": "Authentication", "dhcp": "Address (DHCP)", "dns": "Name lookup (DNS)"}
 RANGES = {"24h": DAY, "7d": 7 * DAY, "30d": 30 * DAY, "90d": 90 * DAY}
 GROUPS = {"client": "By client", "ap": "By access point", "ssid": "By wireless network", "reason": "By reason", "single": "Single failures"}
-MANY = .5                                                  # from this share on, one device is the reason
+MANY = .5                                                  # above this share, one device is the reason
 # reason: (words, what it means, causes, checks)
 WHY = {
+    "unknown": ("Unknown failure step", "Meraki did not identify a recognized connection step.", [],
+                ["Review the wireless event log for this client and time."]),
     "psk": ("Wrong wireless password", "The device does not prove that it knows the password of the wireless network (WPA-PSK).", ["The password was changed, and the device still uses the old one that it has saved.", "The password was entered wrong on the device.", "The device does not support the kind of encryption of this network."],
             ["Check the client's saved wireless credentials: remove the wireless network on the device and enter the password again.", "Ask whether the password was changed at about the time of the first failure.", "Compare the encryption of the network (WPA2, WPA3) with what the device supports."]),
     "radius": ("Sign-in refused (802.1X, RADIUS)", "The device or its user was not accepted by the RADIUS server, or the server did not answer.", ["The password or certificate of the user or device has expired.", "The RADIUS server cannot be reached, or its shared secret is wrong. Then everybody fails.", "The device does not trust the certificate of the server."],
@@ -35,7 +37,7 @@ def reason(step, kind):
     """Which of the explanations fits."""
     if step == "auth":
         return "radius" if re.search(r"802\.?1x|radius|\beap\b", kind, re.I) else "psk" if re.search(r"psk|pre-?shared|passphrase|password|4-way|handshake|sae", kind, re.I) else "auth"
-    return step if step in WHY else "auth"
+    return step if step in STEPS else "unknown"
 
 
 def pct(share):
@@ -56,9 +58,12 @@ def add_up(rows, key):
     """{key: {"n", "first", "last", "macs": {mac: n}, "aps", "ssids", "why": {(step, type): n}}}"""
     out = {}
     for r in rows:
-        g = out.setdefault(key(r), {"n": 0, "first": r["first"], "last": r["last"], "macs": {}, "aps": {}, "ssids": {}, "why": {}})
+        g = out.setdefault(key(r), {"n": 0, "first": r["first"], "last": r["last"], "macs": {}, "aps": {}, "ssids": {}, "why": {}, "client_reasons": {}})
         g["n"] += r["n"]
         g["first"], g["last"] = min(g["first"], r["first"]), max(g["last"], r["last"])
+        reasons = g["client_reasons"].setdefault(r["mac"], {})
+        why = reason(r["step"], r["type"])
+        reasons[why] = reasons.get(why, 0) + r["n"]
         for name, k in (("macs", r["mac"]), ("aps", r["serial"]), ("ssids", (r["net"], r["ssid"])), ("why", (r["step"], r["type"]))):
             g[name][k] = g[name].get(k, 0) + r["n"]
     return out
@@ -79,8 +84,8 @@ def focus(g):
     """Where the failures come from: {"kind": one, few, ssid, step or spread, "share", "macs"}. g: from add_up."""
     ranked = sorted(g["macs"].items(), key=lambda kv: -kv[1])
     one = ranked[0][1] / float(g["n"])
-    if one >= MANY:
-        return {"kind": "one", "share": one, "macs": [ranked[0][0]]}
+    if ranked[0][0] and one > MANY:
+        return {"kind": "one", "why": top(g["client_reasons"][ranked[0][0]])[0], "share": one, "macs": [ranked[0][0]]}
     few = sum(n for _, n in ranked[:3]) / float(g["n"])
     if len(ranked) > 5 and few >= .8 or 1 < len(ranked) <= 3:
         return {"kind": "few", "share": few, "macs": [m for m, _ in ranked[:3]]}
@@ -99,7 +104,7 @@ def sentence(g, where="on this access point", called=None):
         return ""
     f, (why, _) = focus(g), main_reason(g)
     if f["kind"] == "one":
-        step = {"psk": "Check the client's saved wireless credentials", "radius": "Check the account or certificate of this client", "auth": "Check the client's saved wireless credentials", "assoc": "Check the signal and the settings of this client", "dhcp": "Check why this client gets no address", "dns": "Check the name lookup of this client"}[why]
+        step = {"unknown": "Review this client’s wireless event log", "psk": "Check the client's saved wireless credentials", "radius": "Check the account or certificate of this client", "auth": "Check the client's saved wireless credentials", "assoc": "Check the signal and the settings of this client", "dhcp": "Check why this client gets no address", "dns": "Check the name lookup of this client"}[f["why"]]
         return "%s accounts for %s%d%% of wireless connection failures %s. %s before troubleshooting the access point." % ("One client", "" if f["share"] == 1 else "approximately ", pct(f["share"]), where, step)
     if f["kind"] == "few":
         return "%d clients account for approximately %d%% of wireless connection failures %s. Begin with these clients." % (len(f["macs"]), pct(f["share"]), where)
@@ -162,12 +167,14 @@ def findings(x, s, now):
         failed = total - t.get("success", 0)
         same = not total or abs(failed - g["n"]) <= max(5, .25 * max(failed, g["n"]))
         one = f["kind"] == "one"
+        overall = why
         if one:
+            why = f["why"]
             covered.add((ap["data"]["net"], f["macs"][0]))
         net, (sid, sn) = ap["data"]["net"], top(g["ssids"])
         out["wifi:" + serial] = (make("wifi", "%s: %s" % (ap["name"], "one client causes most of the failed connections" if one else "many wireless connections fail"), sentence(g), "Each failed try takes time on the channel that all clients share. As long as others connect without trouble, the access point itself is probably fine." if one else WHY[why][1], "attention", "probable",
                                       measured=[("Failed, by the records", g["n"]), ("Failed, of all tries", "%.1f%% (%d of %d)" % (share, failed, total) if share is not None else "Not known"), ("Clients that failed", len(g["macs"])), ("Client with most failures", "%s, %s (%d failures, %d%%)" % (called(top(g["macs"])[0]), top(g["macs"])[0], top(g["macs"])[1], pct(top(g["macs"])[1] / float(g["n"])))),
-                                                ("Most frequent reason", "%s: %s" % (STEPS.get(top(g["why"])[0][0], top(g["why"])[0][0]), top(g["why"])[0][1])), ("Wireless network", "%s (%d%%)" % (ssid_name(names, *sid), pct(sn / float(g["n"])))), ("Clients connected now", ap["live"].get("clients")), ("Time", "The last 24 hours, to the hour"), None if same else ("Uncertain", "The statistics of Cisco Meraki count %d failures and its records %d. The shares are computed from the records." % (failed, g["n"]))],
+                                                ("Most frequent reason overall", WHY[overall][0]), ("Leading client's most frequent reason", WHY[why][0]) if one else None, ("Wireless network", "%s (%d%%)" % (ssid_name(names, *sid), pct(sn / float(g["n"])))), ("Clients connected now", ap["live"].get("clients")), ("Time", "The last 24 hours, to the hour"), None if same else ("Uncertain", "The statistics of Cisco Meraki count %d failures and its records %d. The shares are computed from the records." % (failed, g["n"]))],
                                       causes=WHY[why][2], checks=WHY[why][3], affected=[called(m) for m in sorted(g["macs"], key=lambda m: -g["macs"][m])[:10]], value=g["n"], begun=g["first"], link=page(net, ap=ap["id"])), {"part": ap["id"], "net": net, "mac": f["macs"][0] if one else ""})
     for (net, mac), g in add_up(rows, lambda r: (r["net"], r["mac"])).items():
         if g["n"] < s["meraki_repeat"] or not mac:
@@ -212,6 +219,24 @@ class Failures:
             raise UserError("unknown range")
         return now - RANGES[span], now, span == "24h"
 
+    def matches(self, mac, q):
+        q = (q or "").strip().lower()
+        if not q or q in self.name(mac)["name"].lower():
+            return True
+        bare = re.sub(r"[^0-9a-f]", "", q)
+        return len(bare) >= 4 and re.fullmatch(r"[0-9a-f:. -]+", q) and bare in mac.lower().replace(":", "")
+
+    @staticmethod
+    def minimum(rows, f):
+        least = int(f["least"]) if re.fullmatch(r"[0-9]{1,7}", f.get("least") or "") else 0
+        if least <= 1:
+            return rows
+        totals = {}
+        for row in rows:
+            key = (row["net"], row["mac"])
+            totals[key] = totals.get(key, 0) + row.get("n", 1)
+        return [row for row in rows if totals[row["net"], row["mac"]] >= least]
+
     def rows(self, f):
         """The records that fit, added up."""
         a, b, day = self.window(f)
@@ -227,18 +252,13 @@ class Failures:
             at["ssid"] = int(f["ssid"])
         if f.get("step") in STEPS:
             at["step"] = f["step"]
-        q, bare, out = (f.get("q") or "").lower(), re.sub(r"[^0-9a-f]", "", (f.get("q") or "").lower()), []
+        out = []
         for r in taken(self.db, a, b, **at):
             if r["net"] not in nets or f.get("reason") and reason(r["step"], r["type"]) != f["reason"] or f.get("maker") and f["maker"].lower() not in makers.words(r["mac"]).lower():
                 continue
-            if q and q not in self.name(r["mac"])["name"].lower() and not (len(bare) >= 4 and re.match(r"^[0-9a-f:. -]+$", q) and bare in r["mac"].replace(":", "")):
-                continue
-            out.append(r)
-        least = int(f["least"]) if re.match(r"^\d{1,7}$", f.get("least") or "") else 0
-        if least > 1:
-            keep = {k for k, g in add_up(out, lambda r: (r["net"], r["mac"])).items() if g["n"] >= least}
-            out = [r for r in out if (r["net"], r["mac"]) in keep]
-        return out, a, b, day, ap
+            if self.matches(r["mac"], f.get("q")):
+                out.append(r)
+        return self.minimum(out, f), a, b, day, ap
 
     def name(self, mac):
         c = self.clients().get(mac)
@@ -333,6 +353,8 @@ class Failures:
         q = {"t0": iso(a // 300 * 300), "t1": iso(b // 300 * 300)}
         if ap:
             q["serial"] = ap["ref"]
+        if f.get("mac") and not makers.clean(f["mac"]):
+            return {"rows": [], "total": 0, "from": a, "to": b}
         if makers.clean(f.get("mac")):
             v = makers.clean(f["mac"])
             q["clientId"] = ":".join(v[i:i + 2] for i in range(0, 12, 2))
@@ -342,10 +364,18 @@ class Failures:
         for e in tried(self.v.x.live("/networks/%s/wireless/failedConnections" % f["net"], q, 240)):
             if f.get("step") and e["step"] != f["step"] or f.get("reason") and reason(e["step"], e["type"]) != f["reason"] or f.get("maker") and f["maker"].lower() not in makers.words(e["mac"]).lower():
                 continue
+            if not self.matches(e["mac"], f.get("q")):
+                continue
+            if any(k in q and str(q[k]) != str(e[field]) for k, field in (("serial", "serial"), ("clientId", "mac"), ("ssid", "ssid"))):
+                continue
+            e["net"] = f["net"]
+            out.append(e)
+        events = self.minimum(out, f)
+        out = []
+        for e in events:
             d = devs.get(e["serial"])
             out.append(dict(self.client(e["mac"]), time=e["time"], ap=d["name"] if d else e["serial"], apid=d and d["id"], ssid_name=ssid_name(self.names, f["net"], e["ssid"]), step=STEPS.get(e["step"], e["step"]), type=e["type"], reason_text=WHY[reason(e["step"], e["type"])][0], netref=f["net"]))
-        q = (f.get("q") or "").lower()
-        out = sorted((r for r in out if not q or q in r["name"].lower() or q in r["mac"]), key=lambda r: -r["time"])
+        out.sort(key=lambda r: -r["time"])
         return {"rows": out[:300], "total": len(out), "from": a, "to": b}
 
     def one(self, net, mac):

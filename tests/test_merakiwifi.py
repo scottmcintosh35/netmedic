@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from meraki_case import Case  # noqa: E402
 from netmedic import makers, merakifail, merakifind, merakiradio, tickettext  # noqa: E402
 from netmedic.core import UserError  # noqa: E402
-from netmedic.merakiread import moment  # noqa: E402
+from netmedic.merakiread import moment, tried  # noqa: E402
 from sim_meraki import AP1, AP2, LAPTOP, PC, PRINTER  # noqa: E402
 from test_virtpages import Call  # noqa: E402
 from test_virtwatch import ADMIN  # noqa: E402
@@ -35,6 +35,45 @@ class Failing(Case):
 
     def ap(self, serial=AP1):
         return self.x.db.by_ref("dev")[serial]["id"]
+
+    def test_leading_client_has_a_different_reason(self):
+        self.g.fail("N_1", LOST, AP1, 30, "dns", "DNS timeout")
+        self.g.fail("N_1", LOST, AP1, 25, "assoc", "Association fail")
+        self.g.fail("N_1", OTHER, AP1, 45)
+        self.go()
+        d = self.fails(net="N_1", ap=self.ap())
+        self.assertEqual(d["sum"]["reason"], "psk")
+        self.assertIn("name lookup", d["says"])
+        finding = next(x for x in self.call("/devices/%d" % self.ap())["findings"] if x["kind"] == "wifi")
+        self.assertEqual(finding["checks"], merakifail.WHY["dns"][3])
+
+    def test_equal_counts_have_no_leader(self):
+        for mac in (LOST, OTHER):
+            self.g.fail("N_1", mac, AP1, 15)
+        self.go()
+        self.assertIn("2 clients account", self.fails(net="N_1")["says"])
+
+    def test_unknown_steps_stay_unknown(self):
+        for step in (None, "futureStep"):
+            e = tried([dict(ts="2026-12-29T00:00:01Z", failureStep=step, clientMac=LOST)])[0]
+            self.assertEqual(e["step"], "unknown")
+            if step:
+                self.assertIn(step.lower(), e["type"].lower())
+            g = merakifail.add_up([dict(e, first=1, last=2, n=10, net="N_1")], lambda r: 0)[0]
+            self.assertEqual(merakifail.main_reason(g), ("unknown", 10))
+            self.assertIn("event log", merakifail.sentence(g))
+
+    def test_live_filters_match_groups(self):
+        self.flood()
+        self.go()
+        for q in (LOST.upper().replace(":", "-"), LOST.replace(":", ""), "5E0063"):
+            f = dict(net="N_1", q=q, step="assoc", least="9")
+            self.assertEqual(self.fails(**f)["sum"]["n"], 9)
+            self.assertEqual(self.call("/failures/single", **f)["total"], 9)
+            f["least"] = "10"
+            self.assertIsNone(self.fails(**f)["sum"])
+            self.assertEqual(self.call("/failures/single", **f)["total"], 0)
+        self.assertEqual(self.call("/failures/single", net="N_1", least="2", step="dhcp")["total"], 0)
 
     def test_one_client_causes_nearly_everything(self):
         self.flood()
