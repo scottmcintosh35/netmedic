@@ -382,7 +382,8 @@ def status(d, target, s, now, awaited=False):
 
 def show(d, monitor, s, now):
     t = monitor.targets.get("device:%d" % d["id"])
-    st, words = status(d, t, s, now, d["source"] == "glpi" and d["id"] in monitor.awaited())
+    st, words = status(d, t, s, now, d["source"] == "glpi" and not d["last"] and not d["checked"]
+                       and (not d["ip"] or d["address"]) and d["id"] in monitor.awaited())
     return dict({k: d[k] for k in ("id", "name", "text", "category", "address", "mac", "ip", "location", "department", "notes", "state", "source", "created", "first", "last")}, important=bool(d["important"]), tell=bool(d["tell"]), schedule=schedule_of(d), status=st, status_text=words, vendor=kernel.vendor(d["mac"]))
 
 
@@ -445,8 +446,15 @@ def narrow(out, get, most=100):
            (not get("verified") or d.get("verified", "no") == get("verified")) and (not get("location") or d["location"] == get("location")) and (not get("department") or d["department"] == get("department"))]
     fit = [d for d in fit for t in [text(d)] if all(w in t for w in words)] if words else fit
     if get("sort"):                                        # what is not known comes last in both directions
-        known = [d for d in fit if sort_key(d, get("sort"), kinds) not in ("", None)]
-        fit = sorted(known, key=lambda d: sort_key(d, get("sort"), kinds), reverse=get("order") == "down") + [d for d in fit if sort_key(d, get("sort"), kinds) in ("", None)]
+        known, missing = [], []
+        for d in fit:
+            key = sort_key(d, get("sort"), kinds)
+            if key in ("", None):
+                missing.append(d)
+            else:
+                known.append((key, d))
+        known.sort(key=lambda pair: pair[0], reverse=get("order") == "down")
+        fit = [d for _, d in known] + missing
     pages = max(1, (len(fit) + most - 1) // most)
     page = min(pages - 1, max(0, int(get("page")) if get("page").isdigit() and len(get("page")) < 7 else 0))
     named = lambda f: sorted({d[f] for d in by["known"] if d[f]}, key=str.lower)          # noqa: E731

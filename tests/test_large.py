@@ -49,6 +49,30 @@ class Pages(unittest.TestCase):
         self.assertEqual(r.status, status, (path, data[:200]))
         return json.loads(data)
 
+    def test_local_preview_and_sort_work(self):
+        self.app.look.shelf.clear()
+        with mock.patch("netmedic.inventory.decorate", side_effect=AssertionError):
+            brief = self.get("/api/devices?brief=1")
+            self.assertTrue(any(d["state"] == "known" for d in brief["devices"]))
+        with mock.patch.object(devices, "sort_key", wraps=devices.sort_key) as make:
+            page = self.get("/api/devices?page=0&sort=name")
+            self.assertEqual(make.call_count, page["fit"])
+
+    def test_first_map_returns_the_right_layout(self):
+        def save(group, places):
+            self.con.request("POST", "/api/map/layout", json.dumps({"group": group, "places": places}), {"Cookie": self.cookie, "X-Netmedic": "1"})
+            r = self.con.getresponse()
+            self.assertEqual(r.status, 200, r.read())
+
+        for group, xy in (("location", [30, 40]), ("", [50, 60])):
+            save(group, {"device:1": xy})
+            self.addCleanup(save, group, {})
+            first = self.get("/api/map?group=auto")
+            self.assertEqual(first["group"], group)
+            self.assertEqual(first["places"]["device:1"], xy)
+            with mock.patch("netmedic.topology.places", side_effect=AssertionError):
+                self.assertEqual(set(self.get("/api/map?group=auto&have=" + first["mark"])), {"now", "mark"})
+
     def test_the_list_of_devices_comes_in_pages(self):
         every = self.get("/api/devices")["devices"]
         known = [d["name"] for d in every if d["state"] == "known"]

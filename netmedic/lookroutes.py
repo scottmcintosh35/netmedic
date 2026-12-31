@@ -134,11 +134,16 @@ def _map(c, rest):
     if c.method == "GET" and not rest:
         d = topology.cached(c.app, c.who, c.now)
         d["mark"] = d.get("mark") or hashlib.sha256(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()[:16]
-        group = c.get("group") if c.get("group") in dict(topology.GROUPS) else ""
-        at, whose = topology.places(db, c.who, group)
         if c.get("have") == d["mark"]:
             return {"now": c.now, "mark": d["mark"]}
-        return dict(d, now=c.now, places=at, arranged=whose, may=allowed(c.who, "map"))
+        group = c.get("group") if c.get("group") in dict(topology.GROUPS) else ""
+        at, whose = topology.places(db, c.who, group)
+        # On first visit choose the layout before sending hundreds of nodes over the wire.
+        if c.get("group") == "auto" and not whose and len(d["nodes"]) > 150:
+            if 2 < len({n.get("location") for n in d["nodes"]}) <= 40:
+                group = "location"
+                at, whose = topology.places(db, c.who, group)
+        return dict(d, now=c.now, group=group, places=at, arranged=whose, may=allowed(c.who, "map"))
     if c.method == "POST" and rest == "/layout":
         topology.arrange(db, c.who, c.body(1 << 20))
         return {"ok": True}
