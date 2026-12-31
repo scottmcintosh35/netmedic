@@ -5,7 +5,7 @@ if (Test-Path -LiteralPath $Output) { throw "Move the existing $Output before ex
 docker build --tag $Image "$PSScriptRoot"
 if ($LASTEXITCODE -ne 0) { throw 'Docker build failed.' }
 $Version = docker run --rm $Image --version
-if ($LASTEXITCODE -ne 0 -or "$Version" -notmatch 'netmedic 1\.13\.2') { throw "Unexpected version: $Version" }
+if ($LASTEXITCODE -ne 0 -or "$Version" -notmatch 'netmedic 1\.15\.2') { throw "Unexpected version: $Version" }
 docker run --rm --entrypoint /bin/sh $Image -c 'test -x /usr/bin/ssh && test -x /usr/bin/ssh-keygen'
 if ($LASTEXITCODE -ne 0) { throw 'OpenSSH check failed.' }
 docker save --output "$Output" $Image

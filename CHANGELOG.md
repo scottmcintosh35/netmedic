@@ -4,6 +4,7 @@
 
 * The columns of the Devices list can be resized: drag the line at the right of a heading, double-click it to fit the content, or use the arrow keys. **Fit to content** does it for all columns, **Reset the widths** goes back.
 * **Compact rows** show each device in one line; point at a cell to read the rest. Widths and rows stay in the browser.
+* `Build-NetMedic.ps1` expected version 1.13.2 and stopped after building the image.
 
 ## 1.15.1
 
