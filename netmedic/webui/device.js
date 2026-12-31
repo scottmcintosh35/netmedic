@@ -70,7 +70,14 @@ export async function devicePage(main, id, query, part = "") {
 
 function overview({id, failed, load}) {
   const facts = h("div"), now = h("div"), notes = h("div"), net = networkPanel(id, load), [others, stop] = aboutDevice(id, ["ports"]);
-  return {parts: [h("div", {class: "widgets"}, h("div", {class: "stack"}, now, aboutHere({device: id}), others), h("div", {class: "stack"}, facts, net.box, notes))], stop, draw(d) {
+  const security = h("div");
+  if (linked("wazuh") && can("technical details")) {
+    api("/api/wazuh/device/" + id).then(rows => {
+      if (rows.length) redraw(security, panel("Possible Wazuh matches", rows.map(r =>
+        h("p", null, h("a", {href: "#/wazuh?problem=" + r.id}, "Level " + r.level + " · " + r.title)))));
+    }).catch(() => { security.textContent = "Wazuh matches unavailable."; });
+  }
+  return {parts: [h("div", {class: "widgets"}, h("div", {class: "stack"}, now, security, aboutHere({device: id}), others), h("div", {class: "stack"}, facts, net.box, notes))], stop, draw(d) {
     net.draw(d);
     const target_ = x => x.address || x.ip || x.mac, lookFor = x => button("Look for it now", "search", async ev => { const b = ev.currentTarget; b.disabled = true; try { say((await api(`/api/devices/${id}/look`, {body: {}, patience: 30000})).said || "Done"); await load(); } catch (e) { failed(e); b.disabled = false; } });
     const x = d.device, target = x.address || x.ip, next = d.windows.find(w => !w.now), going = d.windows.find(w => w.now);

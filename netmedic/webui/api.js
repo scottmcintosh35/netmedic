@@ -149,8 +149,14 @@ export const linked = name => !!state.me && (state.me.links || []).includes(name
 /** The list of devices, and what other systems know about them. */
 export const deviceTabs = here => (linked("netbox") || linked("glpi")) && can("devices") ? h("nav", {class: "tabs", "aria-label": "Devices"}, [["devices", "In the network"], ["glpi", "GLPI"], ["netbox", "NetBox"]].filter(([k]) => k === "devices" || linked(k)).map(([page, text]) => h("a", {href: "#/" + page, "aria-current": page === here ? "page" : null}, text))) : null;
 /** Which other systems know a device. */
-const MARKS = {glpi: ["healthy", "GLPI Verified"], netbox: ["healthy", "NetBox Verified"], zabbix: ["pulse", "Zabbix Monitored"], snmp: ["local", "SNMP Enabled"], desk: ["mail", "Zoho Desk Ticket"]};
-export const marks = list => (list || []).length ? h("span", {class: "marks"}, list.map(k => h("span", {class: "badge", "data-mark": k}, icon(MARKS[k][0], 15), MARKS[k][1]))) : null;
+const MARKS = {meraki: ["wifi", "Cisco Meraki"], glpi: ["healthy", "GLPI Verified"], netbox: ["healthy", "NetBox Verified"], zabbix: ["pulse", "Zabbix Monitored"], snmp: ["local", "SNMP Enabled"], desk: ["mail", "Zoho Desk Ticket"]};
+export function marks(list) {
+  const known = Array.isArray(list) ? list.filter(k => typeof k === "string" && Object.prototype.hasOwnProperty.call(MARKS, k)) : [];
+  return known.length ? h("span", {class: "marks"}, known.map(k => {
+    const [pic, text] = MARKS[k];
+    return h("span", {class: "badge", "data-mark": k}, icon(pic, 15), text);
+  })) : null;
+}
 /** The pages about the monitoring belong together. */
 export const monitorTabs = here => h("nav", {class: "tabs", "aria-label": "Monitoring"}, [["monitor", "Now"], can("incidents") && ["outages", "Outages"], ["incidents", "Incidents"], ["warnings", "Early warnings"], ["calendar", "Calendar"], ["changes", "What Changed?"], (linked("wazuh") || can("connections")) && can("technical details") && ["wazuh", "Wazuh"], linked("zabbix") && can("technical details") && ["zabbix", "Zabbix"], linked("traps") && can("devices") && ["traps", "Traps"], linked("desk") && can("technical details") && ["tickets", "Tickets"]].filter(x => x && (!state.me || state.me.here || ["incidents", "calendar"].includes(x[0]))).map(([p, t]) => h("a", {href: "#/" + p, "aria-current": p === here ? "page" : null}, t)));
 // Fields of a form: each gives [the element, the element with its label and help].

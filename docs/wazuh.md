@@ -1,4 +1,4 @@
-# Wazuh in NetMedic 1.14.0
+# Wazuh in NetMedic 1.14.1
 
 ## Connect the indexer
 
@@ -10,6 +10,14 @@
 6. Optionally grant read access to `wazuh-monitoring-*` for agent statuses and `wazuh-states-vulnerabilities-*` for current vulnerabilities. Enable each source separately. Missing access or incompatible fields appear on that tab. The monitoring view shows the latest observation per agent in the last day. Agents with no observations are absent. Vulnerabilities are grouped by CVE and affected agent.
 
 A 401 indicates rejected credentials. For 403, check the index permissions and scroll permissions. For a missing index, verify the deployment's index names. If a certificate fails, fix the CA or hostname. Do not turn off TLS verification.
+
+If a host-networked installation already uses a local SSH forward to a loopback-only indexer, keep that forward in place. For example, use `https://127.0.0.1:19200` when the forward listens there and the indexer certificate covers 127.0.0.1. Keep the issuing CA configured.
+
+## Review the dashboard
+
+Choose **Exact agent** to isolate a computer by its agent ID. Keyword search also matches provider names and other visible fields. Select a column heading to sort. Select a count to open its view. **Synchronize now** requests a refresh for authorized administrators. The progress count starts over for each source.
+
+Matching Guest API alerts across rules and vulnerability alerts for the same software share a display row per agent and snapshot state. Expand the row to see each rule, acknowledge it, mute it or open its ticket. Existing ticket links stay valid. The Vulnerabilities tab groups current findings by computer, software, severity or CVE. Valid CVE links open NVD in a separate tab only when clicked. A new successful refresh populates the additional fields after upgrading.
 
 ## Work a problem
 
