@@ -165,11 +165,12 @@ function workspace() {
 
   return Object.assign(b, {box, known,
     /** Begin with what was open before the page was loaded again. */
-    async begin() {
+    async begin(device) {
       let saved = [];
       try { saved = JSON.parse(kept.get(mark("layout")) || "[]"); } catch { /* begin anew */ }
       if (!saved.length && !can("accounts")) return;
-      const info = await b.info(0), all = info.connections || [], waiting = [];
+      // Fetch once for the toolbar and the initial pane. Restoring saved SSH tabs needs all connections.
+      const key = saved.length ? 0 : device, info = await b.info(key), all = info.connections || [], waiting = [];
       if (info.ssh.shell) {
         const first = h("input", {type: "checkbox", checked: stored(mark("default")) === "shell"});
         first.addEventListener("change", () => {
@@ -180,23 +181,24 @@ function workspace() {
         bar.insertBefore(h("label", {class: "plaincheck small"}, first, "Default in Advanced"), bar.querySelector(".tw-gap"));
         b.defaultShell = () => first.checked && state.mode === "advanced";
       }
-      if (!saved.length) return;
+      if (!saved.length) return info;
       b.panes.restore(saved, k => {
         const c = k.kind === "ssh" && all.find(x => x.id === k.id), s = k.kind === "ssh" && (info.sessions || []).find(x => x.id === k.session);
         if (k.kind === "choose" || (k.kind === "ssh" && !c && !s)) return null;
         const pane = blank(k.device || {id: (c || s).device, name: (c || s).device_name}, k.kind === "ssh" ? (c || s).name : "Guided · " + k.device.name, loading());
-        waiting.push([pane, () => k.kind === "ssh" ? s ? resume(s, all) : sshPane(b, c, null, true) : guidedPane(b, k.device)]);
+        waiting.push([pane, () => k.kind === "ssh" ? s ? resume(s, all) : sshPane(b, c, null, true) : guidedPane(b, k.device, k.device.id === key ? info : null)]);
         return pane;
       });
       await Promise.all(waiting.map(([pane, make]) => become(pane, make()).catch(() => {})));
+      return key === device ? info : null;
     },
-    async guided(id) {
+    async guided(id, initial) {
       const there = b.panes.all().find(p => p.kind === "guided" && p.device.id === id);
       if (there) { b.panes.pick(there); return there; }
-      return become(b.panes.add(blank({id, name: names[id] || "…"}, "Guided", loading())), of(id).then(d => guidedPane(b, d)));
+      return become(b.panes.add(blank({id, name: names[id] || "…"}, "Guided", loading())), of(id).then(d => guidedPane(b, d, initial)));
     },
-    async connect(id) {
-      const info = await b.info(0), c = (info.connections || []).find(x => String(x.id) === id);
+    async connect(id, initial) {
+      const info = initial || await b.info(0), c = (info.connections || []).find(x => String(x.id) === id);
       if (!c) throw new Error("This connection does not exist, or it is not shared with you.");
       if (c.why) throw new Error(c.why + ".");
       return become(b.panes.add(blank({id: c.device, name: c.device_name, ip: c.ip}, c.name, loading())), sshPane(b, c));
@@ -221,13 +223,13 @@ export async function terminalPage(main, id, query) {
   state.leave = () => { shown = false; stop(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); b.box.remove(); };
   b.error("");
   try {
-    if (fresh) await b.begin();
+    const initial = fresh ? await b.begin(query.get("connect") ? 0 : key) : null;
     if (!shown) return;
     const connect = query.get("connect"), run = query.get("ping") ? "ping" : query.get("run");
     if (connect || run) history.replaceState(null, "", "#/terminal" + (key ? "/" + key : ""));          // loading the page again does not run it again
-    if (connect) await b.connect(connect);
+    if (connect) await b.connect(connect, initial);
     else if (!key && !run && !b.panes.size() && b.defaultShell?.()) await b.openLocal();
-    else if (run || !b.panes.size() || (key && !b.panes.all().some(p => p.device.id === key))) { const p = await b.guided(key); if (run === "quick") p.preset("quick"); else if (run) p.run([run]); }
+    else if (run || !b.panes.size() || (key && !b.panes.all().some(p => p.device.id === key))) { const p = await b.guided(key, initial); if (run === "quick") p.preset("quick"); else if (run) p.run([run]); }
     else if (key && b.panes.current().device.id !== key) b.panes.pick(b.panes.all().find(p => p.device.id === key));
     else b.panes.current().focus();
   } catch (e) { b.fail(e); }
