@@ -21,6 +21,7 @@ export default ({open, post, must, has, sleep}) => {
         const badges = marks(["glpi", "meraki", "future", "snmp"]);
         return [Array.from(badges.querySelectorAll("[data-mark]"), el => el.textContent), marks(["future"]) === null];`);
       must(labels[0].join("|") === "GLPI Verified|Cisco Meraki|SNMP Enabled" && labels[1], "unexpected device badges");
+      return p;
     },
     async "meraki: from the menu to a switch and one of its ports"() {
       const p = await start(""); await p.click("#side a", "Cisco Meraki"); await p.until('$$("#main .mcard").length > 8', "the numbers"); has(await p.text(), "Main office", "AP Hall", "Firewall A", "Active (inferred)", "Configured primary", "VPN peers", "Next step", "How this is worked out"); await p.shot("meraki-overview");
