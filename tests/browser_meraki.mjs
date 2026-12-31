@@ -1,5 +1,6 @@
 // What is new in 1.13.0 in a real browser: the pages about Cisco Meraki, the picture of a switch, searching and tracing.
 // Started by   node tests/browser.mjs --meraki [WORD]
+import {widths} from "./widths.mjs";
 const get = (p, path) => p.js(`return await (await fetch(${JSON.stringify("/api/" + path)})).json()`);
 let ids = null;
 async function known(p) {
@@ -14,6 +15,7 @@ export const pages = async p => { const x = await known(p), lap = (await get(p, 
 export default ({open, post, must, has, sleep}) => {
   const start = async (hash, mode = "technician", o = {}) => { const p = await open(o); await p.js(`localStorage.setItem("mode", "${mode}")`); await p.js("window.before = true"); await p.cmd("Page.reload"); await p.until('!window.before && $("#shell") && !$("#shell").hidden', "the page"); await p.go(hash); return p; };
   return {
+    async "lists: columns are resized, rows get compact, and both are kept"() { const p = await start("meraki"); for (const x of ["meraki/devices", "meraki/clients", "meraki/ports"]) await widths(p, must, x); return p; },
     async "meraki: device badges tolerate unknown sources"() {
       const p = await start("devices");
       await p.until('$("#d-q")', "device filters");

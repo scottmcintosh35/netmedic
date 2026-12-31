@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 const src = readFileSync(new URL("../netmedic/webui/wazuhrows.js", import.meta.url));
-const {matches, problems, vulnerabilities} = await import("data:text/javascript;base64," + src.toString("base64"));
+const {across, matches, problems, vulnerabilities} = await import("data:text/javascript;base64," + src.toString("base64"));
 const a = {agent:"1", name:"Example", id:1, events:["257"], rollup:"same", count:1597, level:9, first:10, last:12};
 const b = {...a, id:2, count:151, level:10, first:8, last:11, ack:"tech"};
 const groups = problems([a,b,{...a,agent:"2"},{...a,quiet:true}]);
 assert.equal(groups.length,3);
 const g = groups[0];
 assert.deepEqual([g.count,g.level,g.first,g.last,g.children[1].ack],[1748,10,8,12,"tech"]);
+const one = {id:5, agent:"1", name:"A", rule:"9", title:"Disk error", provider:"disk", events:["7"], category:"Other", count:3, level:7, first:10, last:20, current:true, quiet:false};
+const many = across([one,{...one,id:3,agent:"2",name:"B",count:4,level:9,first:5,last:30},{...one,id:6,agent:"3",events:["11"]},{...one,id:7,agent:"4",quiet:true},{...one,id:8,agent:"1",account:"x"}]);
+assert.deepEqual(many.map(r => [r.id,r.agents,r.count,r.level,r.first,r.last,r.children.length]),[[3,2,7,9,5,30,2],[6,undefined,3,7,10,20,1],[7,undefined,3,7,10,20,1],[8,undefined,3,7,10,20,1]]);
+assert.deepEqual(across([one,{...one,id:9}]).map(r => r.computers),[undefined,undefined]);
 assert.equal(matches({...a,provider:"SRMSVC"},"2","rms"),false);
 assert.equal(matches({...a,advice:"SRMSVC"},"","rms"),false);
 const v = {cve:"CVE-2024-1234",hosts:{"1":"A","2":"B"},severity:"High",

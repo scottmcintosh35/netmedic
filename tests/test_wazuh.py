@@ -27,6 +27,40 @@ def alert(event="257", agent="141", level=9, at=NOW-10):
                              "eventdata": {"data": "VMware Guest API is not running in a Virtual Machine, 2"}}}}
 
 
+class Indexer:
+    """Answers like the indexer: counts in pieces of half an hour, searches in ranges, and a scroll of two documents at a time."""
+    def __init__(self, docs, counts=True):
+        self.docs, self.counts, self.read, self.reads, self.open = list(docs), counts, 0, [], {}
+
+    def __call__(self, url, ca=None, method="GET", data=None, headers=None):
+        if method == "DELETE":
+            return 200, {}, {}
+        if "scroll_id" in data:
+            return 200, {}, self.page(data["scroll_id"])
+        found = []
+        for i, d in enumerate(self.docs):
+            at = datetime.datetime.fromisoformat(d["timestamp"]).timestamp() * 1000 if isinstance(d, dict) and "timestamp" in d else NOW * 1000 - 5000
+            fits = lambda q: all(f(q) for f in (lambda q: at >= q["gte"], lambda q: at < q["lt"]))          # noqa: E731, B023
+            rules = data["query"]["bool"]["filter"]
+            if all(fits(f["range"]["timestamp"]) if "timestamp" in f.get("range", {}) else any(fits(o["range"]["timestamp"]) for o in f["bool"]["should"]) if "bool" in f else True for f in rules):
+                found.append((i, d, at))
+        if "aggs" in data:
+            if not self.counts:
+                return 400, {}, {"error": "unknown"}
+            n = {}
+            for _, _, at in found:
+                n[at // 1800000] = n.get(at // 1800000, 0) + 1
+            return 200, {}, {"hits": {"total": {"value": len(found), "relation": "eq"}}, "aggregations": {"pieces": {"buckets": [{"key": k * 1800000, "doc_count": v} for k, v in n.items()]}}}
+        self.read += len(found)
+        self.reads.append(len(found))
+        self.open["c"] = [{"_index": "x", "_id": str(i), "_source": d} for i, d, _ in found]
+        return 200, {}, dict(self.page("c"), hits={"total": {"value": len(found), "relation": "eq"}, "hits": self.last})
+
+    def page(self, cursor):
+        self.last, self.open[cursor] = self.open[cursor][:2], self.open[cursor][2:]
+        return {"_scroll_id": cursor, "hits": {"hits": self.last}}
+
+
 class Problems(Installation):
     def setUp(self):
         super().setUp()
@@ -57,6 +91,104 @@ class Problems(Installation):
         two["data"]["srcip"] = "192.0.2.1"
         self.assertFalse(wazuh.finding(two)[3]["rollup"])
 
+    def sync(self, server, at=NOW):
+        with patch.object(wazuh.connections, "request", side_effect=server):
+            return self.x.round(at)
+
+    def test_only_what_changed_is_read_again(self):
+        server = Indexer([alert(at=NOW - h * 3600 - 60) for h in range(24)] * 3)
+        info = self.sync(server)
+        self.assertEqual((info["events"], info["read"]), (72, 72))
+        self.assertEqual(self.sync(server)["read"], 0)
+        server.docs.append(alert(at=NOW + 30))
+        info = self.sync(server, NOW + 60)
+        self.assertEqual(info["events"], 73)
+        self.assertLess(info["read"], 8)
+        server.docs.append(alert("300", at=NOW - 10 * 3600))          # one that has arrived much too late
+        info = self.sync(server, NOW + 60)
+        self.assertEqual(info["events"], 74)
+        self.assertLess(info["read"], 8)
+        whole = wazuh.Wazuh(self.links)          # the same as if everything had been read
+        whole.set = dict(self.x.set)
+        for later in (3 * 3600, 23 * 3600, 25 * 3600):
+            a = self.sync(server, NOW + later)
+            rows = lambda x: sorted((r["title"], r["count"], r["first"], r["last"], r["events"], r["level"]) for r in x.page(NOW + later, False)["rows"] if r["current"])          # noqa: E731, B023
+            mine = rows(self.x)
+            whole.kept = None
+            with patch.object(wazuh.connections, "request", side_effect=server):
+                b = whole.round(NOW + later)
+            self.assertEqual((a["events"], mine), (b["events"], rows(whole)))
+
+    def test_other_settings_read_everything(self):
+        server = Indexer([alert()] * 5)
+        self.sync(server)
+        self.x.set = dict(self.x.set, minimum=12)
+        self.assertEqual(self.sync(server)["read"], 5)
+        self.x.moved()
+        self.assertEqual(self.sync(server)["read"], 5)
+
+    def test_server_that_cannot_count(self):
+        server = Indexer([alert()] * 5, counts=False)
+        self.assertEqual([self.sync(server)["read"], self.sync(server)["events"]], [5, 5])
+        self.assertEqual(server.read, 10)
+
+    def test_failed_refresh_keeps_what_is_there(self):
+        server = Indexer([alert()] * 5)
+        self.sync(server)
+        server.docs.append(alert("300"))
+        with patch.object(wazuh, "documents", side_effect=UserError("no")), self.assertRaises(UserError):
+            self.sync(server)
+        self.assertEqual(self.x.page(NOW, False)["rows"][0]["count"], 5)
+        self.assertEqual(self.sync(server)["events"], 6)
+
+    def test_bad_alerts_are_left_out_and_counted(self):
+        bad = [dict(alert(), agent={}), dict(alert(), rule={"id": "1", "level": "high"}), None, dict(alert(), rule="text")]
+        info = self.sync(Indexer([alert()] * 3 + bad))
+        self.assertEqual((info["events"], info["skipped"]), (3, 4))
+        self.assertIn("no valid agent", info["why"])
+        server = Indexer([alert()] * 3 + bad)
+        self.assertEqual([self.sync(server)["skipped"], self.sync(server)["skipped"]], [4, 4])
+        late = dict(alert(), timestamp="yesterday")
+        self.assertEqual(sum(p["count"] for p in wazuh.gather([alert(), late], {NOW // 1800 - 1, NOW // 1800})[0].values()), 2)
+        with self.assertRaisesRegex(UserError, "None of the 4 alerts"):
+            self.sync(Indexer(bad))
+        self.assertFalse(self.x.page(NOW, False)["rows"][0]["quiet"])
+        lost = []
+        good = dict(id="001", timestamp=alert()["timestamp"], status="active")
+        self.assertEqual((len(wazuh.optional("agents", [good, dict(good, id="002", status="")], lost)), len(lost)), (1, 1))
+        with self.assertRaises(UserError):
+            wazuh.optional("agents", [dict(good, status="")])
+
+    def test_mute(self):
+        self.monitor.open_store()
+        self.x.set["notify"] = True
+        put = lambda n, level=12, at=NOW: self.x.publish(wazuh.grouped([alert(level=level)] * n), {}, at)          # noqa: E731
+        row = lambda at=NOW: self.x.page(at, False)["rows"][0]          # noqa: E731
+        told = lambda: sum(r["count"] for r in self.monitor.store.all("SELECT count FROM notice"))          # noqa: E731
+        put(10)
+        for until, days in (("day", 1), ("week", 7), ("month", 30)):
+            self.x.change(row()["id"], "mute", "Tech", NOW, until)
+            self.assertEqual(row()["muted"], NOW + days * 86400)
+        self.x.change(row()["id"], "mute", "Tech", NOW, "worse")
+        for n in (10, 25, 29):
+            put(n)
+            self.assertGreaterEqual(row()["muted"], wazuh.WORSE)
+        self.assertEqual(told(), 1)
+        put(30)          # three times as many, and 20 more
+        self.assertEqual((row()["muted"], told()), (0, 2))
+        self.x.change(row()["id"], "mute", "Tech", NOW, "worse")
+        put(30, level=15)
+        self.assertEqual((row()["muted"], told()), (0, 3))
+
+    def test_several_at_once(self):
+        self.x.publish(wazuh.grouped([alert(), alert(agent="142"), alert(agent="143")]), {}, NOW)
+        ids = [r["id"] for r in self.x.page(NOW, False)["rows"]]
+        self.x.change(ids[:2] + [999], "ack", "Tech", NOW)
+        self.assertEqual(sum(r["ack"] == "Tech" for r in self.x.page(NOW, False)["rows"]), 2)
+        for keys, action, until in (([], "ack", "day"), ([999], "ack", "day"), ("1", "ack", "day"), ([True], "ack", "day"), (ids, "delete", "day"), (ids, "mute", "ever"), (ids, "mute", [])):
+            with self.assertRaises(UserError):
+                self.x.change(keys, action, "Tech", NOW, until)
+
     def test_package_versions(self):
         doc = dict(agent=dict(id="1"), vulnerability=dict(id="CVE-2024-1234", severity="High"),
                    package=dict(name="Example", version="1"))
@@ -74,7 +206,7 @@ class Problems(Installation):
 
     def test_snapshot(self):
         def sync(docs, at=NOW):
-            with patch.object(wazuh, "documents", return_value=docs):
+            with patch.object(wazuh, "documents", return_value=docs), patch.object(wazuh, "tally", return_value=None):
                 self.x.round(at)
             return self.x.page(at, False)["rows"][0]
         row = sync([alert()] * 900)
@@ -122,8 +254,8 @@ class Problems(Installation):
     def test_scroll(self):
         hit = lambda i: {"_index": "example", "_id": str(i), "_source": alert()}
         page = lambda hits: (200, {}, {"_scroll_id": "cursor", "hits": {"total": {"value": 2, "relation": "eq"}, "hits": hits}})
-        with patch.object(wazuh.connections, "request", side_effect=[page([hit(1)]), page([hit(1), hit(2)]), (200, {}, {})]) as request:
-            self.assertEqual(self.x.round(NOW), {"events": 2, "problems": 1})
+        with patch.object(wazuh.connections, "request", side_effect=[(400, {}, {}), page([hit(1)]), page([hit(1), hit(2)]), (200, {}, {})]) as request:
+            self.assertEqual(self.x.round(NOW), {"events": 2, "problems": 1, "read": 2, "skipped": 0, "why": ""})
             self.assertEqual(request.call_args.kwargs["method"], "DELETE")
             self.assertIn("wazuh-alerts-", request.call_args_list[0].args[0])
 
@@ -169,7 +301,7 @@ class Pages(Base):
         self.assertEqual(self.call("POST", "/api/accounts", body, self.cookie)[0], 200)
         cookie = self.sign_in(body["name"], body["password"])
         for method, path in (("GET", "/api/wazuh/status"), ("GET", "/api/wazuh/device/1"),
-                             ("POST", "/api/connections/wazuh/now"), ("GET", "/api/wazuh"), ("POST", "/api/wazuh/1"), ("GET", "/api/connections/wazuh")):
+                             ("POST", "/api/connections/wazuh/now"), ("GET", "/api/wazuh"), ("POST", "/api/wazuh/1"), ("POST", "/api/wazuh/many"), ("GET", "/api/connections/wazuh")):
             self.assertEqual(self.call(method, path, {} if method == "POST" else None, cookie)[0], 403)
 
     def test_api(self):

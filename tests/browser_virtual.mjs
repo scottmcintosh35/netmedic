@@ -1,5 +1,6 @@
 // What is new in 1.12.0 in a real browser: clusters, nodes, guests, High Availability, Ceph, backups and planning.
 // Started by   node tests/browser.mjs --virtual [WORD]
+import {widths} from "./widths.mjs";
 const get = (p, path) => p.js(`return await (await fetch(${JSON.stringify("/api/" + path)})).json()`);
 let ids = null;
 async function known(p) {
@@ -14,6 +15,7 @@ const SECRETS = /00000000-1111-2222-3333-444444444444/;
 export default ({open, post, must, has, sleep}) => {
   const start = async (hash, mode = "technician", o = {}) => { const p = await open(o); await p.js(`localStorage.setItem("mode", "${mode}")`); await p.js("window.before = true"); await p.cmd("Page.reload"); await p.until('!window.before && $("#shell") && !$("#shell").hidden', "the page"); await p.go(hash); return p; };
   return {
+    async "lists: columns are resized, rows get compact, and both are kept"() { const p = await start("virtual"); for (const x of ["virtual/vms", "virtual/nodes", "virtual/storage", "virtual/tasks"]) await widths(p, must, x); return p; },
     async "virtualization: from the menu to a cluster, a node and a guest"() {
       const p = await start(""); await p.click("#side a", "Virtualization"); await p.until('$("#main").innerText.includes("Main cluster") || $("#main").innerText.includes("main")', "the overview");
       await p.until('$$("#main .tile").length > 4', "the numbers"); await p.shot("virtual-overview"); await p.click(".tabs a", "Clusters"); await p.until('location.hash.startsWith("#/virtual/clusters") && $$("#main a").some(a => a.textContent === "main")', "the clusters");

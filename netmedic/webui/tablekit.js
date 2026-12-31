@@ -12,20 +12,22 @@ export function kit(name, all, again) {
   const fill = () => boxes.replaceChildren(...all.map(([k, text], i) => h("label", {class: "plaincheck"}, h("input", {type: "checkbox", checked: chosen.includes(k), disabled: i === 0, onchange: ev => { chosen = all.map(c => c[0]).filter(c => c === k ? ev.currentTarget.checked : chosen.includes(c)); save(); }}), text)));
   const choice = (text, keys) => h("button", {type: "button", class: "small", onclick: () => { chosen = keys; fill(); save(); }}, text);
   fill();
-  const mine = () => all.filter(c => chosen.includes(c[0]));
+  const fitted = fitting(name, again), mine = () => all.filter(c => chosen.includes(c[0]));
   return {
-    chooser: h("details", null, h("summary", null, "Columns"), boxes, h("div", {class: "row"}, choice("Usual columns", usual), choice("All columns", all.map(c => c[0])), h("span", {class: "dim"}, "Your choice stays in this browser."))),
+    chooser: h("details", null, h("summary", null, "Columns"), boxes, h("div", {class: "row"}, choice("Usual columns", usual), choice("All columns", all.map(c => c[0])), fitted.tools), fitted.note),
     /** sort: "name" or "-name"; turn(sort) loads the table in another order. */
     heads: (sort, turn) => mine().map(([, text, , o = {}]) => o.sort ? {text, num: o.num, sort: sort === o.sort ? "ascending" : sort === "-" + o.sort ? "descending" : "none", onsort: () => turn(sort === "-" + o.sort ? o.sort : sort === o.sort ? "-" + o.sort : o.first === "up" ? o.sort : "-" + o.sort)} : {text, num: o.num}),
     cells: row => mine().map(c => c[2](row)),
     has: k => chosen.includes(k),
-    wide: () => chosen.length > 7,
+    look: () => [chosen.length > 7 && "wide", fitted.look()].filter(Boolean).join(" "),
+    sized: box => fitted.sized(box, mine().map(c => c[0])),
+    busy: fitted.busy,
   };
 }
 
 /** Columns that can be made wider and narrower: with the mouse or a finger, or with the arrow keys. A double click fits a column to its content.
     The widths stay in this browser. Once one was changed, every column keeps its width, and the last one takes what is left. */
-export function sizes(name) {
+function sizes(name) {
   const key = "widths-" + name, LEAST = 56, MOST = 900, USUAL = 150, fit = n => Math.round(Math.max(LEAST, Math.min(MOST, n)));
   let widths = {}, busy = false, all = () => {};
   try { for (const [k, n] of Object.entries(JSON.parse(stored(key)) || {})) if (Number.isFinite(n)) widths[k] = fit(n); } catch { widths = {}; }
@@ -72,6 +74,26 @@ export function sizes(name) {
       show();
       return box;
     },
+  };
+}
+
+/** All texts in a cell, each for itself: compact rows show only the first line. */
+const words = e => [...e.childNodes].flatMap(n => n.nodeType === 3 ? [n.textContent.trim()] : words(n)).filter(Boolean);
+
+/** Widths and compact rows for one list: the buttons for them, and what they do to its table. */
+export function fitting(name, again) {
+  const widths = sizes(name), key = "compact-" + name, small = (text, onclick) => h("button", {type: "button", class: "small", onclick}, text);
+  const compact = h("input", {type: "checkbox", class: "compactrows", checked: stored(key) === "1", onchange: () => { store(key, compact.checked ? "1" : ""); again(); }});
+  return {
+    tools: [small("Fit to content", () => widths.fit()), small("Reset the widths", () => { widths.reset(); again(); }), h("label", {class: "plaincheck"}, compact, "Compact rows")],
+    note: h("p", {class: "dim small"}, "Drag the line at the right of a heading to change the width of a column. Double-click it to fit the content. Your choice stays in this browser."),
+    look: () => compact.checked ? "tight" : "",
+    /** box: what table() gives; keys: which column is which. */
+    sized(box, keys) {
+      if (compact.checked) for (const td of box.querySelectorAll("tbody td")) td.title = words(td).join(" ");
+      return widths.apply(box, keys);
+    },
+    busy: widths.busy,
   };
 }
 
