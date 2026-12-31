@@ -341,6 +341,9 @@ class Book(Net):
         d = self.one()
         x = d["outage"]
         self.assertEqual((d["title"], x["root_name"], x["confirmed"], x["total"], x["places"], x["departments"], x["severity"]), ("a does not answer", "a", True, 5, ["Hall"], ["Sales"], "high"))
+        self.app.depends.graph = None          # as after a start, before anything else has asked for it
+        with mock.patch.object(depends, "build", return_value=self.g):
+            self.assertEqual(self.one()["outage"]["tree"]["up"], x["tree"]["up"])
         self.assertEqual([u["name"] for u in x["tree"]["up"]], ["fw", "core"])
         self.assertEqual((x["tree"]["down"]["state"], [(k["name"], k["state"]) for k in x["tree"]["down"]["children"]]), ("cause", [("pc%d" % n, "silent" if n < 5 else "expected") for n in (1, 2, 3, 4, 5)]))
         self.assertEqual(x["course"][0]["kind"], "began")

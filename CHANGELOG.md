@@ -8,6 +8,7 @@
 * Wazuh: mute for 24 hours, 7 days, 30 days or until it gets worse. Muted problems now leave the **Active** view, which says how many are not shown.
 * Wazuh: after the first refresh, only the half hours with new alerts are read, not all 24 hours.
 * Wazuh: an alert that cannot be read no longer stops the refresh. It is left out, and the page says how many there were.
+* The page of an outage left out the tree of what depends on what when it was the first page opened after a start.
 * `Build-NetMedic.ps1` expected version 1.13.2 and stopped after building the image.
 
 ## 1.15.1
