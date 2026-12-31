@@ -15,7 +15,7 @@ export const unitText = unit => ({"%": pct, B: bytes, "B/s": rate, ms: msText, x
 export function bar(v, more = "", warn = 80, bad = 92) {
   if (none(v)) return "–";
   const level = v >= bad ? "problem" : v >= warn ? "attention" : "healthy";
-  return h("span", {class: "vbar"}, h("span", {class: "row nowrap spread"}, h("b", null, pct(v)), level !== "healthy" && statusIcon(level, 15)), s("svg", {viewBox: "0 0 100 6", preserveAspectRatio: "none", "aria-hidden": "true"}, s("rect", {class: "vtrack", width: 100, height: 6, rx: 1}), s("rect", {class: "vfill " + level, width: Math.min(100, Math.max(0, v)), height: 6, rx: 1})), more && h("span", {class: "dim small"}, more));
+  return h("span", {class: "vbar"}, h("span", {class: "row nowrap spread"}, h("b", null, pct(v)), level !== "healthy" && statusIcon(level, 15)), s("svg", {viewBox: "0 0 100 6", preserveAspectRatio: "none", "aria-hidden": "true"}, s("rect", {class: "vtrack", width: 100, height: 6, rx: 1}), s("rect", {class: "vfill " + level, width: Math.min(100, Math.max(0, v)), height: 6, rx: 1})), more && h("span", {class: "dim small barnote"}, more));
 }
 export const mark = (status, text) => h("span", {class: "badge " + (status === "untested" ? "" : status)}, statusIcon(status, 16), text);
 /** The state of a row. What was read too long ago says so. */
@@ -84,7 +84,7 @@ export async function listPage(box, query, o) {
     if (o.above) redraw(above, o.above(d, reload));
     const file = o.file ? h("a", {class: "button small", id: "v-file", href: `/api/${area}/${o.path}/export` + queryText({...o.fixed, ...f, page: ""}), download: ""}, "Table (CSV)") : null;
     redraw(found, h("div", {class: "row spread"}, h("span", null, plural(d.total, o.word || "entry")), file));
-    redraw(rows, d.rows.length ? [cols.chooser, table(cols.heads(f.sort || o.sort || "name", sort => { f.sort = sort; go(); }), d.rows.map(cols.cells), {label: o.label, class: cols.wide() ? "wide" : ""}), pager(d, page => { f.page = page; load().catch(failed); })]
+    redraw(rows, d.rows.length ? [cols.chooser, cols.sized(table(cols.heads(f.sort || o.sort || "name", sort => { f.sort = sort; go(); }), d.rows.map(cols.cells), {label: o.label, class: cols.look()})), pager(d, page => { f.page = page; load().catch(failed); })]
       : filtered() ? empty("search", "Nothing fits", "Try fewer words or another filter.", button("Clear the filters", null, () => { for (const k of keys) f[k] = ""; build(); go(); })) : empty(o.icon || "server", o.empty || "There is nothing here", o.emptyText || "As soon as something is reported, it appears here."));
   }
   const reload = () => load().catch(failed);
@@ -93,7 +93,7 @@ export async function listPage(box, query, o) {
     error.textContent = ""; keep(area + "/" + short);
     if (cloud && !x.ready) { search.replaceChildren(); redraw(found); redraw(rows, nothingYet(x, "meraki")); return; }
     if (cloud) { /* there is only one connection */ } else if (o.kind === "pbs" ? !x.pbs : o.kind === "any" ? !x.pve && !x.pbs : !x.pve) { search.replaceChildren(); redraw(found); redraw(rows, nothingYet(x, o.kind === "pbs" ? "pbs" : "pve")); return; }
-    const now = JSON.stringify({...x, now: Math.floor(x.now / 60)}), have = JSON.stringify([x.choices, x.kinds, x.types]); if (now === known) return; known = now;
+    const now = JSON.stringify({...x, now: Math.floor(x.now / 60)}), have = JSON.stringify([x.choices, x.kinds, x.types]); if (now === known || cols.busy()) return; known = now;
     d = x; if (have !== lists) { lists = have; if (!search.contains(document.activeElement)) build(); } draw();
   }
   try { await load(); } catch (e) { failed(e); redraw(rows); }

@@ -2,6 +2,7 @@
 import {ago, h, when} from "/api.js";
 import {stored, store} from "/frame.js";
 import {icon} from "/icons.js";
+import {fitting} from "/tablekit.js";
 
 const mono = v => v ? h("span", {class: "mono addr"}, v) : "–";
 /** What only GLPI says is marked: nobody has seen that address in the network. */
@@ -26,12 +27,15 @@ export function columns(own, more, again) {
   const save = () => { store(KEY, chosen.join(",")); again(); }, boxes = h("div", {class: "checks"});
   const fill = () => boxes.replaceChildren(...all.map(([k, text]) => h("label", {class: "plaincheck"}, h("input", {type: "checkbox", id: "d-col-" + k, checked: chosen.includes(k), disabled: k === "name", onchange: ev => { chosen = all.map(c => c[0]).filter(c => c === k ? ev.currentTarget.checked : chosen.includes(c)); save(); }}), text)));
   fill();
+  const fitted = fitting("devices", again);
   const button = (text, keys) => h("button", {type: "button", class: "small", onclick: () => { chosen = known.filter(k => keys.includes(k)); fill(); save(); }}, text);
   return {
-    chooser: h("details", {id: "d-columns"}, h("summary", null, "Columns"), boxes, h("div", {class: "row"}, button("Usual columns", COLUMNS.filter(c => c[3] || c[0] === "verified").map(c => c[0])), button("All columns", known), h("span", {class: "dim"}, "Your choice stays in this browser."))),
+    chooser: h("details", {id: "d-columns"}, h("summary", null, "Columns"), boxes, h("div", {class: "row"}, button("Usual columns", COLUMNS.filter(c => c[3] || c[0] === "verified").map(c => c[0])), button("All columns", known), fitted.tools), fitted.note),
     /** f: {sort, order}; turn(key) sorts by another column, or the other way round. */
     heads: (f, turn) => all.filter(c => chosen.includes(c[0])).map(([k, text]) => ({text, sort: f.sort === k ? f.order === "down" ? "descending" : "ascending" : "none", onsort: () => turn(k)})),
     cells: (x, now) => all.filter(c => chosen.includes(c[0])).map(([k, , make]) => own[k] ? own[k](x) : make(x, now)),
-    names: all.map(([k, text]) => [k, text]), wide: () => chosen.length > 7,
+    names: all.map(([k, text]) => [k, text]), look: () => [chosen.length > 7 && "wide", fitted.look()].filter(Boolean).join(" "),
+    sized: box => fitted.sized(box, all.map(c => c[0]).filter(k => chosen.includes(k))),
+    busy: fitted.busy,
   };
 }

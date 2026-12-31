@@ -57,6 +57,17 @@ class Page(unittest.TestCase):
             self.assertNotRegex(text, r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|@import|url\(", name)
         self.assertNotRegex(page + read("wall.html"), r"\son\w+=|\sstyle=|<script(?![^>]*src=)|<style")
 
+    def test_the_same_version_everywhere(self):
+        """The script for Windows stops if it expects another version than the one that it has built."""
+        from netmedic.core import VERSION
+        top = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        text = lambda name: open(os.path.join(top, name), encoding="utf-8").read()          # noqa: E731
+        script = text("Build-NetMedic.ps1")
+        self.assertIn("netmedic " + VERSION.replace(".", "\\."), script)
+        self.assertEqual(set(re.findall(r"(?:local-|netmedic-)(\d+\.\d+\.\d+)", script)), {VERSION})
+        self.assertIn("**%s**" % VERSION, text("README.md"))
+        self.assertIn("\n## %s\n" % VERSION, text("CHANGELOG.md"))
+
     def test_style_sheets_leave_each_other_alone(self):
         """".old { … }" in the sheet of one page also changes everything that is called "old" on the others. Names that are meant for all are in style.css."""
         meant = {"chart", "column", "facts", "page", "menubox", "menuwrap", "board", "card", "cardbody"}

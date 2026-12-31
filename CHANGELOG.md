@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.15.2
+
+* The columns of the lists of devices, outages and changes, and of the lists for virtualization and Cisco Meraki can be resized: drag the line at the right of a heading, double-click it to fit the content, or use the arrow keys. **Fit to content** does it for all columns, **Reset the widths** goes back.
+* **Compact rows** show each device in one line; point at a cell to read the rest. Widths and rows stay in the browser.
+* Wazuh: the same problem on several computers is one row with the number of computers. All of them can be acknowledged or muted at once. **One row per computer** shows the earlier view.
+* Wazuh: mute for 24 hours, 7 days, 30 days or until it gets worse. Muted problems now leave the **Active** view, which says how many are not shown.
+* Wazuh: after the first refresh, only the half hours with new alerts are read, not all 24 hours.
+* Wazuh: an alert that cannot be read no longer stops the refresh. It is left out, and the page says how many there were.
+* The page of an outage left out the tree of what depends on what when it was the first page opened after a start.
+* `Build-NetMedic.ps1` expected version 1.13.2 and stopped after building the image.
+
 ## 1.15.1
 
 * Show local device names and addresses while slower status and integration details load. Reuse inventory results for up to 15 seconds and reduce repeated GLPI matching and sorting.

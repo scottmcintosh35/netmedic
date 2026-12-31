@@ -345,11 +345,11 @@ def _wazuh(c, rest):
     if c.method == "GET" and re.fullmatch(r"/device/[0-9]{1,15}", rest):
         c.need("devices")
         return x.page(c.now, True, int(rest.split("/")[-1]))["rows"]
-    if c.method == "POST" and re.fullmatch(r"/[0-9]{1,15}", rest):
+    if c.method == "POST" and re.fullmatch(r"/([0-9]{1,15}|many)", rest):
         c.need("incidents")
         body = c.body()
         _sure(isinstance(body, dict))
-        x.change(int(rest[1:]), body.get("action"), c.who["name"], c.now)
+        x.change(body.get("ids") if rest == "/many" else int(rest[1:]), body.get("action"), c.who["name"], c.now, body.get("until", "day"))
     elif rest or c.method != "GET":
         return MISSING
     return x.page(c.now, allowed(c.who, "devices"))

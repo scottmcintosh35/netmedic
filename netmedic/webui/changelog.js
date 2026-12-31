@@ -31,7 +31,7 @@ export async function historyPart(main, query) {
   const filtered = () => KEYS.some(k => f[k] && !["sort", "page"].includes(k));
   function draw() {
     redraw(above, h("div", {class: "row spread"}, h("span", {role: "status"}, plural(d.total, "change"), f.device && [" of ", h("b", null, (d.rows.find(r => String(r.device) === f.device) || {name: "one device"}).name)]), h("span", {class: "row"}, filtered() ? button("Clear the filters", "close", () => { for (const k of KEYS) if (k !== "sort") f[k] = ""; build(); go(); }, {class: "small"}) : null, files)));
-    redraw(rows, d.rows.length ? [cols.chooser, table(cols.heads(f.sort || "-time", sort => { f.sort = sort; go(); }), d.rows.map(cols.cells), {label: "History of changes", class: cols.wide() ? "wide" : ""}), pager(d, p => { f.page = p; load().catch(failed); })]
+    redraw(rows, d.rows.length ? [cols.chooser, cols.sized(table(cols.heads(f.sort || "-time", sort => { f.sort = sort; go(); }), d.rows.map(cols.cells), {label: "History of changes", class: cols.look()})), pager(d, p => { f.page = p; load().catch(failed); })]
       : filtered() ? empty("search", "Nothing fits", "Try fewer words, another kind or a longer time.") : empty("compare", "Nothing has changed yet", "From now on, NetMedic compares what it reads with what it has read before, and writes the difference down here.", can("alerts") && linkButton("What is recorded", "settings", "#/settings/outages")));
   }
   async function load() {

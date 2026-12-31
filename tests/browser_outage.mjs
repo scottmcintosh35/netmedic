@@ -1,5 +1,6 @@
 // What is new in 1.11.0 in a real browser: outages, the history of changes and what depends on what.
 // Started by   node tests/browser.mjs --outage [WORD]
+import {widths} from "./widths.mjs";
 const get = (p, path) => p.js(`return await (await fetch(${JSON.stringify("/api/" + path)})).json()`);
 let ids = null;
 async function known(p) {
@@ -13,6 +14,7 @@ export const pages = async p => { const x = await known(p); return ["outages", "
 export default ({open, post, must, has, sleep}) => {
   const advanced = async (p, mode = "advanced") => { await p.js(`localStorage.setItem("mode", "${mode}")`); await p.js("window.before = true"); await p.cmd("Page.reload"); await p.until('!window.before && $("#shell") && !$("#shell").hidden', "the page"); return p; };
   return {
+    async "lists: columns are resized, rows get compact, and both are kept"() { const p = await advanced(await open()); for (const x of ["outages", "changes/history"]) await widths(p, must, x); return p; },
     async "outages: found, filtered, sorted, remembered"() {
       const p = await advanced(await open()), x = await known(p);
       await p.click("#side a", "Outages"); await p.until('$$("#main tbody tr").length', "the table");

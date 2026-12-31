@@ -66,7 +66,7 @@ async function list(main, query) {
     const change = async (x, to) => { try { await api(`/api/devices/${x.id}/state`, {body: {state: to}}); known = ""; await load(); } catch (e) { error.textContent = e.message; } };
     redraw(rows, !fit.length ? h("p", null, d.pool ? "Nothing fits." : f.show === "new" ? "No unknown device was found. Scans are set up below." : f.show ? "None." : "None yet. Add the first device by hand, import a CSV file, or let a scan find what is there.")
       : f.show ? table(["Device", "Address", "First seen", "Last seen", "Actions"], fit.map(x => [what(x), h("span", {class: "mono"}, x.address || x.ip || "–", h("br"), h("span", {class: "dim"}, [x.mac, x.vendor].filter(Boolean).join(" "))), x.first ? when(x.first) : "–", seen(x), h("div", {class: "row"}, h("button", {type: "button", "aria-label": "Name " + x.name, onclick: () => add(x)}, "Name it"), x.state === "new" ? h("button", {type: "button", "aria-label": "Ignore " + x.name, onclick: () => change(x, "ignored")}, "Ignore") : h("button", {type: "button", "aria-label": "No longer ignore " + x.name, onclick: () => change(x, "new")}, "No longer ignore"))]), {label: "Devices"})
-      : [cols.chooser, table(cols.heads(f, sorted), fit.map(x => cols.cells(x, d.now)), {label: "Devices", class: cols.wide() ? "wide" : ""})], turnPages());
+      : [cols.chooser, cols.sized(table(cols.heads(f, sorted), fit.map(x => cols.cells(x, d.now)), {label: "Devices", class: cols.look()}))], turnPages());
     const s = d.scan, every = s.every ? ` NetMedic scans by itself every ${s.every === 1 ? "hour" : s.every + " hours"}.` : "";
     redraw(scan, h("h2", null, "Find devices in the network"), h("p", null, s.networks.length ? ["A scan sends one small message to every address in ", h("b", null, s.networks.join(", ")), "." + every] : "A scan can find what is there. Because it sends a message to every address, an administrator first has to enter the networks that may be scanned."),
       s.running ? h("p", {class: "row", role: "status"}, statusIcon("running", 18), "A scan is running…") : s.last && linked("glpi") ? h("div", {class: "row"}, h("span", {class: "dim"}, `Last scan: ${when(s.last.time || s.last)}${s.last.found === undefined ? "" : `, ${plural(s.last.found, "device")} answered`}.`), compare()) : s.last ? h("p", {class: "dim"}, `Last scan: ${when(s.last.time || s.last)}${s.last.found === undefined ? "" : `, ${plural(s.last.found, "device")} answered`}.`) : null, s.error && h("p", {class: "error"}, s.error),
@@ -109,7 +109,7 @@ async function list(main, query) {
     d = x; f.page = d.page ? String(d.page) : ""; if (!built) build(); error.textContent = "";
     if (location.hash.split("?")[0] === "#/devices") history.replaceState(null, "", "#/devices" + wanted());
     const now = JSON.stringify([d.devices, d.counts, d.fit, d.scan, d.watching, f.sort, f.order, Math.floor(d.now / 60)]);
-    if (now !== known) { draw(); known = now; }
+    if (now !== known && !cols.busy()) { draw(); known = now; }          // not while somebody drags a column; the next round shows it
   }
   const stop = poll(load, 10000, failed);
   state.leave = () => { turn = -1; clearTimeout(wait); stop(); };

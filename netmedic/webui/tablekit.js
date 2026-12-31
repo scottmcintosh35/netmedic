@@ -12,14 +12,88 @@ export function kit(name, all, again) {
   const fill = () => boxes.replaceChildren(...all.map(([k, text], i) => h("label", {class: "plaincheck"}, h("input", {type: "checkbox", checked: chosen.includes(k), disabled: i === 0, onchange: ev => { chosen = all.map(c => c[0]).filter(c => c === k ? ev.currentTarget.checked : chosen.includes(c)); save(); }}), text)));
   const choice = (text, keys) => h("button", {type: "button", class: "small", onclick: () => { chosen = keys; fill(); save(); }}, text);
   fill();
-  const mine = () => all.filter(c => chosen.includes(c[0]));
+  const fitted = fitting(name, again), mine = () => all.filter(c => chosen.includes(c[0]));
   return {
-    chooser: h("details", null, h("summary", null, "Columns"), boxes, h("div", {class: "row"}, choice("Usual columns", usual), choice("All columns", all.map(c => c[0])), h("span", {class: "dim"}, "Your choice stays in this browser."))),
+    chooser: h("details", null, h("summary", null, "Columns"), boxes, h("div", {class: "row"}, choice("Usual columns", usual), choice("All columns", all.map(c => c[0])), fitted.tools), fitted.note),
     /** sort: "name" or "-name"; turn(sort) loads the table in another order. */
     heads: (sort, turn) => mine().map(([, text, , o = {}]) => o.sort ? {text, num: o.num, sort: sort === o.sort ? "ascending" : sort === "-" + o.sort ? "descending" : "none", onsort: () => turn(sort === "-" + o.sort ? o.sort : sort === o.sort ? "-" + o.sort : o.first === "up" ? o.sort : "-" + o.sort)} : {text, num: o.num}),
     cells: row => mine().map(c => c[2](row)),
     has: k => chosen.includes(k),
-    wide: () => chosen.length > 7,
+    look: () => [chosen.length > 7 && "wide", fitted.look()].filter(Boolean).join(" "),
+    sized: box => fitted.sized(box, mine().map(c => c[0])),
+    busy: fitted.busy,
+  };
+}
+
+/** Columns that can be made wider and narrower: with the mouse or a finger, or with the arrow keys. A double click fits a column to its content.
+    The widths stay in this browser. Once one was changed, every column keeps its width, and the last one takes what is left. */
+function sizes(name) {
+  const key = "widths-" + name, LEAST = 56, MOST = 900, USUAL = 150, fit = n => Math.round(Math.max(LEAST, Math.min(MOST, n)));
+  let widths = {}, busy = false, all = () => {};
+  try { for (const [k, n] of Object.entries(JSON.parse(stored(key)) || {})) if (Number.isFinite(n)) widths[k] = fit(n); } catch { widths = {}; }
+  const keep = () => store(key, JSON.stringify(widths));
+  return {
+    busy: () => busy,
+    /** Every column as wide as its content, but none so wide that it pushes the others away. */
+    fit: () => all(),
+    reset() { widths = {}; keep(); },
+    /** box: what table() gives; keys: which column is which. */
+    apply(box, keys) {
+      const t = box.querySelector("table"), heads = [...t.querySelectorAll("thead th")], cols = h("colgroup", null, keys.map(() => h("col")));
+      t.prepend(cols);
+      const show = () => {
+        const on = Object.keys(widths).length > 0, last = keys.length - 1;
+        t.classList.toggle("sized", on);
+        keys.forEach((k, i) => { cols.children[i].style.width = on && i < last ? (widths[k] || USUAL) + "px" : ""; });
+        t.style.setProperty("--sized", on ? keys.reduce((n, k) => n + (widths[k] || USUAL), 0) + "px" : "auto");
+      };
+      /** From the first change on, the others stay as they are now. */
+      const freeze = () => { const now = heads.map(e => Math.ceil(e.getBoundingClientRect().width)); keys.forEach((k, i) => { widths[k] = widths[k] || fit(now[i]); }); };
+      const put = (k, n) => { widths[k] = fit(n); show(); };
+      const content = i => { t.classList.add("measured"); const n = Math.ceil(heads[i].getBoundingClientRect().width) + 1; t.classList.remove("measured"); return Math.min(n, 600); };
+      heads.slice(0, -1).forEach((th, i) => {
+        const k = keys[i], text = th.textContent.replace(/[▲▼]/g, "").trim();
+        const grip = h("button", {type: "button", class: "colgrip", title: "Drag to resize, double-click to fit", "aria-label": `Width of the column ${text}: left and right arrow keys change it, Enter fits it to its content`});
+        grip.addEventListener("pointerdown", ev => {
+          if (ev.button) return;
+          ev.preventDefault(); grip.focus({preventScroll: true}); grip.setPointerCapture(ev.pointerId);
+          const from = ev.clientX, was = th.getBoundingClientRect().width, before = {...widths}; let moved = false; busy = true;
+          const move = e => { if (!moved && Math.abs(e.clientX - from) < 3) return; if (!moved) { moved = true; freeze(); } put(k, was + e.clientX - from); };
+          const end = e => { busy = false; for (const [n, f] of [["pointermove", move], ["pointerup", end], ["pointercancel", end], ["lostpointercapture", end]]) grip.removeEventListener(n, f); if (e.type === "pointercancel") { widths = before; show(); } else if (moved) keep(); };
+          for (const [n, f] of [["pointermove", move], ["pointerup", end], ["pointercancel", end], ["lostpointercapture", end]]) grip.addEventListener(n, f);
+        });
+        const whole = () => { freeze(); put(k, content(i)); keep(); };
+        grip.addEventListener("dblclick", whole);
+        grip.addEventListener("keydown", ev => {
+          const step = {ArrowLeft: -16, ArrowRight: 16}[ev.key];
+          if (step) { ev.preventDefault(); freeze(); put(k, widths[k] + step); keep(); } else if (ev.key === "Enter") { ev.preventDefault(); whole(); }
+        });
+        th.append(grip);
+      });
+      all = () => { const wide = heads.map((_, i) => Math.min(content(i), 340)); keys.forEach((k, i) => { widths[k] = fit(wide[i]); }); show(); keep(); };
+      show();
+      return box;
+    },
+  };
+}
+
+/** All texts in a cell, each for itself: compact rows show only the first line. */
+const words = e => [...e.childNodes].flatMap(n => n.nodeType === 3 ? [n.textContent.trim()] : words(n)).filter(Boolean);
+
+/** Widths and compact rows for one list: the buttons for them, and what they do to its table. */
+export function fitting(name, again) {
+  const widths = sizes(name), key = "compact-" + name, small = (text, onclick) => h("button", {type: "button", class: "small", onclick}, text);
+  const compact = h("input", {type: "checkbox", class: "compactrows", checked: stored(key) === "1", onchange: () => { store(key, compact.checked ? "1" : ""); again(); }});
+  return {
+    tools: [small("Fit to content", () => widths.fit()), small("Reset the widths", () => { widths.reset(); again(); }), h("label", {class: "plaincheck"}, compact, "Compact rows")],
+    note: h("p", {class: "dim small"}, "Drag the line at the right of a heading to change the width of a column. Double-click it to fit the content. Your choice stays in this browser."),
+    look: () => compact.checked ? "tight" : "",
+    /** box: what table() gives; keys: which column is which. */
+    sized(box, keys) {
+      if (compact.checked) for (const td of box.querySelectorAll("tbody td")) td.title = words(td).join(" ");
+      return widths.apply(box, keys);
+    },
+    busy: widths.busy,
   };
 }
 

@@ -1,4 +1,4 @@
-# Wazuh in NetMedic 1.14.1
+# Wazuh in NetMedic
 
 ## Connect the indexer
 
@@ -19,15 +19,17 @@ Choose **Exact agent** to isolate a computer by its agent ID. Keyword search als
 
 Matching Guest API alerts across rules and vulnerability alerts for the same software share a display row per agent and snapshot state. Expand the row to see each rule, acknowledge it, mute it or open its ticket. Existing ticket links stay valid. The Vulnerabilities tab groups current findings by computer, software, severity or CVE. Valid CVE links open NVD in a separate tab only when clicked. A new successful refresh populates the additional fields after upgrading.
 
+**One row per problem** shows the same problem on several computers as one row with the number of computers. The rule, provider, event, application, account, source and file have to be the same. Expand the row to see each computer. **Acknowledge all** and **Mute all** apply to the computers listed at that moment, so a computer that is affected later still appears. **One row per computer** goes back to the earlier view. The choice stays in the browser.
+
 ## Work a problem
 
-Each refresh rebuilds a rolling 24-hour snapshot. Documents are counted once by index and document ID. Repeating the same search does not add to the count. The problem key uses agent ID, rule, provider, event family, description and selected context such as account, source, service, file and CVE. Different record numbers and timestamps do not split a problem. The grouping is heuristic. Inspect the events in Discover before taking corrective action.
+Each refresh rebuilds a rolling 24-hour snapshot. The first one after a start or after a change of the settings reads all alerts. Later ones ask Wazuh how many alerts there are in each half hour and read only the half hours whose number has changed. If the server cannot count like that, everything is read each time. Documents are counted once by index and document ID. Repeating the same search does not add to the count. The problem key uses agent ID, rule, provider, event family, description and selected context such as account, source, service, file and CVE. Different record numbers and timestamps do not split a problem. The grouping is heuristic. Inspect the events in Discover before taking corrective action.
 
 For example, matching Windows vmStatsProvider events 257 and 259 reporting that the VMware Guest API is unavailable share one row. On a guest migrated to Proxmox, review residual tools and performance providers. NetMedic does not change the VM, uninstall software or assume that the current host runs VMware.
 
 Expand a problem to see the first occurrence in its recorded window, the relevant event IDs and suggested checks. Follow a possible guest or inventory match only after confirming identity. Matching uses a unique exact name or address. Conflicting results are left unlinked. A device's existing NetMedic record provides further inventory and monitoring context. The dashboard link opens the configured Wazuh landing page. Search there by agent, rule and time for raw logs.
 
-Technicians with technical detail access can read findings. Incident managers can acknowledge or mute them locally. Acknowledgment keeps the row visible. A mute lasts 24 hours. Escalation clears both. New events after a quiet interval reopen the problem on the next observed transition. Optional high and critical notices go to NetMedic's local notification list. A Zoho Desk ticket opens as a draft when configured and authorized. Check existing tickets before sending.
+Technicians with technical detail access can read findings. Incident managers can acknowledge or mute them locally. Acknowledgment keeps the row visible. A mute lasts 24 hours, 7 days, 30 days or until the problem gets worse. Muted problems leave the **Active** view, which says how many are not shown, and send no notices. A higher level clears both. A mute until it gets worse also ends when there are at least three times as many alerts in 24 hours as when it was muted, and at least 20 more. New events after a quiet interval reopen the problem on the next observed transition. Optional high and critical notices go to NetMedic's local notification list. A Zoho Desk ticket opens as a draft when configured and authorized. Check existing tickets before sending.
 
 ## Data and limits
 
@@ -35,4 +37,4 @@ Raw logs remain in Wazuh. NetMedic stores grouped findings including names, addr
 
 Quiet means the successful snapshot no longer has recent matching activity. It does not prove resolution. Changing the level filter can move problems into history. Older groups retain their last window count for up to 30 days since their last event. Refresh failures preserve the last alert snapshot. Review data freshness before relying on totals.
 
-A full search reads up to 600,000 documents per source, 1,000 at a time, with a limit of 25,000 distinct alert groups per snapshot. Above those limits a refresh fails visibly. Monitor memory and indexer load before including low-severity events. No automatic remediation, ticket submission, Wazuh rule changes or source event deletion takes place.
+A full search reads up to 600,000 documents per source, 1,000 at a time, with a limit of 25,000 distinct alert groups per snapshot. Above those limits a refresh fails visibly. An alert without a valid agent, rule, level or time is left out, and the page says how many there were and why. If none can be read, the refresh fails and the last snapshot stays. Monitor memory and indexer load before including low-severity events. No automatic remediation, ticket submission, Wazuh rule changes or source event deletion takes place.

@@ -113,7 +113,7 @@ def detail(app, who, d, now):
     if o and o["data"] and technical and not d["site"]:
         data = unify.stored_json(o["data"])
         x.update(root=o["suspect"], root_name=o["root_name"], root_kind=KIND.get(o["root_kind"], "device"), confirmed=bool(o["confirmed"]), confidence=o["confidence"], sure=words_of(o["confidence"], o["confirmed"]), reasons=data["reasons"], steps=data["steps"], total=o["total"], affected=[dict(a, kind_text=KIND.get(a["kind"], "device")) for a in data["affected"]],
-                 places=[p for p in o["places"].split("|") if p], departments=[p for p in o["departments"].split("|") if p], services=[a["name"] for a in data["affected"] if a["kind"] == "business"], tree=tree(app.depends.graph, o["suspect"], data["affected"], c["end"] is None), device=int(o["suspect"][7:]) if re.match(r"^device:\d+$", o["suspect"] or "") else None)
+                 places=[p for p in o["places"].split("|") if p], departments=[p for p in o["departments"].split("|") if p], services=[a["name"] for a in data["affected"] if a["kind"] == "business"], tree=tree(app.depends.now(), o["suspect"], data["affected"], c["end"] is None), device=int(o["suspect"][7:]) if re.match(r"^device:\d+$", o["suspect"] or "") else None)
     x["open"] = [{"id": r["id"], "title": titles(r, r)[0]} for r in store.all("SELECT c.id, c.root, c.name, c.part, o.suspect, o.root_name, o.confirmed, o.total FROM cases c LEFT JOIN outage o ON o.cid = c.id WHERE c.site = 0 AND c.end IS NULL AND c.id != ? ORDER BY c.start DESC LIMIT 100", cid)] if not d["site"] and c["end"] is None else []
     if technical and x.get("root", "") and str(x["root"]).startswith("device:"):
         one = store.one("SELECT address, ip FROM device WHERE id = ?", int(x["root"][7:]))

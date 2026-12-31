@@ -51,7 +51,7 @@ If reading the ports fails, all known addresses stay, and the synchronization is
 **Devices → GLPI → Network Repair** has every device that belongs to an asset.
 
 1. Look at the numbers at the top. A click on one shows its devices.
-2. Search or filter the list. **Columns** shows more, such as manufacturer, department and hardware addresses.
+2. Search or filter the list. **Columns** shows more, such as manufacturer, department and hardware addresses. Drag the line at the right of a heading to resize a column, and turn on **Compact rows** to see more devices at once.
 3. Choose devices one by one, the whole page, or **Select all eligible**, which goes over all pages and keeps to the filters.
 4. Press **Preview Repairs**. Nothing is changed yet. You see each change with its reason, and what would be left out.
 5. If you like, let NetMedic check at once whether the repaired devices answer.

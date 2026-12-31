@@ -19,12 +19,30 @@ export function problems(rows) {
       groups.set(key, g);
     }
     g.children.push(r);
+    g.id = Math.min(g.id, r.id);          // the same row after every refresh
     g.count += r.count;
     g.first = Math.min(g.first, r.first);
     g.last = Math.max(g.last, r.last);
     g.level = Math.max(g.level, r.level);
   }
   return [...groups.values()];
+}
+/** The same problem on several computers as one row. What only one computer has stays as problems() gives it. */
+export function across(rows) {
+  const groups = new Map();
+  for (const g of problems(rows)) {
+    const same = g.product ? ["product", g.product] : g.rollup ? ["guest", g.title, g.provider] :
+      ["row", g.rule, g.provider, g.title, g.events, g.app, g.code, g.account, g.source, g.detail];
+    const key = JSON.stringify([g.current, g.quiet, ...same]);
+    if (groups.has(key)) groups.get(key).push(g); else groups.set(key, [g]);
+  }
+  return [...groups.values()].flatMap(list => {
+    const agents = new Set(list.map(g => g.agent)).size;
+    if (agents < 2) return list;
+    const most = (k, f) => list.reduce((n, g) => f(n, g[k]), list[0][k]);
+    return [{...list[0], computers: list, agents, name: agents + " computers", children: list.flatMap(g => g.children), id: most("id", Math.min),
+      count: list.reduce((n, g) => n + g.count, 0), first: most("first", Math.min), last: most("last", Math.max), level: most("level", Math.max)}];
+  });
 }
 
 export function vulnerabilities(rows, mode, agent, q, level) {
