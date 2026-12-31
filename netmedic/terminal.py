@@ -1,8 +1,8 @@
 """The Live Terminal: who may do what, the open sessions, and the one stream that keeps a page up to date.
 
 Guided diagnostics are for everybody who may run guided tests, also over plain HTTP. SSH is for administrators, over HTTPS
-only, to known devices with a private address, with a confirmed host key, and through connections that somebody has shared
-with them. No local shell is ever started, and the server itself is not a possible target.
+only, to known private devices through shared connections or Quick SSH. Optional Local Shell uses a companion PTY.
+The companion network requires separate egress controls.
 """
 import base64
 import hashlib
@@ -15,7 +15,7 @@ import subprocess
 import threading
 import time
 
-from . import guided, permissions, ready, settings, sshclient, termstore
+from . import guided, permissions, ready, settings, shellbridge, sshclient, termstore
 from .core import UserError
 from .permissions import allowed
 from .sshclient import NEWS, Client
@@ -146,6 +146,25 @@ class Terminal:
             raise UserError("No approved SSH profile.")
         if not s["terminal_ssh"]:
             raise UserError("Saved SSH connections are turned off. See Settings → Server → Diagnostics.")
+        if ref == "shell":
+            if not s["terminal_shell"] or not shellbridge.available():
+                raise UserError("Local Shell requires the shell companion and the Local Shell setting.")
+            return dict(name="Local Shell", device=0, device_name="Isolated container", ip="", user="shell", local=True)
+        if isinstance(ref, str) and ref.startswith("quick:"):
+            parts = ref.split(":")
+            if len(parts) != 5:
+                raise UserError("Invalid Quick SSH destination.")
+            _, key, requested, user, port = parts
+            if not re.fullmatch(r"[1-9][0-9]{0,18}", key) or not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
+                raise UserError("Choose a device and a port from 1 to 65535.")
+            if not termstore.USER.fullmatch(user) or user.lower() == "root":
+                raise UserError("Use a non-root SSH account.")
+            ip, row = target(self.app, who, int(key))
+            if requested != ip:
+                raise UserError("Device address changed. Select it again.")
+            sshclient.refuse(ip, s["terminal_blocked"])
+            return dict(name="Quick SSH", device=int(key), device_name=row["name"], ip=ip,
+                        user=user, port=int(port), quick=True, born=row["created"])
         c = self.db().connection(ref)
         if not c or not termstore.in_list(who, c["people"]):
             raise UserError("this connection does not exist, or it is not shared with you")
@@ -191,6 +210,7 @@ class Terminal:
             problem = str(e)
         out = {"secure": secure, "ip": ip, "problem": problem, "tools": guided.describe(not key), "presets": guided.built_in() + (self.store.presets(who) if self.store else []), "ssh": {"may": admin, "on": s["terminal_ssh"], "installed": sshclient.installed()}, "sessions": [], "connections": []}
         if admin:
+            out["ssh"]["shell"] = secure and s["terminal_ssh"] and s["terminal_shell"] and shellbridge.available()
             out["sessions"] = [x for x in self.active(handler, who, {}, secure)["sessions"] if x["own"] and not x["ended"]]
             out["connections"] = [c for c in self.shown(who) if c["device"] == key or not key]
         return out
@@ -383,16 +403,25 @@ class Terminal:
             self.opening.append(owner[0])
         sid, address = secrets.token_hex(16), handler.visitor()
         detail = "Device %d / %s / %s" % (facts["device"], facts["name"], sid[:8])
+        if facts.get("quick"):
+            detail += " / %(user)s@%(ip)s:%(port)d" % facts
+        label = "Local Shell" if facts.get("local") else "SSH session"
         note = lambda text, more="": self.app.log.add("data", text, who["name"], who.get("how", ""), address, detail + more)
         try:
-            note("SSH session requested")
-            if "folder" in facts:
+            note(label + " requested")
+            if facts.get("local"):
+                args, env, holds = None, {}, []
+            elif facts.get("quick"):
+                # OpenSSH asks for the fingerprint and password in the PTY each time.
+                args = sshclient.arguments(facts["ip"], facts["port"], facts["user"], "/dev/null", strict="ask")
+                env, holds = sshclient.environment(), []
+            elif "folder" in facts:
                 args, env, holds = command(facts["folder"]), sshclient.environment(), []
             else:
                 args, env, holds = sshclient.prepare(facts["ip"], facts["connection"], self.db().vault.open(facts["login"]["secret"]) if facts["login"] else None)
 
             def ended(c):
-                note("SSH session " + {"terminated": "terminated by an administrator", "page": "expired", "idle": "expired", "longest": "expired", "signout": "ended by signing out", "changed": "ended: authorization changed", "lost": "lost"}.get(c.reason, c.reason), " / %d s / %s" % (time.time() - c.began, c.reason))
+                note(label + " " + {"terminated": "terminated by an administrator", "page": "expired", "idle": "expired", "longest": "expired", "signout": "ended by signing out", "changed": "ended: authorization changed", "lost": "lost"}.get(c.reason, c.reason), " / %d s / %s" % (time.time() - c.began, c.reason))
             c = Client(args, env, holds, size, ended)
             limit = lambda own, general: 60 * (min(own, general) if own else general)
             mine = facts.get("connection") or {"idle": 0, "longest": 0}

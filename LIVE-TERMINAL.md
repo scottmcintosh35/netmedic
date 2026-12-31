@@ -6,11 +6,12 @@ It is **off by default**. An administrator turns it on under **Settings → Serv
 
 | | Guided diagnostics | SSH |
 |---|---|---|
-| Who | Everybody who may run guided tests. For devices, the account must be allowed to see devices. | Only full administrators, and only connections that are shared with them |
+| Who | Everybody who may run guided tests. For devices, the account must be allowed to see devices. | Full administrators. Saved connections must also be shared with them |
 | Over HTTP | Works | Refused. It needs HTTPS |
 | What can be typed | Nothing: only buttons and numbers within limits | Everything that the account on the device may do |
 
 * [Upgrade and build](#upgrade-and-build)
+* [Local Shell and Quick SSH](#local-shell-and-quick-ssh)
 * [The workspace](#the-workspace)
 * [Guided diagnostics](#guided-diagnostics)
 * [SSH connections](#ssh-connections)
@@ -19,19 +20,36 @@ It is **off by default**. An administrator turns it on under **Settings → Serv
 
 ## Upgrade and build
 
-Make a backup under **Settings → Backup**, set `NETMEDIC_VERSION` of the stack to `1.14.1`, and update the stack in Portainer with **Re-pull image** on. Keep the `data` volume. Everything stays as it is, and the Live Terminal stays as you had set it. As after every restart, everybody signs in again. The first login or connection that you store makes the files `terminal.db` and `terminal.key` in the data folder.
+Make a backup under **Settings → Backup**, set `NETMEDIC_VERSION` of the stack to `1.15.0`, and update the stack in Portainer with **Re-pull image** on. Keep the `data` volume. Everything stays as it is, and the Live Terminal stays as you had set it. As after every restart, everybody signs in again. The first login or connection that you store makes the files `terminal.db` and `terminal.key` in the data folder.
 
 **To go back**, set `NETMEDIC_VERSION` to the earlier version. 1.9.1 knows everything that is stored. 1.9.0 does not know the stored connections and leaves their files alone; they are there again when you return.
 
-**To build the image on a Windows PC** instead, extract the source and run `./Build-NetMedic.ps1` in PowerShell. It builds the image, checks the version and the SSH client, and writes `netmedic-1.14.1.tar` next to the folder. If scripts are not allowed there, use these commands in the folder with the `Dockerfile`:
+**To build the image on a Windows PC** instead, extract the source and run `./Build-NetMedic.ps1` in PowerShell. It builds the image, checks the version and the SSH client, and writes `netmedic-1.15.0.tar` next to the folder. If scripts are not allowed there, use these commands in the folder with the `Dockerfile`:
 
 ```powershell
-docker build --tag ghcr.io/scottmcintosh35/netmedic:local-1.14.1 .
-docker run --rm ghcr.io/scottmcintosh35/netmedic:local-1.14.1 --version
-docker save --output "$env:USERPROFILE\Downloads\netmedic-1.14.1.tar" ghcr.io/scottmcintosh35/netmedic:local-1.14.1
+docker build --tag ghcr.io/scottmcintosh35/netmedic:local-1.15.0 .
+docker run --rm ghcr.io/scottmcintosh35/netmedic:local-1.15.0 --version
+docker save --output "$env:USERPROFILE\Downloads\netmedic-1.15.0.tar" ghcr.io/scottmcintosh35/netmedic:local-1.15.0
 ```
 
-In Portainer, import the TAR under **Images**, set `NETMEDIC_VERSION` of the stack to `local-1.14.1`, and redeploy with **Re-pull image** off. Images with other tags stay, so you can go back to them.
+In Portainer, import the TAR under **Images**, set `NETMEDIC_VERSION` of the stack to `local-1.15.0`, and redeploy with **Re-pull image** off. Images with other tags stay, so you can go back to them.
+
+## Local Shell and Quick SSH
+
+Both require a full administrator on HTTPS with Live Terminal and SSH enabled. Use **+** in the workspace to choose a session.
+
+* **Quick SSH** opens a known private device with a non-root username and port. Compare the fingerprint with the device console before accepting it each time. Enter the password in the terminal. NetMedic saves no connection, host key or password. For automatic checks against a pinned host key, use a saved connection.
+* **Local Shell** opens interactive Bash in a separate Linux container. Type commands such as `ip route`, `dig example.org` or `ssh user@vm-name`. They run from the companion network. The container has its own filesystem and network interfaces. It cannot manage the Docker host directly.
+
+### Turn on Local Shell
+
+1. Use the updated `compose.yaml` with the same 1.15.0 image for both services. Add `COMPOSE_PROFILES=shell` to the stack environment and redeploy. With Docker Compose, run `docker compose --profile shell up -d`. Verify that the **shell** service starts and becomes healthy. If the stack manager ignores profiles, deploy the same compose file with the shell service's `profiles` line removed.
+2. In **Settings → Server → Diagnostics**, enable Live Terminal, SSH and **Allow Local Shell in the Live Terminal**. Save and reload over trusted HTTPS. Keep the unencrypted backend port private.
+3. Select **Local Shell** on the toolbar. Check **Default in Advanced** to start there when opening a fresh Advanced workspace in this browser. Restored tabs and explicit device actions take priority. Right-click with no selection to paste, or use Ctrl+Shift+V.
+
+**Only enable this for trusted administrators.** Every full administrator with terminal access can run arbitrary commands from the companion. Manual network commands, including SSH, are independent of NetMedic's device list, blocked addresses and username checks. Restrict outbound traffic with your network firewall before enabling. Leave the feature off if those controls are required and cannot be enforced separately.
+
+The companion has no published ports, Docker socket, application data volume or vault credentials. Its supervisor passes a terminal through a private Unix socket. Sessions have separate unprivileged Linux accounts and temporary homes but share a container and network. Do not use this for mutually untrusted users. Session limits and sign-out apply. The audit log records opening and closing, not every command. Exit ends the shell and discards its home. Disable the setting and stop the companion to retire it.
 
 ## The workspace
 
@@ -100,7 +118,7 @@ It holds `profiles.json`, for each profile an encrypted key `NAME.key` with perm
 
 ## Security
 
-* **The server of NetMedic cannot be reached.** Its own addresses, the gateway of a Docker network and local addresses are refused, so nobody gets from here to the host of the containers. NetMedic cannot know every other way to that host, for example an address on another device that is forwarded to it: enter such addresses under **Addresses that SSH may never reach**.
+* **Quick SSH and saved connections block direct access to the NetMedic server.** Its own addresses, the gateway of a Docker network and local addresses are refused, so nobody gets from here to the host of the containers. NetMedic cannot know every other way to that host, for example an address on another device that is forwarded to it: enter such addresses under **Addresses that SSH may never reach**.
 * **Stored logins are encrypted** (Fernet: AES-128 with HMAC-SHA256). No page and no answer of the server contains them again. The key is the file `terminal.key` in the data folder. Whoever has the whole data folder has both, so protect it. To keep the key elsewhere, give NetMedic a file with at least 32 characters, for example as a Docker secret, **before** you store the first login:
 
   ```yaml
