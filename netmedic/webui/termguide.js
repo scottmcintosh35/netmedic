@@ -25,8 +25,8 @@ export function linesOf(e) {
 
 let panes = 0;                                        // several panes can lie next to each other, and an id exists once
 /** device: {id, name, ip} or {id: 0} for the server itself. */
-export async function guidedPane(bench, device) {
-  const info = await bench.info(device.id), facts = device.id ? await bench.device(device.id).catch(() => null) : null, log = [], tools = Object.fromEntries(info.tools.map(t => [t.id, t])), options = {}, name = device.id ? device.name : "NetMedic server";
+export async function guidedPane(bench, device, initial) {
+  const info = initial || await bench.info(device.id), facts = device.id ? await bench.device(device.id).catch(() => null) : null, log = [], tools = Object.fromEntries(info.tools.map(t => [t.id, t])), options = {}, name = device.id ? device.name : "NetMedic server";
   const number = ++panes;
   let turn = 0, job = null, last = null, wait = null, presets = info.presets;
   const pane = {kind: "guided", device, title: () => "Guided · " + name, focus: () => controls.querySelector("button:not([disabled])")?.focus(), alive: () => !!job, close() { stop(true); if (pane.view) pane.view.end(); }, keep: () => ({kind: "guided", device}), cleared() { log.length = 0; answer.replaceChildren(); }, run: ids => start(ids.map(id => [id, options[id] || {}])), preset(id) { const p = presets.find(x => String(x.id) === id); if (p) start(p.steps); }};

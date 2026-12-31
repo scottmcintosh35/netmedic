@@ -5,6 +5,7 @@
 set -eu
 export MSYS_NO_PATHCONV=1                                  # Git for Windows: leave /data alone
 NEW=$1 OLD=${2:-ghcr.io/scottmcintosh35/netmedic:1.13.0} NAME=netmedic-persistence-$$
+sh tests/shell-companion.sh "$NEW"
 trap 'docker rm -f "$NAME" > /dev/null 2>&1 || true; docker volume rm "$NAME" > /dev/null 2>&1 || true' EXIT INT TERM
 
 replace() {

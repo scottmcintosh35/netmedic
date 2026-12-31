@@ -259,6 +259,73 @@ class Rules(unittest.TestCase):
                                    ("192.168.50.7", 443, True), ("netmedic", 443, True), ("netmedic.example.com", 8443, True)):
             self.assertRaises(UserError, ready.files, name, port, public, False, 8787)
 
+    def test_ephemeral_access(self):
+        service = t.Terminal.__new__(t.Terminal)
+        service.app = object()
+        flags = dict(terminal=True, terminal_ssh=True, terminal_shell=False, terminal_blocked="")
+        ref = "quick:4:192.168.1.2:ops:22"
+        with patch.object(t.settings, "current", return_value=flags), patch.object(t, "administrator", return_value=True) as admin, patch.object(t.shellbridge, "available", return_value=True) as available:
+            self.assertRaises(UserError, service.ssh, {}, False)
+            self.assertRaises(UserError, service.entitled, {}, "shell")
+            flags["terminal_shell"] = True
+            self.assertTrue(service.entitled({}, "shell")["local"])
+            available.return_value = False
+            self.assertRaises(UserError, service.entitled, {}, "shell")
+            with patch.object(t, "target", return_value=("192.168.1.2", dict(created=1, name="VM"))), patch.object(sshclient, "refuse") as refuse:
+                self.assertTrue(service.entitled({}, ref)["quick"])
+                refuse.assert_called_once_with("192.168.1.2", "")
+                for bad in ("root:22", "-v:22", "ops:0", "ops:65536", "ops:22:22"):
+                    self.assertRaises(UserError, service.entitled, {}, ref.replace("ops:22", bad))
+                self.assertRaises(UserError, service.entitled, {}, ref.replace(".2:", ".3:"))
+                refuse.side_effect = UserError("blocked")
+                self.assertRaises(UserError, service.entitled, {}, ref)
+            available.return_value = True
+            for access, enabled in [(False, True), (True, False)]:
+                admin.return_value = access
+                flags["terminal_ssh"] = enabled
+                for key in (ref, "shell"):
+                    self.assertRaises(UserError, service.entitled, {}, key)
+
+    def test_shell_pty(self):
+        import array
+        import socket
+        import select
+        from netmedic import shellbridge
+
+        class Connected(socket.socket):
+            def connect(self, address):
+                pass  # Already connected by socketpair.
+
+        reader, writer = socket.socketpair()
+        with writer, Connected(fileno=reader.detach()) as client_socket:
+            master, slave = os.openpty()
+            self.addCleanup(os.close, slave)
+            self.addCleanup(os.close, master)
+            writer.sendmsg([b"T"], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [master]))])
+            with patch.object(socket, "socket", return_value=client_socket), patch.object(shellbridge, "BROKER_UID", os.getuid()):
+                client = sshclient.Client(None, {})
+            try:
+                client.resize(35, 90)
+                self.assertEqual(os.get_terminal_size(slave), (90, 35))
+                client.write("hello\n")
+                self.assertTrue(select.select([slave], [], [], 2)[0])
+                self.assertEqual(os.read(slave, 10), b"hello\n")
+                os.write(slave, b"response")
+                for _ in range(100):
+                    if b"response" in client.since(0)[1]:
+                        break
+                    time.sleep(.01)
+                self.assertIn(b"response", client.since(0)[1])
+            finally:
+                client.close("closed")
+                writer.settimeout(3)
+                self.assertEqual(writer.recv(1), b"")
+                for _ in range(300):
+                    if client.ended is not None:
+                        break
+                    time.sleep(.01)
+                self.assertIsNotNone(client.ended)
+
     def test_arguments(self):
         args = sshclient.arguments("192.168.50.5", 2222, "ops", "/x/known", alias="netmedic-1")
         text = " ".join(args)

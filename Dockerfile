@@ -11,6 +11,9 @@ LABEL org.opencontainers.image.source="https://github.com/scottmcintosh35/netmed
 RUN apk add --no-cache openssh-client openssh-keygen nftables iptables iproute2-minimal
 # Only for encrypted backups and the stored logins of the Live Terminal. Everything else is the Python standard library.
 RUN pip install --no-cache-dir --only-binary :all: --root-user-action ignore "cryptography>=46"
+# Optional shell companion runs as a separate container, never in the web process.
+RUN apk add --no-cache bash bind-tools iputils && for n in $(seq 22001 22016); do addgroup -g "$n" "term$n" && adduser -D -H -u "$n" -G "term$n" -s /bin/bash "term$n" || exit 1; done
+COPY shell-companion.py /usr/local/lib/netmedic-shell.py
 COPY --from=build /src/dist/netmedic /usr/local/bin/netmedic
 COPY LICENSE /usr/share/licenses/netmedic/LICENSE
 COPY netmedic/webui/xterm-license.txt /usr/share/licenses/netmedic/xterm-license.txt

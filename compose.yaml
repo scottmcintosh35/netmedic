@@ -19,6 +19,7 @@ services:
       # NETMEDIC_VAULT_KEY_FILE: /run/secrets/netmedic_vault
     volumes:
       - data:/data
+      - shell-control:/netmedic-shell:ro
     # Only what packet capture and reading the firewall need, and a read-only system.
     cap_drop: [ALL]
     cap_add: [NET_RAW, NET_ADMIN]
@@ -30,5 +31,29 @@ services:
     logging:
       options: {max-size: "5m", max-file: "2"}
 
+  shell:
+    profiles: ["shell"]
+    image: ghcr.io/scottmcintosh35/netmedic:${NETMEDIC_VERSION:-latest}
+    entrypoint: ["python3", "-I", "/usr/local/lib/netmedic-shell.py"]
+    hostname: terminal
+    init: true
+    restart: unless-stopped
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    # Only the supervisor has these. Bash runs as a different unprivileged UID per session.
+    cap_add: [CHOWN, SETUID, SETGID, KILL]
+    pids_limit: 256
+    mem_limit: 256m
+    cpus: 1.0
+    volumes:
+      - shell-control:/netmedic-shell
+    tmpfs:
+      - /home:mode=0755,size=64m,nosuid,nodev
+    ipc: none
+    healthcheck:
+      test: ["CMD-SHELL", "test -S /netmedic-shell/control"]
+
 volumes:
+  shell-control:
   data:

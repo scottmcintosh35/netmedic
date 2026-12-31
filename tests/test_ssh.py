@@ -205,6 +205,23 @@ class SSH(unittest.TestCase):
     def type(self, sid, text, cookie=None):
         self.ask("input", cookie, session=sid, data=text)
 
+    def test_quick_ssh(self):
+        page = "d" * 32
+        before = self.ask("connections")["connections"]
+        stream = Stream(page, self.cookie)
+        try:
+            sid = self.open("quick:%d:%s:diag:22" % (self.device, DEVICE), page)
+            stream.wait(sid, b"yes/no")
+            self.type(sid, "yes\r")
+            stream.wait(sid, b"assword:")
+            self.type(sid, LOGIN + "\r")
+            stream.wait(sid, b"$ ")
+            self.type(sid, "exit\r")
+            self.assertEqual(stream.until(stream.over, sid), "ended")
+            self.assertEqual(before, self.ask("connections")["connections"])
+        finally:
+            stream.leave()
+
     def test_password(self):
         key, page = self.connection("With a password", self.login("Password", kind="password", password=LOGIN)), "1" * 32
         steps = self.ask("test", id=key)["steps"]

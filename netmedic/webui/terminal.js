@@ -90,7 +90,7 @@ function workspace() {
 
   /** A pane that shows nothing yet, or waits for what will be in it. */
   function blank(device, title, content) {
-    const pane = {kind: "choose", device, title: () => title, alive: () => false, close() {}, focus: () => pane.box.querySelector("button, a, input")?.focus(), keep: () => ({kind: "choose", device}), box: h("section", {class: "tw-pane tw-choose", "aria-label": title}, content)};
+    const pane = {kind: "choose", device, title: () => title, alive: () => false, close() {}, focus: () => pane.box.querySelector("button:enabled, a, input")?.focus(), keep: () => ({kind: "choose", device}), box: h("section", {class: "tw-pane tw-choose", "aria-label": title}, content)};
     pane.box.addEventListener("focusin", () => { if (b.panes.current() !== pane) b.panes.pick(pane, false); });
     return pane;
   }
@@ -99,6 +99,26 @@ function workspace() {
     return making.then(next => { if (b.panes.all().includes(pane)) b.panes.swap(pane, next); else next.close(); return next; }, e => { pane.box.replaceChildren(h("p", {class: "error", role: "alert"}, e.message), h("div", {class: "row"}, small("Close", "close", () => b.panes.remove(pane)))); throw e; });
   }
   const start = (pane, making) => become(pane, making).catch(b.fail);
+  b.keep = keep;
+  const local = () => sshPane(b, {id: "shell", name: "Local Shell", device: 0, device_name: "Isolated container", ip: "", user: "shell", asks: true});
+  b.openLocal = () => start(b.panes.add(blank({id: 0, name: names[0]}, "Local Shell", loading())), local());
+  async function quick(pane, body, near) {
+    redraw(body, loading());
+    try {
+      const {devices} = await b.ask("connections");
+      const choices = h("select", {"aria-label": "Known device"}, devices.map(d => h("option", {value: d.id, selected: d.id === near.id}, d.name + " · " + d.ip)));
+      const user = h("input", {"aria-label": "SSH username", placeholder: "Username", required: true, autocomplete: "off"});
+      const port = h("input", {"aria-label": "SSH port", type: "number", min: 1, max: 65535, value: 22, required: true});
+      const form = h("form", {class: "row"}, choices, user, port, h("button", {class: "primary", type: "submit"}, "Connect"));
+      form.addEventListener("submit", ev => {
+        ev.preventDefault();
+        const d = devices.find(x => String(x.id) === choices.value), login = user.value.trim();
+        if (d) start(pane, sshPane(b, {id: `quick:${d.id}:${d.ip}:${login}:${port.value}`, device: d.id, device_name: d.name, ip: d.ip, user: login, name: "Quick SSH", asks: true}));
+      });
+      redraw(body, h("h2", null, "Quick SSH"), devices.length ? [h("p", null, "Use a non-root account. Verify the host fingerprint before entering your password. No connection or password is saved."), form] : h("p", null, "Add a known device with a private IP address first."));
+      if (b.panes.current() === pane) choices.focus();
+    } catch (e) { redraw(body, h("p", {role: "alert"}, e.message)); }
+  }
   /** Choose what to open in a new tab or in the other half. */
   function chooser() {
     const near = (b.panes && b.panes.current() || {}).device || {id: 0, name: names[0]}, body = h("div", {class: "stack"}, loading()), pane = blank(near, "New terminal", body);
@@ -108,9 +128,14 @@ function workspace() {
       const draw = () => { const words = field.value.toLowerCase(), order = c => (c.device === near.id ? 0 : c.favorite ? 1 : c.used ? 2 : 3), found = all.filter(c => [c.name, c.device_name, c.ip, c.folder, c.user].join(" ").toLowerCase().includes(words)).sort((x, y) => order(x) - order(y) || (y.used || 0) - (x.used || 0)).slice(0, 12); redraw(list, found.length ? found.map(open) : h("p", {class: "dim small"}, all.length ? "Nothing fits." : "There is no saved connection yet.")); };
       field.addEventListener("input", draw); draw();
       const why = !info.ssh.may ? null : !info.secure ? "SSH needs HTTPS. Guided diagnostics work without it." : !info.ssh.installed ? "The OpenSSH client is not installed on the server." : !info.ssh.on && !all.length ? "SSH connections are turned off in the settings." : "";
-      redraw(body, h("h2", null, "What do you want to open here?"), h("div", {class: "row"}, near.id ? button("Diagnostics of " + near.name, "pulse", () => start(pane, guidedPane(b, near)), {class: "primary"}) : null, button("Diagnostics of the server", "server", () => start(pane, guidedPane(b, {id: 0, name: names[0]})), {class: near.id ? "" : "primary"})),
+      redraw(body, h("h2", null, "What do you want to open here?"),
+        info.ssh.may && h("div", {class: "row"},
+          button("Local Shell", "server", () => start(pane, local()), {disabled: !info.ssh.shell}),
+          button("Quick SSH", "lock", () => quick(pane, body, near), {disabled: !info.secure || !info.ssh.on || !info.ssh.installed}),
+          !info.ssh.shell && h("span", {class: "dim small"}, "Local Shell needs HTTPS, SSH enabled, the shell companion and Allow Local Shell in Diagnostics.")),
+        h("h3", null, "Guided diagnostics"), h("div", {class: "row"}, near.id ? button("Diagnostics of " + near.name, "pulse", () => start(pane, guidedPane(b, near)), {class: "primary"}) : null, button("Diagnostics of the server", "server", () => start(pane, guidedPane(b, {id: 0, name: names[0]})), {class: near.id ? "" : "primary"})),
         left.length ? h("div", {class: "stack tight"}, h("h3", null, "Your sessions that are still open"), left.map(s => h("button", {type: "button", class: "tw-offer", onclick: () => start(pane, resume(s, all))}, icon("lock", 18), h("span", null, h("b", null, s.name), h("br"), h("span", {class: "dim small"}, `${s.device_name} · since ${when(s.began)}`))))) : null,
-        why === null ? null : h("div", {class: "stack tight"}, h("h3", null, "SSH"), why ? h("p", null, why) : [all.length > 6 && field, list], h("div", {class: "row"}, info.ssh.may && !info.secure && linkButton("Set up HTTPS", "lock", "#/terminal/setup", {class: "button tw-small"}), linkButton("Manage connections", "settings", "#/terminal/connections", {class: "button tw-small"}))));
+        why === null ? null : h("div", {class: "stack tight"}, h("h3", null, "Saved connections"), why ? h("p", null, why) : [all.length > 6 && field, list], h("div", {class: "row"}, info.ssh.may && !info.secure && linkButton("Set up HTTPS", "lock", "#/terminal/setup", {class: "button tw-small"}), linkButton("Manage connections", "settings", "#/terminal/connections", {class: "button tw-small"}))));
       if (b.panes.current() === pane && !body.contains(document.activeElement) && pane.box.isConnected) pane.focus();
     }).catch(e => { redraw(body, h("p", {class: "error", role: "alert"}, e.message)); });
     return pane;
@@ -118,7 +143,7 @@ function workspace() {
   const resume = (s, all) => sshPane(b, all.find(c => c.id === s.connection) || {id: s.connection, name: s.name, device: s.device, device_name: s.device_name, ip: s.ip, user: s.user, asks: s.asks}, s);
 
   const known = about(b);
-  b.panes = layout({fresh: chooser, picked: p => known.show(p.device), changed: keep});
+  b.panes = layout({fresh: chooser, picked: p => { known.show(p.device); lay(); }, changed: keep});
 
   // --- the bar above
   const bar = h("div", {class: "tw-bar", role: "toolbar", "aria-label": "Workspace"}), sized = h("span", {class: "tw-size", role: "status", "aria-label": "Font size"}), grow = n => { prefs.set("size", Math.min(28, Math.max(9, prefs.size() + n))); sized.textContent = prefs.size(); };
@@ -127,7 +152,11 @@ function workspace() {
   const box = h("div", {class: "tw-bench"}), left = h("div", {class: "tw-half tw-left"}, known.box), right = h("div", {class: "tw-half"}, error, b.panes.box);
   let ratio = Math.min(.6, Math.max(.15, Number(stored("term-ratio")) || .27));
   const put = x => { ratio = x; left.style.flexGrow = x; right.style.flexGrow = 1 - x; store("term-ratio", x.toFixed(3)); }, border = divider(true, "Move the border between the device and the terminals", () => ratio, put);
-  const aside = tool("Show or hide the device", "sidebar", () => { side = !side; store("term-side", side ? "on" : "off"); lay(); }), lay = () => { left.hidden = border.hidden = !side; aside.setAttribute("aria-pressed", String(side)); };
+  const aside = tool("Show or hide the device", "sidebar", () => { side = !side; store("term-side", side ? "on" : "off"); lay(); }), lay = () => { const localTab = b.panes.current()?.connection?.id === "shell";
+    aside.disabled = localTab;
+    left.hidden = border.hidden = localTab || !side;
+    right.style.flexGrow = left.hidden ? 1 : 1 - ratio;
+    aside.setAttribute("aria-pressed", String(!left.hidden)); };
   const full = tool("Full screen", "full", async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else { await box.requestFullscreen(); if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(["Escape"]).catch(() => {}); } } catch { b.error("The browser does not allow full screen here."); } });
   box.addEventListener("fullscreenchange", () => { const on = document.fullscreenElement === box; full.setAttribute("aria-pressed", String(on)); full.title = on ? "Leave full screen (hold Esc)" : "Full screen"; });
   sized.textContent = prefs.size(); put(ratio); lay();
@@ -136,27 +165,40 @@ function workspace() {
 
   return Object.assign(b, {box, known,
     /** Begin with what was open before the page was loaded again. */
-    async begin() {
+    async begin(device) {
       let saved = [];
       try { saved = JSON.parse(kept.get(mark("layout")) || "[]"); } catch { /* begin anew */ }
-      if (!saved.length) return;
-      const info = await b.info(0), all = info.connections || [], waiting = [];
+      if (!saved.length && !can("accounts")) return;
+      // Fetch once for the toolbar and the initial pane. Restoring saved SSH tabs needs all connections.
+      const key = saved.length ? 0 : device, info = await b.info(key), all = info.connections || [], waiting = [];
+      if (info.ssh.shell) {
+        const first = h("input", {type: "checkbox", checked: stored(mark("default")) === "shell"});
+        first.addEventListener("change", () => {
+          store(mark("default"), first.checked ? "shell" : "guided");
+          if (first.checked && state.mode === "advanced" && !b.panes.all().some(p => p.connection?.id === "shell")) b.openLocal();
+        });
+        bar.insertBefore(small("Local Shell", "server", b.openLocal), aside.nextSibling);
+        bar.insertBefore(h("label", {class: "plaincheck small"}, first, "Default in Advanced"), bar.querySelector(".tw-gap"));
+        b.defaultShell = () => first.checked && state.mode === "advanced";
+      }
+      if (!saved.length) return info;
       b.panes.restore(saved, k => {
         const c = k.kind === "ssh" && all.find(x => x.id === k.id), s = k.kind === "ssh" && (info.sessions || []).find(x => x.id === k.session);
         if (k.kind === "choose" || (k.kind === "ssh" && !c && !s)) return null;
         const pane = blank(k.device || {id: (c || s).device, name: (c || s).device_name}, k.kind === "ssh" ? (c || s).name : "Guided · " + k.device.name, loading());
-        waiting.push([pane, () => k.kind === "ssh" ? s ? resume(s, all) : sshPane(b, c, null, true) : guidedPane(b, k.device)]);
+        waiting.push([pane, () => k.kind === "ssh" ? s ? resume(s, all) : sshPane(b, c, null, true) : guidedPane(b, k.device, k.device.id === key ? info : null)]);
         return pane;
       });
       await Promise.all(waiting.map(([pane, make]) => become(pane, make()).catch(() => {})));
+      return key === device ? info : null;
     },
-    async guided(id) {
+    async guided(id, initial) {
       const there = b.panes.all().find(p => p.kind === "guided" && p.device.id === id);
       if (there) { b.panes.pick(there); return there; }
-      return become(b.panes.add(blank({id, name: names[id] || "…"}, "Guided", loading())), of(id).then(d => guidedPane(b, d)));
+      return become(b.panes.add(blank({id, name: names[id] || "…"}, "Guided", loading())), of(id).then(d => guidedPane(b, d, initial)));
     },
-    async connect(id) {
-      const info = await b.info(0), c = (info.connections || []).find(x => String(x.id) === id);
+    async connect(id, initial) {
+      const info = initial || await b.info(0), c = (info.connections || []).find(x => String(x.id) === id);
       if (!c) throw new Error("This connection does not exist, or it is not shared with you.");
       if (c.why) throw new Error(c.why + ".");
       return become(b.panes.add(blank({id: c.device, name: c.device_name, ip: c.ip}, c.name, loading())), sshPane(b, c));
@@ -181,12 +223,13 @@ export async function terminalPage(main, id, query) {
   state.leave = () => { shown = false; stop(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); b.box.remove(); };
   b.error("");
   try {
-    if (fresh) await b.begin();
+    const initial = fresh ? await b.begin(query.get("connect") ? 0 : key) : null;
     if (!shown) return;
     const connect = query.get("connect"), run = query.get("ping") ? "ping" : query.get("run");
     if (connect || run) history.replaceState(null, "", "#/terminal" + (key ? "/" + key : ""));          // loading the page again does not run it again
-    if (connect) await b.connect(connect);
-    else if (run || !b.panes.size() || (key && !b.panes.all().some(p => p.device.id === key))) { const p = await b.guided(key); if (run === "quick") p.preset("quick"); else if (run) p.run([run]); }
+    if (connect) await b.connect(connect, initial);
+    else if (!key && !run && !b.panes.size() && b.defaultShell?.()) await b.openLocal();
+    else if (run || !b.panes.size() || (key && !b.panes.all().some(p => p.device.id === key))) { const p = await b.guided(key, initial); if (run === "quick") p.preset("quick"); else if (run) p.run([run]); }
     else if (key && b.panes.current().device.id !== key) b.panes.pick(b.panes.all().find(p => p.device.id === key));
     else b.panes.current().focus();
   } catch (e) { b.fail(e); }

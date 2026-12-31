@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.15.0
+
+* Add optional Local Shell for full administrators over HTTPS. Open Bash in a separate container without creating a saved connection. Advanced users can make this their default in a fresh workspace.
+* Add Quick SSH for known private devices, right-click paste and full-width terminals when the device panel is hidden.
+* See [Local Shell setup and network access](LIVE-TERMINAL.md#local-shell-and-quick-ssh) before enabling the companion.
+
 ## 1.14.1
 
 * Restore the Devices list when Meraki or unknown integration badges are present. Unrecognized device states display as unknown.

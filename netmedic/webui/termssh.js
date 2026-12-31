@@ -11,11 +11,12 @@ const WAITS = [2, 5, 10, 20, 30];
 
 /** c: a connection as the server lists it. open: a session that is open already, to go on with. */
 export async function sshPane(bench, c, open = null, quiet = false) {
+  const ephemeral = c.id === "shell" || String(c.id).startsWith("quick:");
   const device = {id: c.device, name: c.device_name, ip: c.ip};
   let session = open, began = open ? Date.now() - Math.max(0, bench.now() - open.began) * 1000 : 0, typed = Date.now() - (open ? open.idle * 1000 : 0), queue = "", sending = false, tries = 0, clockwork = 0, wait = 0, gone = false, size = [24, 80], how = "";
   const pane = {kind: "ssh", device, connection: c, title: () => `${c.name} · ${c.device_name || c.ip}`, focus: () => pane.view && pane.view.term.focus(), alive: () => !!session, keep: () => ({kind: "ssh", id: c.id, session: session && session.id}),
     close() { gone = true; clearInterval(clockwork); clearTimeout(wait); if (session) { const id = session.id; session = null; bench.link.drop(id); bench.ask("close", {session: id}).catch(() => {}); } if (pane.view) pane.view.end(); }};
-  const past = h("div"), frame = around(bench, pane, {kind: "ssh", download: () => save(fileName(c.name, "txt"), pane.view.text(), "text/plain;charset=utf-8"), extra: [bench.tool("Paste", "clipboard", () => paste()), bench.tool("What was typed here", "history", () => history())]}), bar = h("div", {class: "tw-ended", hidden: true});
+  const past = h("div"), frame = around(bench, pane, {kind: "ssh", download: () => save(fileName(c.name, "txt"), pane.view.text(), "text/plain;charset=utf-8"), extra: [bench.tool("Paste", "clipboard", () => paste()), ...(ephemeral ? [] : [bench.tool("What was typed here", "history", () => history())])]}), bar = h("div", {class: "tw-ended", hidden: true});
   pane.box = frame.box; frame.over.append(past, bar);
 
   const tick = () => {
@@ -45,7 +46,7 @@ export async function sshPane(bench, c, open = null, quiet = false) {
   }
   function input_(data) {
     if (!session) { if (data === "\r" && !bar.hidden) connect(); return; }
-    if (data.includes("\r") && data.length < 3) remember(pane.view.line());
+    if (!ephemeral && data.includes("\r") && data.length < 3) remember(pane.view.line());
     typed = Date.now(); queue += data; pump();
   }
   function remember(line) {                              // what the device has shown, so never a password
@@ -70,7 +71,7 @@ export async function sshPane(bench, c, open = null, quiet = false) {
   function ask(text) {
     const lines = text.trimEnd().split(/\r?\n/).length, go = () => { past.replaceChildren(); pane.focus(); pane.view.term.paste(text); };
     if (!text) return;
-    if (lines < 2 || pane.view.term.modes.bracketedPasteMode) return go();
+    if (!/[\r\n]/.test(text) || pane.view.term.modes.bracketedPasteMode) return go();
     past.replaceChildren(h("div", {class: "tw-form stack tight", role: "alertdialog", "aria-label": "Paste several lines"}, h("b", null, `Paste ${plural(lines, "line")}? The device runs each of them at once.`), h("pre", null, text.slice(0, 1500)), h("div", {class: "row"}, button("Paste", "clipboard", go, {class: "primary"}), button("Cancel", null, () => { past.replaceChildren(); pane.focus(); }))));
     past.querySelector("button").focus();
   }
@@ -99,13 +100,18 @@ export async function sshPane(bench, c, open = null, quiet = false) {
     try {
       const r = await bench.ask("open", {connection: c.id, page: bench.link.page, rows: size[0], cols: size[1]});
       if (gone) { bench.ask("close", {session: r.session.id}).catch(() => {}); return; }
-      session = r.session; began = typed = Date.now(); connected(); listen(true); resized(...size);
+      session = r.session; bench.keep(); began = typed = Date.now(); connected(); listen(true); resized(...size);
     } catch (e) { frame.state("Not connected", "bad"); how = typeof c.id === "number" ? "yes" : ""; offer(e.message); if (e.status !== 401 && !e.offline) return; bench.fail(e); }
   }
   function resized(rows, cols) { size = [rows, cols]; if (session) bench.ask("resize", {session: session.id, rows, cols}).catch(() => {}); }
 
   await frame.open({typed: input_, sized: resized, paste});
-  pane.view.term.textarea.addEventListener("paste", ev => { const text = ev.clipboardData?.getData("text/plain") || ""; if (text.trimEnd().includes("\n") && !pane.view.term.modes.bracketedPasteMode) { ev.preventDefault(); ev.stopImmediatePropagation(); ask(text); } }, true);
+  frame.body.addEventListener("contextmenu", ev => {
+    if (ev.shiftKey || !session || pane.view.term.hasSelection()) return;
+    ev.preventDefault();
+    paste();
+  });
+  pane.view.term.textarea.addEventListener("paste", ev => { const text = ev.clipboardData?.getData("text/plain") || ""; if (/[\r\n]/.test(text) && !pane.view.term.modes.bracketedPasteMode) { ev.preventDefault(); ev.stopImmediatePropagation(); ask(text); } }, true);
   size = [pane.view.term.rows, pane.view.term.cols]; clockwork = setInterval(tick, 1000);
   if (session) { connected(); listen(false); resized(...size); } else if (quiet) { frame.state("Not connected"); offer("This session is over."); } else setTimeout(connect);
   return pane;

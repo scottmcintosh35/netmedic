@@ -1,6 +1,6 @@
 """One OpenSSH client for each session of the Live Terminal, and the test of a connection.
 
-There is never a local shell: the only programs started here are ssh and ssh-keygen, with fixed arguments. What they need of
+Local Shell receives a PTY from the companion. Only ssh and ssh-keygen run here, with fixed arguments. What they need of
 the stored logins they get through memory (memfd), so no key and no password is written to a disk, is part of a command line
 or stands in the environment.
 """
@@ -264,13 +264,21 @@ class Client:
         self.began, self.holds, self.on_end = time.time(), list(holds), on_end
         self.lock, self.pending, self.kept, self.base = threading.Lock(), bytearray(), bytearray(), 0
         self.read_to, self.watchers, self.reason, self.code, self.ended = 0, 0, None, None, None
-        self.fd, slave = os.openpty()
+        self.lease = None
+        if args is None:
+            from .shellbridge import acquire
+            self.fd, self.lease = acquire()
+            self.holds.append(self.lease)
+            slave = None
+        else:
+            self.fd, slave = os.openpty()
         self.wake_r, self.wake_w = os.pipe()
         try:
             for fd in (self.fd, self.wake_r, self.wake_w):
                 os.set_blocking(fd, False)
             self._size(size)
-            self.proc = subprocess.Popen([sys.executable, "-I", "-c", EXEC, *args], stdin=slave, stdout=slave, stderr=slave, start_new_session=True, env=env)
+            if slave is not None:
+                self.proc = subprocess.Popen([sys.executable, "-I", "-c", EXEC, *args], stdin=slave, stdout=slave, stderr=slave, start_new_session=True, env=env)
         except BaseException:
             for fd in (self.fd, self.wake_r, self.wake_w):
                 os.close(fd)
@@ -278,7 +286,8 @@ class Client:
                 x.close()
             raise
         finally:
-            os.close(slave)
+            if slave is not None:
+                os.close(slave)
         threading.Thread(target=self._work, daemon=True).start()
 
     @property
@@ -344,6 +353,8 @@ class Client:
     def _work(self):
         poll, code = select.poll(), None
         poll.register(self.wake_r, select.POLLIN)
+        if self.lease:
+            poll.register(self.lease, select.POLLIN)
         asked = None
         while True:
             with self.lock:
@@ -356,6 +367,14 @@ class Client:
             poll.register(self.fd, want)
             over = False
             for fd, what in poll.poll(500 if asked is None else 100):
+                if self.lease and fd == self.lease.fileno():
+                    # Drain remaining output until PTY EOF, even if the lease ended first.
+                    if self.reason:
+                        over = True
+                    poll.unregister(fd)
+                    if asked is None:
+                        asked = time.monotonic()
+                    continue
                 if fd == self.wake_r:
                     try:
                         os.read(self.wake_r, 4096)
@@ -383,7 +402,7 @@ class Client:
                 break
         self._signal(signal.SIGTERM)
         try:
-            code = self.proc.wait(2)
+            code = 0 if self.lease else self.proc.wait(2)
         except subprocess.TimeoutExpired:
             self._signal(signal.SIGKILL)
             code = self.proc.wait()
@@ -401,7 +420,12 @@ class Client:
             tell()
 
     def _signal(self, sig):
-        if self.proc.poll() is None:
+        if self.lease:
+            try:
+                self.lease.shutdown(2)
+            except OSError:
+                pass
+        elif self.proc.poll() is None:
             try:
                 os.killpg(self.proc.pid, sig)
             except OSError:
