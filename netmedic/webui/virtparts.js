@@ -15,7 +15,7 @@ export const unitText = unit => ({"%": pct, B: bytes, "B/s": rate, ms: msText, x
 export function bar(v, more = "", warn = 80, bad = 92) {
   if (none(v)) return "–";
   const level = v >= bad ? "problem" : v >= warn ? "attention" : "healthy";
-  return h("span", {class: "vbar"}, h("span", {class: "row nowrap spread"}, h("b", null, pct(v)), level !== "healthy" && statusIcon(level, 15)), s("svg", {viewBox: "0 0 100 6", preserveAspectRatio: "none", "aria-hidden": "true"}, s("rect", {class: "vtrack", width: 100, height: 6, rx: 1}), s("rect", {class: "vfill " + level, width: Math.min(100, Math.max(0, v)), height: 6, rx: 1})), more && h("span", {class: "dim small"}, more));
+  return h("span", {class: "vbar"}, h("span", {class: "row nowrap spread"}, h("b", null, pct(v)), level !== "healthy" && statusIcon(level, 15)), s("svg", {viewBox: "0 0 100 6", preserveAspectRatio: "none", "aria-hidden": "true"}, s("rect", {class: "vtrack", width: 100, height: 6, rx: 1}), s("rect", {class: "vfill " + level, width: Math.min(100, Math.max(0, v)), height: 6, rx: 1})), more && h("span", {class: "dim small barnote"}, more));
 }
 export const mark = (status, text) => h("span", {class: "badge " + (status === "untested" ? "" : status)}, statusIcon(status, 16), text);
 /** The state of a row. What was read too long ago says so. */

@@ -103,7 +103,7 @@ export function wazuhPage(main, id, query) {
       cells[0] = badge(severity(r.level) + " · " + r.level, r.level >= 12 ? "problem" : r.level >= 7 ? "attention" : "");
       cells[1] = [h("b", null, r.name), h("div", {class: "dim small"}, names.slice(0, 3).join(", ") + (names.length > 3 ? " and " + (names.length - 3) + " more" : ""))];
       cells[2] = fold("all-" + r.id, title, () => [h("p", null, "First in window · ", when(r.first)), h("p", null, r.advice), h("div", {class: "row"}, actions(r.children, "all-" + r.id)),
-        ...[...r.computers].sort((a, b) => b.level - a.level || b.count - a.count).map(c => h("div", {class: "panel"}, h("b", null, agentLink(c.agent, c.name)), " · " + number(c.count) + " occurrences · Last ", when(c.last), " · ", counted(c), onAgent(c)))]);
+        ...[...r.computers].sort((a, b) => b.level - a.level || b.count - a.count).map(c => h("div", {class: "oncomputer"}, h("p", null, h("b", null, agentLink(c.agent, c.name)), " · " + number(c.count) + " occurrences · Last ", when(c.last), " · ", counted(c)), onAgent(c)))]);
       cells[3] = number(r.count); cells[4] = when(r.last); cells[5] = counted(r);
       return cells;
     }
