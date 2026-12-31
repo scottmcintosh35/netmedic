@@ -80,8 +80,31 @@ async function list(main, query) {
     const to = (page, text) => h("button", {type: "button", disabled: page < 0 || page >= d.pages || page === d.page, onclick: () => { f.page = String(page); load().then(() => { filters.scrollIntoView({block: "start"}); say(`Page ${d.page + 1} of ${d.pages}`); }).catch(failed); }}, text);
     return h("nav", {class: "row", "aria-label": "Pages of the list"}, d.pages > 2 && to(0, "First"), to(d.page - 1, "Back"), h("span", null, `Page ${d.page + 1} of ${d.pages}`), to(d.page + 1, "Next"), d.pages > 2 && to(d.pages - 1, "Last"));
   }
+  // A slow integration must not hide the local inventory. Only preview the unfiltered first page.
+  async function quickList(mine) {
+    if (mine !== turn || d) return;
+    const local = await api("/api/devices?brief=1", {patience: 5000});
+    if (mine !== turn || d) return;
+    const first = local.devices.filter(x => x.state === "known").slice(0, 100);
+    if (!first.length) return;
+    redraw(found, "Showing local records while status and integrations load…");
+    redraw(rows, table(["Device", "Address"], first.map(x => [
+      h("a", {href: "#/devices/" + x.id}, x.name), x.address || x.ip || "–"
+    ]), {label: "Local devices"}));
+  }
   async function load(alive = () => true) {
-    const mine = ++turn, x = await api("/api/devices?" + new URLSearchParams({...f, page: Number(f.page) || 0}));
+    const mine = ++turn;
+    let early, x;
+    if (!d && !Object.values(f).some(Boolean)) {
+      early = setTimeout(() => quickList(mine).catch(() => {}), 450);
+    }
+    try {
+      x = await api("/api/devices?" + new URLSearchParams({...f, page: Number(f.page) || 0}));
+    } catch (e) {
+      if (mine !== turn || !alive()) return;
+      if (!d) { turn++; found.textContent = "Could not load the full inventory. Retrying shortly."; }
+      throw e;
+    } finally { clearTimeout(early); }
     if (!alive() || mine !== turn) return;
     d = x; f.page = d.page ? String(d.page) : ""; if (!built) build(); error.textContent = "";
     if (location.hash.split("?")[0] === "#/devices") history.replaceState(null, "", "#/devices" + wanted());

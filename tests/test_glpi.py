@@ -603,6 +603,16 @@ class Matching(unittest.TestCase):
         found, asked = self.match(*a, **k)
         return {ref: how for ref, (_, how) in found.items()}, asked
 
+    def test_repeated_names_are_parsed_once_and_stay_ambiguous(self):
+        from unittest.mock import patch
+        assets = [self.asset(i, "sharedhost.office.local") for i in range(1, 31)]
+        rows = [self.device(i, "sharedhost") for i in range(1, 31)]
+        with patch.object(matching.Assets, "hosts", side_effect=matching.Assets.hosts) as hosts:
+            found, asked = self.match(assets, rows)
+            self.assertFalse(found)
+            self.assertTrue(asked)
+            self.assertEqual(hosts.call_count, len(assets))
+
     def test_a_description_in_parentheses(self):
         for name in ("PC-ACCT-10 (Dana Reed)", "PC-ACCT-10(Dana Reed)", "pc-acct-10 [Dana Reed]", "PC-ACCT-10 (Dana Reed", "PC-ACCT-10.example.com (Dana Reed, Accounting (2nd floor))", "  PC-ACCT-10  "):
             with self.subTest(name):

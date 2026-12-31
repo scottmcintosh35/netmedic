@@ -4,6 +4,7 @@ A watched part is judged by what Meraki says. Incidents, grouping, messages, mai
 all other parts. When Meraki itself cannot be reached, nothing is judged: that nobody can tell is not the same as an outage.
 """
 import time
+from collections import Counter
 
 from . import merakifind, unify
 from .localtime import lasting
@@ -329,6 +330,11 @@ def _clients(db, rows, found, key_of, ports, wired, live, macs, now):
     mine, seats = {d["mac"]: "device:%d" % d["id"] for d in rows if d.get("mac") and d["mac"] not in macs}, neighbours(db, now)
     for (serial, port), there in seats.items():
         me, ref = key_of.get(serial), "%s/%s" % (serial, port)
+        # Index each port once, including clients outside the inventory.
+        counts = Counter(c["mac"] for c in there)
+        info = ports.get(ref)
+        near = ((info or {}).get("live", {}).get("near") or {}).get("chassis")
+        neighbour = next((c for c in there if near and c["mac"] == near), None)
         for c in there:
             key = mine.get(c["mac"])
             if not me or not key:
@@ -336,6 +342,7 @@ def _clients(db, rows, found, key_of, ports, wired, live, macs, now):
             if not c["wired"]:
                 found.add(me, key, "verified", "Cisco Meraki says that it is connected to this access point.", live={"status": "healthy", "text": "It is connected."})
                 continue
-            basis, why, between = relation(c, [o for o in there if o["mac"] != c["mac"]], ports.get(ref), ref in wired)
-            behind = mine.get(between)
-            found.add(behind or me, key, basis, why, None if behind else port, None, live=live(ref))
+            peers = [neighbour] if neighbour and c["mac"] != near else []
+            result = classify(c, peers, info, ref in wired, other_count=len(there) - counts[c["mac"]])
+            behind = mine.get(result["between"])
+            found.add(behind or me, key, result["basis"], result["why"], None if behind else port, None, live=live(ref))

@@ -219,7 +219,7 @@ CLASSES = {"direct": "Directly connected", "through": "Connected through another
 EVEN = 20 * 60                                             # so much later than the link a device may have been seen
 
 
-def classify(c, others, port, wired, macs=None):
+def classify(c, others, port, wired, macs=None, *, other_count=None):
     """How a client is connected at a port: {"cls", "basis", "why", "between"}. Several clients at one port share a cable: something is in between, and only LLDP or CDP can tell what it is.
     macs: {hardware address: name} of the devices that Meraki manages."""
     live = (port or {}).get("live", {})
@@ -239,6 +239,8 @@ def classify(c, others, port, wired, macs=None):
         return say("possible", "inferred", "%s has introduced itself at port %s, and the switch sees this device there too. It may be connected through it, through a small switch in between, or the record may be old." % (managed, c["port"]))
     if wired or live.get("uplink"):
         return say("unconfirmed", "inferred", "The switch sees it at port %s, which leads to another network device. Something in between does not tell NetMedic about it." % c["port"])
-    if others or near:
-        return say("possible", "inferred", "The switch sees it at port %s, together with %s. Something may be in between." % (c["port"], "%d other%s" % (len(others), "" if len(others) == 1 else "s") if others else near.get("name") or "another device"))
+    # The map already knows the peer count and passes only the possible LLDP neighbour.
+    count = len(others) if other_count is None else other_count
+    if count or near:
+        return say("possible", "inferred", "The switch sees it at port %s, together with %s. Something may be in between." % (c["port"], "%d other%s" % (count, "" if count == 1 else "s") if count else near.get("name") or "another device"))
     return say("direct", "verified", "The switch sees this device, and only this one, at port %s." % c["port"])

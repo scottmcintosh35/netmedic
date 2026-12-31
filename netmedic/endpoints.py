@@ -238,7 +238,7 @@ def _devices(c, rest):
             out = devices.view(c.monitor, s, c.now, False)
             inventory.decorate(c.app.links, out["devices"], people, c.now)
             return out
-        out = c.app.look.shelf.get(("inventory", people), 3, make) if part else make()          # everybody who has the list open shares one
+        out = c.app.look.shelf.get(("inventory", people), 15, make) if part else make()          # everybody who has the list open shares one
         out = dict(out, now=c.now, watching=c.monitor.on, scan=devices.scan_state(c.monitor, s, may_scan))
         return devices.narrow(out, c.get) if part else out
     if c.method == "GET" and rest == "/export":

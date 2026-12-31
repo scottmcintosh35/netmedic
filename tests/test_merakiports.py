@@ -15,6 +15,18 @@ LOW = "1 Gigabit link failed, speed downshifted"
 
 
 class Pure(unittest.TestCase):
+    def test_shared_port_counts_and_neighbour(self):
+        db, found = mock.Mock(), mock.Mock()
+        rows = [dict(id=i, mac="02:00:00:00:00:0%d" % i) for i in range(1, 4)]
+        db.all.return_value = [dict(mac=r["mac"], port="1", serial="switch", wired=True, name="PC", ip="") for r in rows]
+        ports = {}
+        merakiwatch._clients(db, rows, found, {"switch": "m:1"}, ports, set(), lambda ref: None, {}, 12345)
+        self.assertIn("2 others", found.add.call_args_list[0][0][3])
+        found.reset_mock()
+        ports["switch/1"] = {"live": {"near": {"chassis": rows[0]["mac"]}}}
+        merakiwatch._clients(db, rows, found, {"switch": "m:1"}, ports, set(), lambda ref: None, {}, 12345)
+        self.assertEqual(found.add.call_args_list[1][0][:2], ("device:1", "device:2"))
+
     def test_directions_are_never_added_up(self):
         u = merakiports.load({"speed": "100 Mbps", "kbps": [140000, 82000, 58000]})
         self.assertEqual(u, {"in": 58.0, "out": 82.0, "most": 82.0})

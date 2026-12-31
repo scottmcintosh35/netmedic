@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.15.1
+
+* Show local device names and addresses while slower status and integration details load. Reuse inventory results for up to 15 seconds and reduce repeated GLPI matching and sorting.
+* Choose the initial map layout in one request, preserve saved positions and retry once after a temporary startup failure.
+* Reduce repeated work when many Meraki clients share one port.
+
 ## 1.15.0
 
 * Add optional Local Shell for full administrators over HTTPS. Open Bash in a separate container without creating a saved connection. Advanced users can make this their default in a fresh workspace.

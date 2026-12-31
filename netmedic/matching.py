@@ -45,6 +45,7 @@ class Assets:
 
     def __init__(self, assets):
         self.all, self.hard, self.soft, self.serials, self.names, self.cut, self.ips, self.texts = assets, {}, {}, {}, {}, {}, {}, {}
+        self.domains = {}                                 # (asset, short name) -> domains, parsed once per asset
         self.own = {}                                      # {ref: the hardware addresses that are really its own}
         for ref, a in assets.items():
             for n in a["nics"]:
@@ -58,7 +59,9 @@ class Assets:
             if len(serial(a["serial"])) >= 4:
                 self.serials.setdefault(serial(a["serial"]), set()).add(ref)
             self.texts.setdefault(" ".join(a["host"].lower().split()), set()).add(ref)
-            for short in {short for short, _ in self.hosts(a)}:
+            for short, domain in self.hosts(a):
+                if domain:
+                    self.domains.setdefault((ref, short), set()).add(domain)
                 self.names.setdefault(short, set()).add(ref)
                 if len(short) > 15:
                     self.cut.setdefault(short[:15], set()).add(ref)
@@ -106,7 +109,7 @@ def signs(d, assets, devices):
     for short, domain in devices.hosts[d["id"]]:
         refs = assets.names.get(short, set())
         for ref in refs:
-            theirs = {dom for s, dom in assets.hosts(assets.all[ref]) if s == short and dom}
+            theirs = assets.domains.get((ref, short))
             why = ("more than one asset has this name" if len(refs) > 1 else "more than one device has this name" if len(devices.by_name[short]) > 1 else "many machines are called like that" if not telling(short)
                    else "one is in the domain %s, the other in %s" % (domain, ", ".join(sorted(theirs))) if domain and theirs and domain not in theirs else "")
             add(ref, "like" if why else "name", "same host name %s%s" % (short, ", but " + why if why else ""))

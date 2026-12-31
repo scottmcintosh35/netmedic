@@ -60,17 +60,21 @@ export async function mapPage(main, id, query) {
   function moved(places) { Object.assign(d.places, places); Object.assign(waiting, places); clearTimeout(sending); sending = setTimeout(keep, 700); }
   async function keep() { const x = waiting; waiting = {}; clearTimeout(sending); if (!Object.keys(x).length) return; try { await api("/api/map/layout", {body: {group: S.group, places: x}}); if (!d.arranged) { d.arranged = "own"; bar(); } } catch (e) { error.textContent = "Where you moved it to could not be kept. " + e.message; } }
 
-  async function look(all) {
+  async function look(all, retry = true) {
     clearTimeout(timer);
     try {
-      const x = await api("/api/map" + queryText({group: S.group || "", have: d && !all ? d.mark : ""}), {patience: 20000}); if (gone) return;
-      if (S.group === null) {                         // nobody has chosen yet: a large network is easier to read by location, if there are not hundreds of them
-        const places = new Set(x.nodes.map(n => n.location)).size; S.group = x.nodes.length > MANY && !x.arranged && places > 2 && places <= 40 ? "location" : ""; if (S.group) return look(true);
-      }
+      const x = await api("/api/map" + queryText({group: S.group ?? "auto", have: d && !all ? d.mark : ""}), {patience: d ? 20000 : 45000}); if (gone) return;
+      if (S.group === null) S.group = x.group || "";
       lateSince = 0; error.textContent = ""; fresh.classList.remove("late"); fresh.replaceChildren(icon("healthy", 16), `As of ${when(x.now, true)}`);
       if (x.nodes) { const first = !d; d = x; hosts = hosted(); if (Object.keys(waiting).length) Object.assign(d.places, waiting); if (!S.closed) S.closed = folded(); bar(); legend(); draw(first); panel(); if (first && id) go(id); if (first && id && query.get("connect") && d.may) addConnection(d, id, () => look(true)); if (first && query.get("find")) go(query.get("find")); }
     } catch (e) {
-      if (e.status === 401 || gone) return; if (!d) { canvas.replaceChildren(failure(e, () => look(true))); return; }
+      if (e.status === 401 || gone) return;
+      if (!d && retry && (e.offline || [500, 502, 503, 504].includes(e.status))) {
+        canvas.replaceChildren(loading("Waiting for the map. Retrying…"));
+        timer = setTimeout(() => { if (!gone) look(true, false); }, 1200);
+        return;
+      }
+      if (!d) { canvas.replaceChildren(failure(e, () => look(true))); return; }
       lateSince = lateSince || d.now; fresh.classList.add("late"); fresh.replaceChildren(icon("attention", 16), `Not up to date: this is from ${when(lateSince, true)}. ${e.message}`);
     }
     if (!gone) timer = setTimeout(tick, EVERY * 1000);
