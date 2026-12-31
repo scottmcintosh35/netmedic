@@ -14,6 +14,14 @@ export const pages = async p => { const x = await known(p), lap = (await get(p, 
 export default ({open, post, must, has, sleep}) => {
   const start = async (hash, mode = "technician", o = {}) => { const p = await open(o); await p.js(`localStorage.setItem("mode", "${mode}")`); await p.js("window.before = true"); await p.cmd("Page.reload"); await p.until('!window.before && $("#shell") && !$("#shell").hidden', "the page"); await p.go(hash); return p; };
   return {
+    async "meraki: device badges tolerate unknown sources"() {
+      const p = await start("devices");
+      await p.until('$("#d-q")', "device filters");
+      const labels = await p.js(`const {marks} = await import(location.origin + "/api.js");
+        const badges = marks(["glpi", "meraki", "future", "snmp"]);
+        return [Array.from(badges.querySelectorAll("[data-mark]"), el => el.textContent), marks(["future"]) === null];`);
+      must(labels[0].join("|") === "GLPI Verified|Cisco Meraki|SNMP Enabled" && labels[1], "unexpected device badges");
+    },
     async "meraki: from the menu to a switch and one of its ports"() {
       const p = await start(""); await p.click("#side a", "Cisco Meraki"); await p.until('$$("#main .mcard").length > 8', "the numbers"); has(await p.text(), "Main office", "AP Hall", "Firewall A", "Active (inferred)", "Configured primary", "VPN peers", "Next step", "How this is worked out"); await p.shot("meraki-overview");
       await p.click(".tabs a", "Switches"); await p.until('$$("#main tbody a").some(a => a.textContent === "Floor 2")', "the switches"); await p.shot("meraki-switches"); await p.click("#main tbody a", "Floor 2"); await p.until('$$("#main .port").length === 52', "52 ports"); has(await p.text(), "Uplink", "Trunk", "Gives power (PoE)", "Turned off", "Not known");

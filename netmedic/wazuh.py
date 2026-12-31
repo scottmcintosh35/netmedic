@@ -31,9 +31,11 @@ COLUMNS = {
     "alerts": ["timestamp", "agent.id", "agent.name", "agent.ip", "rule.id", "rule.level", "rule.description", "rule.groups",
                "data.win.system.providerName", "data.win.system.eventID", "data.win.system.channel", "data.win.eventdata.data",
                "data.win.eventdata.targetUserName", "data.win.eventdata.ipAddress", "data.win.eventdata.serviceName",
+               "data.vulnerability.package.name", "data.win.eventdata.appName", "data.win.eventdata.errorCode",
                "data.srcip", "data.dstuser", "data.srcuser", "data.vulnerability.cve", "syscheck.path", "data.status", "data.url", "location"],
     "agents": ["timestamp", "id", "name", "ip", "status", "version", "agent.id", "agent.name", "agent.ip", "agent.status"],
-    "vulns": ["agent.id", "agent.name", "agent.ip", "vulnerability.id", "vulnerability.severity", "package.name", "package.version"],
+    "vulns": ["agent.id", "agent.name", "agent.ip", "vulnerability.id", "vulnerability.severity", "package.name", "package.version",
+              "vulnerability.score.base", "vulnerability.detected_at"],
 }
 
 
@@ -78,8 +80,22 @@ def finding(doc):
     signature = [agent, rule, provider, family, get("data.win.system.channel"), title, message, account, source,
                  cve, path, service, get("data.status"), get("data.url"), get("location")]
     key = hashlib.sha256(json.dumps(signature).encode()).hexdigest()
+    # Preserve rule-specific signatures for ticket links, notices and per-rule actions.
+    # Only combine this precise event family in the dashboard. Retain all other context.
+    rollup = ""
+    if family == "guest-api" and not auth and not any((account, source, cve, path)):
+        rollup = hashlib.sha256(json.dumps([agent, provider.lower(), family] + signature[4:]).encode()).hexdigest()
+    app = get("data.win.eventdata.appName")
+    code = get("data.win.eventdata.errorCode")
+    if not re.fullmatch(r"[A-Za-z0-9_. -]{1,80}", app):
+        app = ""
+    if not re.fullmatch(r"(?:0[xX])?[0-9a-fA-F]{1,16}", code):
+        code = ""
+    if provider and event and family != "guest-api" and not auth:
+        advice = "Open Windows Event Viewer on the agent. Match the provider, event ID and time, then check nearby service and application events."
     return key, stamp(get("timestamp")), event, {
         "agent": agent, "name": get("agent.name") or agent, "ip": get("agent.ip"), "rule": rule,
+        "rollup": rollup, "app": app, "code": code, "package": get("data.vulnerability.package.name"), "cve": cve,
         "level": int(level), "title": title, "provider": provider, "account": account, "source": source,
         "detail": " · ".join(filter(None, (service, cve, path))), "advice": advice,
         "category": "Authentication" if auth else "Vulnerability" if cve else "Other"}
@@ -103,7 +119,7 @@ def grouped(docs):
 
 
 def optional(kind, docs):
-    rows = {}
+    rows, seen = {}, set()
     for doc in docs:
         get = lambda path: val(doc, path)
         agent = get("agent.id") or get("id")
@@ -113,13 +129,21 @@ def optional(kind, docs):
             if not agent or not status:
                 raise UserError("Agent status fields are unavailable in the monitoring index.")
             if agent != "000" and (agent not in rows or rows[agent]["at"] < at):
-                rows[agent] = dict(agent=agent, name=name, status=status, at=at, version=get("version"))
+                rows[agent] = dict(agent=agent, name=name, status=status, at=at, version=get("version"), ip=get("agent.ip") or get("ip"))
         else:
             cve = get("vulnerability.id")
             if not cve or not agent:
                 raise UserError("Missing vulnerability or agent ID.")
             row = rows.setdefault(cve, dict(cve=cve, severity=get("vulnerability.severity"), hosts={}))
+            if re.fullmatch(r"CVE-\d{4}-\d+", cve, re.I):
+                row["reference"] = "https://nvd.nist.gov/vuln/detail/" + cve
             row["hosts"][agent] = name
+            package, version = get("package.name"), get("package.version")
+            identity = (agent, cve, package, version)
+            if identity not in seen:
+                seen.add(identity)
+                row.setdefault("details", []).append(dict(agent=agent, package=package, version=version,
+                    score=get("vulnerability.score.base"), detected=get("vulnerability.detected_at")))
     return list(rows.values())
 
 
@@ -189,6 +213,7 @@ class Wazuh(connections.Service):
     needs = {"on": ("password",)}
 
     def __init__(self, links):
+        self.progress = {}
         self.vault = Vault(links.data)
         super().__init__(links)
 
@@ -247,18 +272,27 @@ class Wazuh(connections.Service):
         s = self.set
         if not self.on:
             raise UserError("Wazuh is disabled.")
-        rows = grouped(documents(s, "alerts", now))
+        started = time.monotonic()
+
+        def stream(kind):
+            self.progress = {"stage": kind, "processed": 0}
+            for n, doc in enumerate(documents(s, kind, now), 1):
+                self.progress["processed"] = n
+                yield doc
+
+        rows = grouped(stream("alerts"))
         extra = {}
         for kind in ("agents", "vulns"):
             if s[kind]:
                 try:
-                    extra[kind] = {"rows": optional(kind, documents(s, kind, now))}
+                    extra[kind] = {"rows": optional(kind, stream(kind))}
                 except UserError as e:
                     extra[kind] = {"error": str(e), "rows": []}
         with self.lock:
             if self.set is not s or not self.on:
                 raise UserError("Wazuh settings changed during refresh. Retry with the current settings.")
             self.publish(rows, extra, now)
+        self.progress = {"stage": "complete", "seconds": round(time.monotonic() - started, 1)}
         return {"events": sum(r["count"] for r in rows.values()), "problems": len(rows)}
 
     def publish(self, rows, extra, now):
@@ -302,7 +336,12 @@ class Wazuh(connections.Service):
             else:
                 raise UserError("Unknown Wazuh action.")
 
-    def page(self, now, devices):
+    def state(self):
+        state = super().state()
+        state["progress"] = dict(self.progress) if self.busy or not state.get("error") else {}
+        return state
+
+    def page(self, now, devices, device_id=None):
         with self.lock:
             result = dict(now=now, state=self.state(), dashboard=self.set["dashboard"], rows=[], extra={}, minimum=self.set["minimum"])
             if not self.on or not self.links.used():
@@ -324,11 +363,26 @@ class Wazuh(connections.Service):
                         if v:
                             matches.setdefault(v.lower(), set()).add(d["id"])
             db = self.links.db
+            def match(row):
+                ids = matches.get(row["name"].lower(), set()) | matches.get(row.get("ip", "").lower(), set())
+                if len(ids) == 1:
+                    row["device"] = next(iter(ids))
+                elif len(ids) > 1:
+                    row["ambiguous"] = True
+
             for r in db.all("SELECT * FROM wazuh_issue ORDER BY quiet,level DESC,last DESC"):
                 row = json.loads(r["payload"])
-                ids = matches.get(row["name"].lower(), set()) | matches.get(row["ip"].lower(), set())
+                match(row)
+                if device_id is not None:
+                    if row.get("device") == device_id and not r["quiet"]:
+                        result["rows"].append(dict(id=r["id"], title=row["title"], level=r["level"]))
+                    continue
                 vm = guests.get(row["name"].lower(), set()) | guests.get(row["ip"].lower(), set())
                 result["rows"].append(dict(row, id=r["id"], guest=next(iter(vm)) if len(vm) == 1 else None, quiet=bool(r["quiet"]), ack=r["ack"], current=bool(r["current"]),
-                                           muted=r["muted"], device=next(iter(ids)) if len(ids) == 1 else None))
+                                           muted=r["muted"], device=row.get("device")))
+            if device_id is not None:
+                return result
             result["extra"] = {r["kind"]: json.loads(r["payload"]) for r in db.all("SELECT * FROM wazuh_extra") if self.set[r["kind"]]}
+            for agent in result["extra"].get("agents", {}).get("rows", []):
+                match(agent)
             return result

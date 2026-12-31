@@ -3,6 +3,9 @@
 import datetime
 import json
 import unittest
+import shutil
+import subprocess
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from test_connect import Installation
@@ -39,6 +42,27 @@ class Problems(Installation):
         row = next(r for r in rows.values() if r["count"] == 2)
         self.assertIn("Proxmox", row["advice"])
         self.assertEqual(row["events"], ["257", "259"])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required")
+    def test_dashboard_groups(self):
+        subprocess.run(["node", str(Path(__file__).with_name("wazuh_rows.mjs"))], check=True)
+
+    def test_cross_rule_group(self):
+        one, two = alert(), alert("259", level=10)
+        two["rule"]["id"] = "61061"
+        a, b = wazuh.grouped([one]*1597 + [two]*151).values()
+        self.assertTrue(a["rollup"])
+        self.assertEqual(a["rollup"], b["rollup"])
+        self.assertEqual(a["count"] + b["count"], 1748)
+        two["data"]["srcip"] = "192.0.2.1"
+        self.assertFalse(wazuh.finding(two)[3]["rollup"])
+
+    def test_package_versions(self):
+        doc = dict(agent=dict(id="1"), vulnerability=dict(id="CVE-2024-1234", severity="High"),
+                   package=dict(name="Example", version="1"))
+        row, = wazuh.optional("vulns", [doc, doc, dict(doc, package=dict(name="Example", version="2"))])
+        self.assertEqual(len(row["details"]), 2)
+        self.assertTrue(row["reference"].endswith("/CVE-2024-1234"))
 
     def test_authentication(self):
         docs = []
@@ -144,7 +168,8 @@ class Pages(Base):
         body = dict(name="Reader", role="standard", password="Reader long password")
         self.assertEqual(self.call("POST", "/api/accounts", body, self.cookie)[0], 200)
         cookie = self.sign_in(body["name"], body["password"])
-        for method, path in (("GET", "/api/wazuh"), ("POST", "/api/wazuh/1"), ("GET", "/api/connections/wazuh")):
+        for method, path in (("GET", "/api/wazuh/status"), ("GET", "/api/wazuh/device/1"),
+                             ("POST", "/api/connections/wazuh/now"), ("GET", "/api/wazuh"), ("POST", "/api/wazuh/1"), ("GET", "/api/connections/wazuh")):
             self.assertEqual(self.call(method, path, {} if method == "POST" else None, cookie)[0], 403)
 
     def test_api(self):

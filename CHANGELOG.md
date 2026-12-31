@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.14.1
+
+* Restore the Devices list when Meraki or unknown integration badges are present. Unrecognized device states display as unknown.
+* Group matching VMware Guest API alerts across rules per agent and vulnerability alerts by affected software. Expand a group to review individual rules and ticket actions.
+* Add exact agent and severity filters, sortable results, Windows event details, agent and vulnerability summaries, inventory links and Wazuh refresh progress.
+
 ## 1.14.0
 
 * Optional [Wazuh integration](docs/wazuh.md) with a verified HTTPS indexer connection. Repeated alerts share one problem per agent, with count, rule level, time range, acknowledgment and a 24-hour mute.

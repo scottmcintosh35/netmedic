@@ -340,6 +340,11 @@ def _about(c, rest):
 def _wazuh(c, rest):
     c.need("technical details")
     x = c.app.links.services["wazuh"]
+    if c.method == "GET" and rest == "/status":
+        return x.state()
+    if c.method == "GET" and re.fullmatch(r"/device/[0-9]{1,15}", rest):
+        c.need("devices")
+        return x.page(c.now, True, int(rest.split("/")[-1]))["rows"]
     if c.method == "POST" and re.fullmatch(r"/[0-9]{1,15}", rest):
         c.need("incidents")
         body = c.body()
