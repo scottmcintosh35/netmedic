@@ -23,6 +23,58 @@ export function kit(name, all, again) {
   };
 }
 
+/** Columns that can be made wider and narrower: with the mouse or a finger, or with the arrow keys. A double click fits a column to its content.
+    The widths stay in this browser. Once one was changed, every column keeps its width, and the last one takes what is left. */
+export function sizes(name) {
+  const key = "widths-" + name, LEAST = 56, MOST = 900, USUAL = 150, fit = n => Math.round(Math.max(LEAST, Math.min(MOST, n)));
+  let widths = {}, busy = false, all = () => {};
+  try { for (const [k, n] of Object.entries(JSON.parse(stored(key)) || {})) if (Number.isFinite(n)) widths[k] = fit(n); } catch { widths = {}; }
+  const keep = () => store(key, JSON.stringify(widths));
+  return {
+    busy: () => busy,
+    /** Every column as wide as its content, but none so wide that it pushes the others away. */
+    fit: () => all(),
+    reset() { widths = {}; keep(); },
+    /** box: what table() gives; keys: which column is which. */
+    apply(box, keys) {
+      const t = box.querySelector("table"), heads = [...t.querySelectorAll("thead th")], cols = h("colgroup", null, keys.map(() => h("col")));
+      t.prepend(cols);
+      const show = () => {
+        const on = Object.keys(widths).length > 0, last = keys.length - 1;
+        t.classList.toggle("sized", on);
+        keys.forEach((k, i) => { cols.children[i].style.width = on && i < last ? (widths[k] || USUAL) + "px" : ""; });
+        t.style.setProperty("--sized", on ? keys.reduce((n, k) => n + (widths[k] || USUAL), 0) + "px" : "auto");
+      };
+      /** From the first change on, the others stay as they are now. */
+      const freeze = () => { const now = heads.map(e => Math.ceil(e.getBoundingClientRect().width)); keys.forEach((k, i) => { widths[k] = widths[k] || fit(now[i]); }); };
+      const put = (k, n) => { widths[k] = fit(n); show(); };
+      const content = i => { t.classList.add("measured"); const n = Math.ceil(heads[i].getBoundingClientRect().width) + 1; t.classList.remove("measured"); return Math.min(n, 600); };
+      heads.slice(0, -1).forEach((th, i) => {
+        const k = keys[i], text = th.textContent.replace(/[▲▼]/g, "").trim();
+        const grip = h("button", {type: "button", class: "colgrip", title: "Drag to resize, double-click to fit", "aria-label": `Width of the column ${text}: left and right arrow keys change it, Enter fits it to its content`});
+        grip.addEventListener("pointerdown", ev => {
+          if (ev.button) return;
+          ev.preventDefault(); grip.focus({preventScroll: true}); grip.setPointerCapture(ev.pointerId);
+          const from = ev.clientX, was = th.getBoundingClientRect().width, before = {...widths}; let moved = false; busy = true;
+          const move = e => { if (!moved && Math.abs(e.clientX - from) < 3) return; if (!moved) { moved = true; freeze(); } put(k, was + e.clientX - from); };
+          const end = e => { busy = false; for (const [n, f] of [["pointermove", move], ["pointerup", end], ["pointercancel", end], ["lostpointercapture", end]]) grip.removeEventListener(n, f); if (e.type === "pointercancel") { widths = before; show(); } else if (moved) keep(); };
+          for (const [n, f] of [["pointermove", move], ["pointerup", end], ["pointercancel", end], ["lostpointercapture", end]]) grip.addEventListener(n, f);
+        });
+        const whole = () => { freeze(); put(k, content(i)); keep(); };
+        grip.addEventListener("dblclick", whole);
+        grip.addEventListener("keydown", ev => {
+          const step = {ArrowLeft: -16, ArrowRight: 16}[ev.key];
+          if (step) { ev.preventDefault(); freeze(); put(k, widths[k] + step); keep(); } else if (ev.key === "Enter") { ev.preventDefault(); whole(); }
+        });
+        th.append(grip);
+      });
+      all = () => { const wide = heads.map((_, i) => Math.min(content(i), 340)); keys.forEach((k, i) => { widths[k] = fit(wide[i]); }); show(); keep(); };
+      show();
+      return box;
+    },
+  };
+}
+
 /** What somebody has chosen above a table. It is in the address of the page, and without one there the last choice of this browser counts. */
 export function chosenFilters(name, keys, query) {
   const kept = new URLSearchParams([...query.keys()].length ? query : stored("filters-" + name) || ""), f = Object.fromEntries(keys.map(k => [k, kept.get(k) || ""]));

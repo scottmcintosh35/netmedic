@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.15.2
+
+* The columns of the Devices list can be resized: drag the line at the right of a heading, double-click it to fit the content, or use the arrow keys. **Fit to content** does it for all columns, **Reset the widths** goes back.
+* **Compact rows** show each device in one line; point at a cell to read the rest. Widths and rows stay in the browser.
+
 ## 1.15.1
 
 * Show local device names and addresses while slower status and integration details load. Reuse inventory results for up to 15 seconds and reduce repeated GLPI matching and sorting.

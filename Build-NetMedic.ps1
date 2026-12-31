@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
-$Image = 'ghcr.io/scottmcintosh35/netmedic:local-1.15.1'
-$Output = Join-Path (Split-Path -Parent $PSScriptRoot) 'netmedic-1.15.1.tar'
+$Image = 'ghcr.io/scottmcintosh35/netmedic:local-1.15.2'
+$Output = Join-Path (Split-Path -Parent $PSScriptRoot) 'netmedic-1.15.2.tar'
 if (Test-Path -LiteralPath $Output) { throw "Move the existing $Output before exporting another copy." }
 docker build --tag $Image "$PSScriptRoot"
 if ($LASTEXITCODE -ne 0) { throw 'Docker build failed.' }
