@@ -8,10 +8,11 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from netmedic import backup, meraki, merakiconf, permissions  # noqa: E402
+from netmedic import backup, meraki, merakiconf, merakiroutes, permissions, trail  # noqa: E402
 from netmedic.core import UserError  # noqa: E402
 from sim_meraki import SW2, iso  # noqa: E402
 from test_merakilink import Office  # noqa: E402
+from test_virtpages import Call, Forbidden  # noqa: E402
 from test_virtwatch import ADMIN  # noqa: E402
 
 DAY = 86400
@@ -175,6 +176,28 @@ class History(Office):
         self.assertTrue(permissions.allowed(ADMIN, "configurations"))
         self.assertIn("devices", permissions.complete(["configurations"]))
         self.assertIn("configurations", permissions.EVERYWHERE)
+
+    def test_the_server_refuses_everybody_else(self):
+        self.go()
+        ask = lambda who, path="/config", body=None: merakiroutes._meraki(Call(self.app, who, path, {}, body, self.clock), path)          # noqa: E731
+        k = ask(ADMIN)["places"][0]["parts"][0]["id"]
+        self.assertTrue(ask(ADMIN, "/config/%d" % k)["text"])
+        for who in (permissions.person("Tina", "technician"), permissions.person("Paul", "standard")):
+            self.assertRaises(Forbidden, ask, who)
+            self.assertRaises(Forbidden, ask, who, "/config/%d" % k)
+            self.assertRaises(Forbidden, ask, who, "/config/now", {})
+        self.assertEqual(ask(ADMIN, "/config/now", {}), {"ok": True})
+        self.assertRaises(UserError, ask, ADMIN, "/config/now", {"place": "N_1"})
+
+    def test_an_incident_shows_what_was_changed_before_it(self):
+        self.go()
+        self.log('{"policy": "deny"}', '{"policy": "allow"}')
+        self.clock += 3600
+        self.go(2)
+        found = trail.around(self.app, {"start": self.clock + 600, "end": None, "root": "device:1"}, None, 7200, self.clock + 900)["rows"]
+        mine = [r for r in found if r["part"] == "Firewall / Rules"]
+        self.assertEqual([(r["name"], r["relation"]) for r in mine], [("Main office", "Configuration of the network")])
+        self.assertNotIn("allow", str(mine), "what it was is not told here")
 
     def test_read_again(self):
         self.go()
