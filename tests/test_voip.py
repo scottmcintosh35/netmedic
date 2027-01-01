@@ -150,6 +150,9 @@ class Web(Helpers):
         for path, body in (("net", NET), ("rules", {})):
             self.refused("POST", "/api/phones/" + path, body, toni, 403)
         self.refused("GET", "/api/phones/settings", None, toni, 403)
+        self.refused("GET", "/api/phones/quality?device=%d" % key, None, sam, 403)
+        self.assertEqual(self.ok("GET", "/api/phones/quality?device=%d&span=7d" % key, None, toni)["sum"]["ms"], None)
+        self.refused("GET", "/api/phones/quality?device=%d&span=2y" % key, None, toni)
         self.ok("POST", "/api/phones/net", NET)
         self.refused("POST", "/api/phones/net", dict(NET, name="Again"))
         d = self.ok("POST", "/api/phones/net?net=198.51.100.0/24", dict(NET, name="Voice"))

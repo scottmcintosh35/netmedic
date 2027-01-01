@@ -64,6 +64,8 @@ def main():
         app.links.submit = lambda f, *a: f(*a)
         for name, kind, address, mac in (("Core switch", "switch", "192.0.2.11", "00:00:5e:00:53:11"), ("Switch floor 1", "switch", "192.0.2.12", "00:00:5e:00:53:12"), ("Reception phone", "phone", "198.51.100.31", PHONE), ("Reception computer", "workstation", "192.0.2.120", PC), ("Hall printer", "printer", "192.0.2.77", PRINTER), ("Laptop 7", "laptop", "192.0.2.140", LAPTOP)):
             devices.save(m.store, {"name": name, "category": kind, "address": address, "mac": mac, "location": "Main office", "department": "IT"}, now=clock[0])
+        phone = m.store.one("SELECT id, created FROM device WHERE mac = ?", PHONE)
+        m.store.write(*[("INSERT INTO phone_slot VALUES (?, ?, ?, 6, 6, 0, 18, ?, ?, ?, 7)", (phone["id"], phone["created"], int(time.time() // 1800 - n) * 1800, int(n % 9 == 0), 6 * (4 + n % 5), 9 + n % 7)) for n in range(1, 300)])
         x.save({"on": True, "url": g.url, "key": KEY, "clients": 10, "places": [{"net": "N_1", "place": "Main office"}, {"net": "N_2", "place": "Branch"}]})
 
         def go(minutes):

@@ -73,7 +73,7 @@ CREATE TABLE log (id INTEGER PRIMARY KEY, time REAL NOT NULL, last REAL NOT NULL
 OLD = """WITH RECURSIVE every(id) AS (SELECT min(target) FROM %s UNION ALL SELECT (SELECT min(target) FROM %s WHERE target > id) FROM every WHERE id IS NOT NULL)
 DELETE FROM %s WHERE target IN (SELECT id FROM every WHERE id IS NOT NULL) AND %s < ?"""
 # What "delete the history" deletes. The devices, the locations and the journal stay.
-DATA_TABLES = ("sample", "slot", "span", "incident", "message", "report", "target", "cases", "case_note", "notice", "notice_read", "warning", "certificate", "port", "speed", "day", "outage", "outage_hand", "case_event", "trail")
+DATA_TABLES = ("sample", "slot", "span", "incident", "message", "report", "target", "cases", "case_note", "notice", "notice_read", "warning", "certificate", "port", "speed", "day", "outage", "outage_hand", "case_event", "trail", "phone_slot")
 
 OTHERS = ("port",) + VIRTUAL                           # kinds that older versions do not know
 
@@ -232,6 +232,7 @@ class Database:
 # Came with version 1.12.1. device_net: the address that GLPI has supplied for a device (given), which stays a hint until the device was seen there, and the address of its web page if somebody has entered one.
 # Came with version 1.17. address_plan: what an administrator has written down about the addresses of a network.
 # Came with version 1.18. phone_set: the rules for extensions, and the voice networks. phone_ext: an extension that somebody has entered by hand ("" for none).
+# phone_slot: what the pings to a phone have shown, in half hours.
 # address_log: every address that a device had, and why it changed. It stays when the device is deleted, so that an old address can still be found.
 MORE = """
 CREATE TABLE IF NOT EXISTS outage (cid INTEGER PRIMARY KEY, detected REAL, updated REAL NOT NULL, suspect TEXT, said TEXT, root_name TEXT, root_kind TEXT, confirmed INTEGER NOT NULL DEFAULT 0, confidence INTEGER NOT NULL DEFAULT 0, severity TEXT, severity_by TEXT,
@@ -253,6 +254,7 @@ CREATE INDEX IF NOT EXISTS address_log_ip ON address_log (ip_after);
 CREATE TABLE IF NOT EXISTS address_plan (net TEXT PRIMARY KEY, data TEXT NOT NULL, who TEXT NOT NULL, since REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS phone_set (key TEXT PRIMARY KEY, data TEXT NOT NULL, who TEXT NOT NULL, since REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS phone_ext (device INTEGER PRIMARY KEY, born REAL NOT NULL, ext TEXT NOT NULL, who TEXT NOT NULL, time REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS phone_slot (device INTEGER NOT NULL, born REAL NOT NULL, start INTEGER NOT NULL, tests INTEGER NOT NULL, answered INTEGER NOT NULL, gone INTEGER NOT NULL, pings INTEGER NOT NULL, lost INTEGER NOT NULL, ms_sum REAL NOT NULL, ms_max REAL, var_sum REAL NOT NULL, PRIMARY KEY (device, start)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS device_ip ON device (ip);
 CREATE INDEX IF NOT EXISTS device_address ON device (address);
 """

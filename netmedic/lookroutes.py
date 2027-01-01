@@ -4,7 +4,7 @@ import json
 import re
 import time
 
-from . import addresslog, addressplan, boards, branding, finder, known, linkroutes, makers, merakiroutes, netinfo, profile, reporting, settings, statuspage, topology, tracing, virtroutes, voip, voipdiag, wallboards, widgets
+from . import addresslog, addressplan, boards, branding, finder, known, linkroutes, makers, merakiroutes, netinfo, profile, reporting, settings, statuspage, topology, tracing, virtroutes, voip, voipdiag, voipwatch, wallboards, widgets
 from .core import UserError
 from .dashstore import only
 from .permissions import allowed
@@ -225,6 +225,8 @@ def _phones(c, rest):
         some = voip.phones(c.app, c.now, people)
         found = voip.find(some, c.get("q")) if c.get("q") else some
         return {"now": c.now, "phones": found, "total": len(some), "extensions": voip.directory(some), "flaws": voip.FLAWS, "unknown": voip.UNKNOWN, "may": {"devices": allowed(c.who, "devices"), "settings": allowed(c.who, "settings")}}
+    if c.method == "GET" and rest == "/quality":
+        return voipwatch.quality(store, c.number("device", 0, 0, 10 ** 11), c.get("span") or "24h", c.now)
     if c.method == "GET" and rest == "/settings":
         c.need("settings")
     elif c.method == "POST" and rest == "/extension":
@@ -254,7 +256,7 @@ def _phones(c, rest):
         c.app.links.audit("phones", "A voice network was removed", c.who["name"], c.get("net"))
     else:
         return MISSING
-    return {"rules": voip.rules(store), "nets": voip.nets(store), "fields": voip.FIELDS, "every": voip.EVERY, "empty": voip.NET}
+    return {"rules": voip.rules(store), "nets": voip.nets(store), "fields": voip.FIELDS, "every": voip.EVERY, "empty": voip.NET, "day": voipwatch.networks(store, c.now), "watching": bool(settings.current()["monitor"])}
 
 
 def _reports(c, rest):

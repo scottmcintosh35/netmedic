@@ -28,7 +28,7 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import addressplan, accesslog, boards, branding, dns, early, endpoints, glpi_oauth, guide, journal, kernel, lookroutes, makers, permissions, profiles, reports, results, settings, signin, sso, summaries, terminal, wallboards, workflows
+from . import addressplan, accesslog, boards, branding, dns, early, endpoints, glpi_oauth, guide, journal, kernel, lookroutes, makers, permissions, profiles, reports, results, settings, signin, sso, summaries, terminal, voipwatch, wallboards, workflows
 from .access import Access
 from .backup import Backups
 from .connections import installed
@@ -365,7 +365,7 @@ class App:
         self.mailing = Mailing(self)
         self.terminal = terminal.Terminal(self)
         self.backups = Backups(self)
-        self.monitor.chores += [addressplan.Watch(self).tick, self.backups.tick, self.signin.look_again, lambda s, now: self.log.clean(self.access.rules["log_days"], now), self.links.tick, self.depends.tick, self.trail.tick, self.mailing.tick]
+        self.monitor.chores += [addressplan.Watch(self).tick, voipwatch.Watch(self).tick, self.backups.tick, self.signin.look_again, lambda s, now: self.log.clean(self.access.rules["log_days"], now), self.links.tick, self.depends.tick, self.trail.tick, self.mailing.tick]
 
     def _load_runs(self):
         for d in self.history.load():

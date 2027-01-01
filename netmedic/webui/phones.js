@@ -1,5 +1,6 @@
 // Devices > Phones: every telephone with its extension and its switch port, the diagnosis of one, and the voice networks.
 import {ago, api, button, can, choose, confirmButton, deviceTabs, errorLine, h, input, loading, redraw, say, state, statusIcon, table} from "/api.js";
+import {trend} from "/charts.js";
 
 const VIEWS = [["", "Phones"], ["extensions", "Extensions"], ["networks", "Voice networks"]];
 const FROM = {hand: "entered by hand", name: "from the name", glpi: "from the name in GLPI", text: "from the description", notes: "from the notes"};
@@ -15,7 +16,7 @@ const power = s => !s ? "–" : s.power ? (s.watts !== null && s.watts !== undef
 
 export async function phonesPage(main, id, query) {
   const error = errorLine(), body = h("div", {class: "stack"}, loading()), answer = h("div");
-  let view = query.get("view") || "", q = query.get("q") || "", flaw = query.get("flaw") || "", data = null, turn = 0;
+  let view = query.get("view") || "", q = query.get("q") || "", flaw = query.get("flaw") || "", data = null, turn = 0, wanted = query.get("phone");
   state.leave = () => { turn = -1; };
   const failed = e => { if (e.status !== 401) error.textContent = e.message; };
   const views = h("div", {class: "segments", role: "group", "aria-label": "Show"});
@@ -40,11 +41,29 @@ export async function phonesPage(main, id, query) {
       redraw(rows, fit.length ? table(["Extension", "Phone", "State", "Address", "Switch port", "VLAN", "Power", ""], fit.slice(0, 300).map(p => { const [st, text] = standing(p, data.now); return [
         h("b", null, p.extension || "–"), h("span", null, h("a", {href: "#/devices/" + p.id}, p.name), (p.user || p.model) && h("span", {class: "dim small"}, h("br"), [p.user, p.model].filter(Boolean).join(", "))),
         h("span", {class: "row nowrap start"}, statusIcon(st, 18), text), h("span", {class: "mono"}, p.address || "–"), p.seat ? h("span", null, can("devices") && p.seat.switch_part ? h("a", {href: "#/meraki/devices/" + p.seat.switch_part}, p.seat.switch) : p.seat.switch, ", port " + p.seat.port) : "–",
-        p.seat && p.seat.vlan || "–", power(p.seat), data.may.devices && button("Diagnose", "play", () => diagnose(p), {class: "small", "aria-label": "Diagnose " + p.name})]; }), {label: "Phones"})
+        p.seat && p.seat.vlan || "–", power(p.seat), data.may.devices && h("div", {class: "row nowrap"}, button("Diagnose", "play", () => diagnose(p), {class: "small", "aria-label": "Diagnose " + p.name}), button("History", "chart", () => measured(p), {class: "small", "aria-label": "Answer times of " + p.name}))]; }), {label: "Phones"})
         : h("p", null, data.total ? "No phone fits." : "There is no phone in the list of devices yet. Import them from GLPI, or choose the kind \"Phone\" for a device."), fit.length > 300 && h("p", {class: "dim"}, `300 of ${fit.length} are shown. Search for the others.`));
     };
     search.addEventListener("input", () => { q = search.value.trim(); mark(); show(); }); only.addEventListener("change", () => { flaw = only.value; mark(); show(); });
     redraw(body, h("section", {class: "panel"}, h("h2", {tabIndex: -1}, "Phones"), h("div", {class: "filters", role: "search"}, fSearch, fOnly), rows), h("p", {class: "dim"}, `NetMedic is not connected to the telephone system. Not known: ${data.unknown.join(", ")}.`)); show();
+    const one = wanted && data.phones.find(p => String(p.id) === wanted); wanted = ""; if (one) measured(one);
+  }
+
+  /** What the regular pings have shown. This is the way through the network, and the page says so. */
+  async function measured(p, span = "24h") {
+    const mine = turn; let d;
+    try { d = await api(`/api/phones/quality?device=${p.id}&span=${span}`); } catch (e) { failed(e); return; }
+    if (mine !== turn) return;
+    const s = d.sum, ms = v => v === null ? "–" : v < 10 ? v.toFixed(1) + " ms" : Math.round(v) + " ms", share = v => v === null ? "–" : (v > 0 && v < 10 ? v.toFixed(1) : Math.round(v)) + "%", plots = [];
+    const plot = (title, key, text) => { const points = d.slots.filter(x => x[key] !== null).map(x => ({t: x.t, v: x[key]})); if (points.length < 2) return []; const box = h("div", {class: "chart"}); plots.push(() => trend(box, points, text, title)); return [h("h3", null, title), box]; };
+    redraw(answer, h("section", {class: "panel", id: "ph-quality"}, h("div", {class: "row spread"}, h("h2", {tabIndex: -1}, "Connection of " + p.name), h("div", {class: "row"}, data.may.devices && button("Diagnose", "play", () => diagnose(p)), button("Close", null, () => answer.replaceChildren()))),
+      h("div", {class: "segments", role: "group", "aria-label": "Period"}, [["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"]].map(([k, text]) => h("button", {type: "button", "aria-pressed": String(k === span), onclick: () => measured(p, k)}, text))),
+      s.tests ? h("dl", {class: "facts"}, [["Answered", `${share(s.share)} of ${s.tests} looks`], ["Answer time", `${ms(s.ms)} on average, ${ms(s.ms_max)} at most`], ["Lost pings", share(s.loss)], ["Variation of the answer time", ms(s.variation)]].map(([k, v]) => [h("dt", null, k), h("dd", null, v)]))
+        : h("p", null, p.net ? "Nothing was measured in this time. NetMedic looks at the interval of the voice network, while monitoring is on." : "This phone is in none of the voice networks that were entered, so it is not measured."),
+      s.tests && !s.answered ? h("p", null, "It did not answer a single ping in this time. Many phones are set up that way, so this alone is no fault.") : null,
+      ...plot("Answer time", "ms", ms), ...plot("Lost pings", "loss", share), h("p", {class: "dim"}, "Measured with pings. This shows the way through the network, not the quality of calls.")));
+    for (const f of plots) f();
+    answer.scrollIntoView({block: "start"}); answer.querySelector("h2").focus({preventScroll: true});
   }
 
   async function diagnose(p) {
@@ -88,18 +107,19 @@ export async function phonesPage(main, id, query) {
       save.disabled = false;
     });
     const remove = async n => { try { await api("/api/phones/net?net=" + encodeURIComponent(n.subnet), {method: "DELETE"}); say("Removed"); await load(); } catch (e) { failed(e); } };
+    const past = n => { const x = data.day[n.subnet]; return !data.watching ? "Monitoring is off" : !x ? "Not measured yet" : `${x.phones} phones` + (x.ms === null ? ", none answers pings" : `, ${Math.round(x.ms)} ms, ${x.loss.toFixed(1)}% loss`); };
     redraw(body, h("section", {class: "panel"}, h("div", {class: "row spread"}, h("h2", {tabIndex: -1}, "Voice networks"), button("Add a voice network", "plus", () => edit(null), {class: "primary"})),
-      data.nets.length ? table(["Name", "Network", "VLAN", "Gateway", "Warning", ""], data.nets.map(n => [n.name, h("span", {class: "mono"}, n.subnet), n.vlan || "–", n.gateway || "–", `${n.slow} ms, ${n.loss}% loss`, h("div", {class: "row nowrap"}, button("Change", "pencil", () => edit(n), {class: "small", "aria-label": "Change " + n.name}), confirmButton("Remove", `Remove ${n.name}? The phones stay.`, () => remove(n)))]), {label: "Voice networks"}) : h("p", null, "None was entered yet. With one, NetMedic can say if a phone is in the right VLAN and where its gateway is.")), form);
+      data.nets.length ? table(["Name", "Network", "VLAN", "Gateway", "Warning", "Last 24 hours", ""], data.nets.map(n => [n.name, h("span", {class: "mono"}, n.subnet), n.vlan || "–", n.gateway || "–", `${n.slow} ms, ${n.loss}% loss`, past(n), h("div", {class: "row nowrap"}, button("Change", "pencil", () => edit(n), {class: "small", "aria-label": "Change " + n.name}), confirmButton("Remove", `Remove ${n.name}? The phones stay.`, () => remove(n)))]), {label: "Voice networks"}) : h("p", null, "None was entered yet. With one, NetMedic can say if a phone is in the right VLAN and where its gateway is.")), form);
   }
 
   function edit(n) {
     const x = n || data.empty, bad = errorLine(), save = h("button", {class: "primary"}, "Save"), whole = (k, text, hint) => input("pn-" + k, text, x[k], hint || "", {type: "number", min: 1});
     const [name, fName] = input("pn-name", "Name", x.name, "", {maxLength: 60, required: true}), [subnet, fSubnet] = input("pn-subnet", "Network", x.subnet, "Such as 192.168.50.0/24.", {maxLength: 40, required: true}), [vlan, fVlan] = input("pn-vlan", "Voice VLAN", x.vlan || "", "Leave it empty if you do not know it.", {type: "number", min: 1, max: 4094});
-    const [gateway, fGateway] = input("pn-gateway", "Gateway", x.gateway, "", {maxLength: 40}), [slow, fSlow] = whole("slow", "Warning at (ms)"), [slowest, fSlowest] = whole("slowest", "Critical at (ms)"), [loss, fLoss] = whole("loss", "Warning at (% loss)"), [lossy, fLossy] = whole("lossy", "Critical at (% loss)"), [without, fWithout] = input("pn-without", "Exceptions", x.without, "Addresses in this network that are no phones, one or one range in each line.", {rows: 2});
-    const form = h("form", {class: "panel", novalidate: true}, h("h2", null, n ? "Change " + n.name : "Add a voice network"), h("div", {class: "fields"}, fName, fSubnet, fVlan, fGateway, fSlow, fSlowest, fLoss, fLossy, fWithout), h("p", {class: "dim"}, "This is only written down in NetMedic. Nothing is changed at a switch."), bad, h("div", {class: "row"}, save, button("Cancel", null, () => answer.replaceChildren())));
+    const [gateway, fGateway] = input("pn-gateway", "Gateway", x.gateway, "", {maxLength: 40}), [every, fEvery] = choose("pn-every", "Look every", data.every.map(m => [String(m), m === 1 ? "1 minute" : m + " minutes"]), String(x.every)), [slow, fSlow] = whole("slow", "Warning at (ms)"), [slowest, fSlowest] = whole("slowest", "Critical at (ms)"), [loss, fLoss] = whole("loss", "Warning at (% loss)"), [lossy, fLossy] = whole("lossy", "Critical at (% loss)"), [without, fWithout] = input("pn-without", "Exceptions", x.without, "Addresses in this network that are no phones, one or one range in each line.", {rows: 2});
+    const form = h("form", {class: "panel", novalidate: true}, h("h2", null, n ? "Change " + n.name : "Add a voice network"), h("div", {class: "fields"}, fName, fSubnet, fVlan, fGateway, fEvery, fSlow, fSlowest, fLoss, fLossy, fWithout), h("p", {class: "dim"}, "While monitoring is on, NetMedic sends three pings to each phone in this network at this interval. Nothing is changed at a switch."), bad, h("div", {class: "row"}, save, button("Cancel", null, () => answer.replaceChildren())));
     form.addEventListener("submit", async ev => {
       ev.preventDefault(); save.disabled = true; bad.textContent = "";
-      try { await api("/api/phones/net" + (n ? "?net=" + encodeURIComponent(n.subnet) : ""), {body: {...x, name: name.value.trim(), subnet: subnet.value.trim(), vlan: vlan.value ? Number(vlan.value) : null, gateway: gateway.value.trim(), slow: Number(slow.value), slowest: Number(slowest.value), loss: Number(loss.value), lossy: Number(lossy.value), without: without.value}}); say("Saved"); answer.replaceChildren(); await load(); }
+      try { await api("/api/phones/net" + (n ? "?net=" + encodeURIComponent(n.subnet) : ""), {body: {...x, name: name.value.trim(), subnet: subnet.value.trim(), vlan: vlan.value ? Number(vlan.value) : null, gateway: gateway.value.trim(), every: Number(every.value), slow: Number(slow.value), slowest: Number(slowest.value), loss: Number(loss.value), lossy: Number(lossy.value), without: without.value}}); say("Saved"); answer.replaceChildren(); await load(); }
       catch (e) { bad.textContent = e.message; save.disabled = false; }
     });
     answer.replaceChildren(form); form.scrollIntoView({block: "start"}); name.focus({preventScroll: true});

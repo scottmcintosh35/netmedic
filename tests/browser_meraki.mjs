@@ -23,6 +23,7 @@ export default ({open, post, must, has, sleep}) => {
       await p.click("#main table button", "Change"); await p.fill("#pn-vlan", "20"); await p.click("#main form button", "Save"); await p.until('!$("#pn-vlan") && /\\b20\\b/.test($("#main table").innerText)', "the right VLAN");
       await p.fill("#ph-own", "TEL-#\n# #"); await p.click("#main button", "Save the rules"); await p.until('/a rule is an example/i.test($("#main form .error").innerText)', "the error about a rule"); await p.shot("phones-networks");
       await p.click("#main .segments button", "Phones"); await p.fill("#ph-q", "2235"); await p.click("#main table button", "Diagnose"); await p.until('$("#ph-result ol li")', "the result", 30); await p.click("#ph-result summary"); has(await p.text("#ph-result"), "What to do", "Inventory", "Power over Ethernet", "The phone is in VLAN 20, as expected.", "could not be done"); await p.shot("phones-diagnose");
+      await p.go("phones?phone=" + id); await p.until('$$("#ph-quality svg path").length >= 2', "the answer times"); has(await p.text("#ph-quality"), "Lost pings", "not the quality of calls"); await p.shot("phones-history");
       return p;
     },
     async "meraki: device badges tolerate unknown sources"() {
