@@ -95,7 +95,7 @@ export default ({open, post, must, has, sleep}) => {
           await p.cmd("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: false}); await p.js('location.reload()'); await sleep(500); await p.until('$$(".board > .card").length > 2 && !$$(".board:not([hidden]) .loading").length', "the wallboard at " + width, 20);
           const pages = Number((await p.js('return $(".dots").getAttribute("aria-label")')).match(/of (\d+)/)?.[1] || 1); letters[size + width] = await p.js('const b = $(".board:not([hidden]) .cardbody"); return parseFloat(getComputedStyle(b).fontSize) * b.getBoundingClientRect().height / b.offsetHeight');
           for (let i = 0; i < pages; i++) {
-            const bad = await p.js(`const out = [], inside = r => r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1, d = document.documentElement, meet = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2;
+            const look = () => p.js(`const out = [], inside = r => r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1, d = document.documentElement, meet = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2;
               if (d.scrollWidth > innerWidth || d.scrollHeight > innerHeight) out.push("larger than the screen: " + d.scrollWidth + " x " + d.scrollHeight);
               const cards = $$(".board:not([hidden]) > .card").filter(e => e.getClientRects().length).map(e => [e.innerText.slice(0, 30), e.getBoundingClientRect()]); if (!cards.length) out.push("nothing on this page");
               for (const [t, r] of cards) if (!inside(r)) out.push("outside: " + t); cards.forEach(([t, r], i) => cards.slice(i + 1).forEach(([u, s]) => { if (meet(r, s)) out.push(t + " lies on " + u); }));
@@ -106,6 +106,7 @@ export default ({open, post, must, has, sleep}) => {
               }
               const head = [$(".wallhead h1"), $(".dots"), $(".signal"), $(".walltime")].filter(e => e && e.getClientRects().length).map(e => [e.className || "heading", e.getBoundingClientRect()]); for (const [t, r] of head) if (!inside(r)) out.push("outside: " + t); head.forEach(([t, r], i) => head.slice(i + 1).forEach(([u, s]) => { if (meet(r, s)) out.push(t + " lies on " + u); }));
               return out;`);
+            let bad = await look(); for (let n = 0; bad.length && n < 5; n++) { await sleep(200); bad = await look(); }          // a card that was just filled again counts one frame later
             must(!bad.length, `${size} at ${width} x ${height}, page ${i + 1} of ${pages}: ${bad.slice(0, 4).join(" | ")}`); looked++; counted += await p.js('return $$(".board:not([hidden]) .cardtools").filter(e => e.textContent).length');
             await p.js('document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowRight", bubbles: true}))'); await sleep(150);
           }

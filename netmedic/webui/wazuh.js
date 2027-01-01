@@ -3,6 +3,7 @@ import {stateLine} from "/connections.js";
 import {ticketLink} from "/tickets.js";
 
 import {store, stored} from "/frame.js";
+import {fitting} from "/tablekit.js";
 import {across, severity, ranks, problems, matches, contains, vulnerabilities} from "/wazuhrows.js";
 const badge = (text, style = "") => h("span", {class: "badge " + style}, text);
 const link = (href, text) => h("a", {href}, text);
@@ -20,6 +21,9 @@ export function wazuhPage(main, id, query) {
   let sort = 0, descending = true, agentNames = new Map(), inventory = new Map();
   let single = stored("wazuh-rows") === "computer";
   const joined = rows => single ? problems(rows) : across(rows), hushed = r => r.muted > data.now;
+  /** The widths of the columns: of the problems, the agents and the vulnerabilities, each for itself. */
+  const fits = Object.fromEntries(["problems", "agents", "vulnerabilities"].map(k => { const x = fitting("wazuh-" + k, () => draw(), false); return [k, {...x, box: h("details", null, h("summary", null, "Columns"), h("div", {class: "row"}, x.tools), x.note)}]; }));
+  const dragging = () => Object.values(fits).some(x => x.busy());
   const reset = () => { selected = page = 0; draw(); };
   const options = pairs => pairs.map(([value, label]) => h("option", {value}, label));
   const picker = (name, pairs) => h("select", {"aria-label": name, onchange: reset}, options(pairs));
@@ -181,7 +185,7 @@ export function wazuhPage(main, id, query) {
     const heads = headers.map((text, i) => ({text, sort: i !== sort ? "none" : descending ? "descending" : "ascending",
       onsort: () => { descending = i === sort ? !descending : [0,3,4,6].includes(i); sort = i; page = 0; draw(); }}));
     page = Math.min(page, Math.max(0, Math.ceil(rows.length / size) - 1));
-    const start = size * page;
+    const start = size * page, fit = fits[agents ? "agents" : vulns ? "vulnerabilities" : "problems"];
     const quietly = tab === "Active" && !selected ? data.rows.filter(r => !r.quiet && hushed(r)).length : 0;
     redraw(list, !source && h("div", {class: "row spread"}, h("span", {class: "segments", role: "group", "aria-label": "What is one row"}, [[false, "One row per problem"], [true, "One row per computer"]].map(([k, text]) =>
       h("button", {type: "button", "aria-pressed": single === k, onclick: () => { single = k; store("wazuh-rows", k ? "computer" : ""); page = 0; render(data); }}, text))),
@@ -189,7 +193,8 @@ export function wazuhPage(main, id, query) {
       source?.skipped > 0 && h("p", {class: "dim"}, number(source.skipped) + " entries could not be read and were left out."),
       h("div", {class: "row"}, h("p", {class: "dim", role: "status"}, rows.length ? (start + 1) + "–" + Math.min(start + size, rows.length) + " of " + number(rows.length) : "No matching results"),
       page > 0 && button("Previous", null, () => { page--; draw(); }), start + size < rows.length && button("Next", null, () => { page++; draw(); })),
-      rows.length > 0 && table(heads, rows.slice(start, start + size).map(row), {label: "Wazuh " + tab, class: source ? "" : "wazuhlist"}),
+      rows.length > 0 && fit.box,
+      rows.length > 0 && fit.sized(table(heads, rows.slice(start, start + size).map(row), {label: "Wazuh " + tab, class: source ? "" : "wazuhlist"}), headers),
       !source && h("p", {class: "dim small"}, "Counts cover each problem’s last recorded 24-hour window. Quiet does not confirm recovery."));
   }
   function showProgress(s) {
@@ -269,6 +274,7 @@ export function wazuhPage(main, id, query) {
   let fetched = 0;
   state.leave = poll(async alive => {
     const turn = revision;
+    if (dragging()) return;          // the next round shows what is new
     if (data && Date.now() - fetched < 60000) {
       const s = await api("/api/wazuh/status");
       if (!alive() || turn !== revision) return;
@@ -280,6 +286,6 @@ export function wazuhPage(main, id, query) {
       }
     }
     const d = await api("/api/wazuh");
-    if (alive() && turn === revision) { fetched = Date.now(); render(d); }
+    if (alive() && turn === revision && !dragging()) { fetched = Date.now(); render(d); }
   }, 5000, e => { fetched = 0; error.textContent = e.message; });
 }

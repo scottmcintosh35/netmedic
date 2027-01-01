@@ -37,5 +37,8 @@ export function columns(own, more, again) {
     names: all.map(([k, text]) => [k, text]), look: () => [chosen.length > 7 && "wide", fitted.look()].filter(Boolean).join(" "),
     sized: box => fitted.sized(box, all.map(c => c[0]).filter(k => chosen.includes(k))),
     busy: fitted.busy,
+    chosen: () => [...chosen],
+    /** The columns of a saved view; what does not exist here is left out. */
+    choose(keys) { const now = known.filter(k => k === "name" || keys.includes(k)); if (now.length > 1) { chosen = now; store(KEY, chosen.join(",")); fill(); } },
   };
 }

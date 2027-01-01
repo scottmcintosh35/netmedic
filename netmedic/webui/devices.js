@@ -4,6 +4,7 @@ import {columns} from "/columns.js";
 import {devicePage} from "/device.js";
 import {reconcile} from "/glpi.js";
 import {icon} from "/icons.js";
+import {views} from "/views.js";
 
 export const PIC = {server: "server", workstation: "browser", laptop: "browser", printer: "printer", switch: "local", router: "gateway", access_point: "gateway", phone: "phone", ups: "heart", storage: "archive", camera: "app", other: "cube"};
 const STATE = {online: ["healthy", "healthy", "Online"], offline: ["problem", "problem", "Offline"], resting: ["untested", "stopped", "Off, as expected"], never: ["untested", "untested", "Never seen"], inventory: ["untested", "archive", "Inventory only"], awaiting: ["untested", "waiting", "Awaiting network discovery"], located: ["untested", "archive", "Address known"], first: ["untested", "waiting", "Awaiting first check"], unknown: ["untested", "untested", "Not known"]}, DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -34,13 +35,17 @@ export const place = (box, f) => { box.replaceChildren(f); f.scrollIntoView({blo
 async function list(main, query) {
   const f = Object.fromEntries(["q", "category", "status", "location", "department", "show", "verified", "sort", "order", "page"].map(k => [k, query.get(k) || ""])), error = errorLine(), counts = h("div", {class: "tiles four"}), rows = h("div"), editor = h("div"), found = h("p", {class: "dim", role: "status"}), scan = h("section", {class: "panel"});
   const own = {}, cols = columns(own, {people: can("people"), glpi: linked("glpi")}, () => draw());
+  const kept = ["q", "category", "status", "location", "department", "show", "verified", "sort", "order"];
+  /** Other filters at once; what is not named is cleared. */
+  const set = to => { for (const k of kept) f[k] = to[k] || ""; for (const k of ["category", "status", "verified", "sort"]) { const e = $("d-f-" + k); if (e) e.value = f[k]; } if ($("d-q")) $("d-q").value = f.q; if ($("d-place")) delete $("d-place").dataset.all; go(); };
+  const mine = views("devices", kept, () => ({f, columns: cols.chosen()}), v => { cols.choose(v.columns); known = ""; set(v.f); });
   let d = null, known = "", built = false, turn = 0, wait = null;
   /** What the server looks for, and what the address of this page says: the same. */
   const wanted = () => queryText({...f, page: Number(f.page) || ""}), go = (later = 0) => { f.page = ""; clearTimeout(wait); wait = setTimeout(() => load().catch(failed), later); }, failed = e => { if (e.status !== 401) error.textContent = e.message; };
   const filters = h("div", {class: "filters", role: "search"}), importer = h("input", {type: "file", accept: ".csv,text/csv", class: "offscreen", id: "d-file", tabIndex: -1, "aria-label": "CSV file"});
   const compare = () => linked("glpi") ? button("Reconcile with GLPI", "compare", async ev => { const b = ev.currentTarget; b.disabled = true; error.textContent = ""; try { await reconcile(); } catch (e) { error.textContent = e.message; b.disabled = false; } }) : null;
   const add = x => place(editor, form(x, d.categories, d, async body => { const r = await api("/api/devices" + (x.id ? "/" + x.id : ""), {body}); editor.replaceChildren(); known = ""; await load(); if (!x.id) say(r.name + " was added"); }, () => editor.replaceChildren()));
-  main.append(h("div", {class: "row spread top"}, h("div", {class: "pagehead"}, h("h1", null, "Devices"), h("p", {class: "lead"}, "What is in your network, and when it was last seen.")), h("div", {class: "row actions"}, button("Add a device", "plus", () => d && add({}), {class: "primary"}), compare(), button("Import CSV", "archive", () => importer.click()), h("a", {class: "button", href: "/api/devices/export", download: "devices.csv"}, icon("download", 18), h("span", null, "Export CSV")), importer)), deviceTabs("devices") || "", error, editor, counts, h("section", {class: "panel"}, filters, found, rows), scan);
+  main.append(h("div", {class: "row spread top"}, h("div", {class: "pagehead"}, h("h1", null, "Devices"), h("p", {class: "lead"}, "What is in your network, and when it was last seen.")), h("div", {class: "row actions"}, button("Add a device", "plus", () => d && add({}), {class: "primary"}), compare(), button("Import CSV", "archive", () => importer.click()), h("a", {class: "button", href: "/api/devices/export", download: "devices.csv"}, icon("download", 18), h("span", null, "Export CSV")), importer)), deviceTabs("devices") || "", error, editor, counts, h("section", {class: "panel"}, mine.box, filters, found, rows), scan);
   importer.addEventListener("change", async () => { const file = importer.files[0]; importer.value = ""; if (!file) return; try { if (file.size > 1500000) throw new Error("The file is too large."); await preview(await file.text(), file.name); } catch (e) { error.textContent = e.message; } });
   async function preview(csv, name) {
     error.textContent = "";
@@ -51,11 +56,13 @@ async function list(main, query) {
   function build() {
     built = true;
     const search = h("input", {type: "search", id: "d-q", value: f.q, placeholder: "Name, address, model, person or note", autocomplete: "off", oninput: () => { f.q = search.value; go(200); }}), pick = (key, label, options, none = "All") => { const [e, box] = choose("d-f-" + key, label, [["", none], ...options], f[key]); e.addEventListener("change", () => { f[key] = e.value; go(); }); return box; };
-    filters.append(h("div", {class: "field grow"}, h("label", {htmlFor: "d-q"}, "Search"), search), pick("category", "Kind", d.categories), pick("status", "State", [...d.statuses, ["important", "Important only"]]), ...(linked("glpi") ? [pick("verified", "GLPI", [["yes", "Verified"], ["review", "To review"], ["no", "Not in GLPI"]])] : []), h("div", {class: "field", id: "d-place"}), pick("sort", "Sort by", cols.names, "Important first"));
+    filters.append(h("div", {class: "field grow"}, h("label", {htmlFor: "d-q"}, "Search"), search), pick("category", "Kind", d.categories), pick("status", "State", [...d.statuses, ["important", "Important only"], ["unseen", "Never seen yet, for any reason"]]), ...(linked("glpi") ? [pick("verified", "GLPI", [["yes", "Verified"], ["review", "To review"], ["no", "Not in GLPI"]])] : []), h("div", {class: "field", id: "d-place"}), pick("sort", "Sort by", cols.names, "Important first"));
   }
   function draw() {
     const n = d.counts;
-    redraw(counts, [["Devices", n.known], ["Online", n.online], ["Offline", n.offline], ["Found by a scan, not named yet", n.new], ...(n.unseen ? [["Never seen yet", n.unseen]] : [])].map(([t, v]) => h("article", {class: "tile"}, h("p", {class: "dim"}, t), h("p", {class: "big"}, v))));
+    redraw(counts, [["Devices", n.known, {}], ["Online", n.online, {status: "online"}], ["Offline", n.offline, {status: "offline"}], ["Found by a scan, not named yet", n.new, {show: "new"}], ...(n.unseen ? [["Never seen yet", n.unseen, {status: "unseen"}]] : [])].map(([t, v, to]) =>
+      h("button", {type: "button", class: "tile", title: "Show them in the list", "aria-pressed": String(kept.every(k => ["sort", "order"].includes(k) || (f[k] || "") === (to[k] || ""))), onclick: () => set({...to, sort: f.sort, order: f.order})}, h("span", {class: "dim"}, t), h("span", {class: "big"}, v))));
+    mine.draw();
     const all = [...d.locations.map(x => ["location", x]), ...d.departments.map(x => ["department", x])], box = $("d-place");
     if (box && box.dataset.all !== all.join("|")) { box.dataset.all = all.join("|"); const e = h("select", {id: "d-f-place", onchange: () => { const [k, x] = all[e.value] || []; f.location = f.department = ""; if (k) f[k] = x; go(); }}, h("option", {value: ""}, "All"), all.map(([k, x], i) => h("option", {value: i, selected: x === f[k]}, `${upper(k)}: ${x}`))); box.replaceChildren(h("label", {htmlFor: "d-f-place"}, "Location or department"), e); box.hidden = !all.length; }
     const fit = d.devices, kinds = Object.fromEntries(d.categories);
@@ -108,7 +115,7 @@ async function list(main, query) {
     if (!alive() || mine !== turn) return;
     d = x; f.page = d.page ? String(d.page) : ""; if (!built) build(); error.textContent = "";
     if (location.hash.split("?")[0] === "#/devices") history.replaceState(null, "", "#/devices" + wanted());
-    const now = JSON.stringify([d.devices, d.counts, d.fit, d.scan, d.watching, f.sort, f.order, Math.floor(d.now / 60)]);
+    const now = JSON.stringify([d.devices, d.counts, d.fit, d.scan, d.watching, wanted(), Math.floor(d.now / 60)]);
     if (now !== known && !cols.busy()) { draw(); known = now; }          // not while somebody drags a column; the next round shows it
   }
   const stop = poll(load, 10000, failed);

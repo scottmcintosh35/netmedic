@@ -244,6 +244,21 @@ class Problems(Installation):
         self.assertEqual(sum(r["count"] for r in rows), 2)
         self.assertTrue(all(r["technical"] for r in rows))
 
+    def test_one_notice_for_many_computers(self):
+        self.monitor.open_store()
+        self.x.set["notify"] = True
+        put = lambda *agents: self.x.publish(wazuh.grouped([alert("1000", agent=a, level=12) for a in agents] + [alert("2000", agent="1", level=12)]), {}, NOW)          # noqa: E731
+        rows = lambda: sorted((r["body"], r["count"]) for r in self.monitor.store.all("SELECT body,count FROM notice"))          # noqa: E731
+        put("1", "2", "3")
+        self.assertEqual([r[1] for r in rows()], [1, 1])
+        self.assertIn("3 computers have the same problem, all of them new or worse", rows()[0][0])
+        self.assertIn("Agent 1 ", rows()[1][0])
+        put("1", "2", "3")
+        self.assertEqual([r[1] for r in rows()], [1, 1])
+        put("1", "2", "3", "4")          # the same notice again, not another one
+        self.assertEqual([r[1] for r in rows()], [2, 1])
+        self.assertIn("4 computers have the same problem, 1 of them new or worse", rows()[0][0])
+
     def test_partial(self):
         self.x.publish(wazuh.grouped([alert()]), {}, NOW)
         with patch.object(wazuh.connections, "request", return_value=(200, {}, {"_shards": {"failed": 1}})):
