@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.18.0
+
+* **Devices → Phones** lists the telephones with their extension, switch port, VLAN and power, and shows which of them have a fault or missing details. The switch port comes from Cisco Meraki or from switches that are read with SNMP.
+* Extensions are read from names such as "EXT. 2235", "x2235" or "Reception - 2235". Add rules of your own, correct an extension by hand, and mark shared ones.
+* **Diagnose Phone** checks the inventory, the connection, the switch port, the power, the VLAN and the rest of the network, and says what to do next. What could not be checked is named and never counts as good.
+* **Voice networks**: NetMedic measures the answer time and the lost pings of the phones in them, keeps them for 31 days, and warns when a phone is slow, loses packets or is missed. Several phones with the same trouble give one warning, with the switch that they share.
+* A support report for the telephone provider, with a preview, and with addresses and names left out if you want. NetMedic sends nothing by itself.
+* New reports: **Telephone directory and inventory**, **Telephone problems and gaps**, **Telephone availability and connection**. New widget: **Telephones**.
+* NetMedic is not connected to the telephone system. Registrations, calls and their quality are shown as not known.
+
 ## 1.17.0
 
 * **Devices → Addresses** shows how full each network is, which addresses are free, and who has the others. Write down which ones a DHCP server gives out or which are kept, and get a warning before a network is full. Nothing is changed on a router or DHCP server.

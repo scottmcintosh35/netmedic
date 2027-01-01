@@ -455,6 +455,35 @@ Devices can also come from Zabbix and NetBox, GLPI can fill in who uses them and
 
 "Free" is no promise: a device can hide from scans. Send a ping and look at the DHCP server before you use an address. NetMedic does not read a DHCP server, and it changes nothing there. With a limit under **Set up**, an early warning comes when that much is taken.
 
+### Phones
+
+**Devices → Phones** shows every device of the kind "Phone". Phones come from GLPI, or you enter them like any other device. NetMedic needs no access to the telephone system, and it never signs in to a phone. So it cannot know if an extension is registered or if calls work, and it says so.
+
+1. **Voice networks** (administrators): enter the network of your phones, such as 192.168.50.0/24, its voice VLAN and its gateway. While monitoring is on, each phone in it gets three pings at the interval that you choose. Phones in no voice network are listed, but not measured.
+2. **Extensions**: NetMedic reads them from names such as "EXT. 2235", "x2235" or "Reception - 2235". If yours look different, add a rule: an example with `#` for the extension and `*` for any other text, such as `TEL-# *`. An extension can also be entered by hand. Mark those that several phones have on purpose as shared.
+3. **Telephone provider** (administrators): who helps when it is not the network. This goes into the support report.
+
+**The switch port** comes from Cisco Meraki, or from switches that are read with SNMP. With SNMP, a port with more than four devices behind it is not taken as the port of a phone, because another switch may be in between. After a phone was unplugged, its last port is shown.
+
+**Diagnose Phone** takes a few seconds and changes nothing:
+
+| Step | What is looked at |
+|---|---|
+| Inventory | GLPI, the extension, the addresses, another device with the same address |
+| Network connection | Pings, answer time, loss, other phones in the same network, the gateway |
+| Switch port | The switch, the link, errors, how often the link came and went |
+| Power over Ethernet | Whether the port gives power, and how much. A phone with a power supply of its own is no fault |
+| VLAN | Whether phone and port are in the VLAN of the voice network |
+| Rest of the network | Other phones at the same switch, current outages |
+
+A check that was not possible says so and never counts as passed. A phone that only ignores pings is not called faulty.
+
+**Early warnings** come when a phone answers slowly or loses packets within an hour, and when one that used to answer was missed at three looks in a row. A phone that never answers pings gives no warning. Three or more phones of a network with the same trouble give one warning.
+
+**Write a support report** makes a text for your telephone provider from a new diagnosis. Read it, change it, then copy it, save it, print it or open it in your mail program. Addresses, switch names and VLANs are left out unless you want them in it; names can be left out too. NetMedic sends nothing by itself.
+
+**To go back to 1.17.0**, set `NETMEDIC_VERSION` to `1.17.0`. Everything goes on. Extensions, voice networks and measurements are not shown there, and are back when you return.
+
 ## Connections
 
 NetMedic can work together with **Zabbix** (problems, hosts, measurements), **NetBox** (inventory), **GLPI** (assets), **Zoho Desk** (tickets), and with switches, UPSs and servers over **SNMP** (ports, health, traps). All of it is optional and off, and each reads only until
@@ -554,6 +583,9 @@ in the meantime makes no message. You can let outages through.
 | Device health report | How is one device, or all important ones? | technicians |
 | Network inventory report | What do we have, where, and what is missing in the list? | technicians |
 | Warranty and age report | Which warranties end soon or are over, and how old are the devices? Needs GLPI | technicians |
+| Telephone directory and inventory | Which phone has which extension, where is it, and where is it plugged in? | technicians |
+| Telephone problems and gaps | Which phones have a fault, a double extension or missing details? | technicians |
+| Telephone availability and connection | How often did the phones answer, how fast, and how many pings were lost? | technicians |
 | Certificate expiration report | Which certificates have to be renewed, and when? | everybody |
 | SNMP interface report | Which ports are busy, faulty or unstable? | technicians, with SNMP |
 | Outage report | How often did something fail, how fast was it noticed and solved, what is unreliable, and how long was which location or department down? | technicians |

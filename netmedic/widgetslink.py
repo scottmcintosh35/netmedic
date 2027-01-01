@@ -287,6 +287,22 @@ def networks(r, f, o):
     return {"shape": "bars", "unit": "%", "max": 100, "rows": sorted(rows, key=lambda x: -x["value"])[:40], "note": "Taken, as far as NetMedic knows the devices.", "empty": "", "link": "#/addresses"}
 
 
+@widget("phones", "Telephones", "Devices and ports", "Phones that are not connected, or whose connection has a fault.", need="devices", size=(4, 4), icon="phone")
+def telephones(r, f, o):
+    from . import voip
+    some = voip.phones(r.app, r.now, False)
+    if not some:
+        return off("There is no phone in the list of devices.", "#/phones", "Phones")
+    worse, rows = ("down", "power", "conflict", "vlan"), []
+    for p in some:
+        bad = [k for k in worse if k in p["flaws"]]
+        if bad:
+            rows.append({"status": "problem" if bad[0] in ("down", "conflict") else "attention", "title": p["name"], "text": voip.FLAWS[bad[0]], "note": "Extension " + p["extension"] if p["extension"] else "", "link": "#/phones?phone=%d" % p["id"]})
+    rows.sort(key=lambda x: (RANK[x["status"]], x["title"].lower()))
+    known = sum(bool(p["seat"]) for p in some)
+    return {"shape": "list", "rows": rows[:40], "total": len(rows), "empty": "No fault is known.", "note": "The switch port is known of %d of %d phones. Calls and registrations are not known to NetMedic." % (known, len(some)), "link": "#/phones"}
+
+
 @widget("traps", "Recent SNMP traps", "Connected systems", "Messages that devices have sent by themselves.", need="technical details", size=(6, 4), filters=("device", "severity", "range"), icon="bell")
 def recent_traps(r, f, o):
     x = next((p for p in r.links.parts if p.name == "traps"), None)

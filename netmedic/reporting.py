@@ -53,7 +53,7 @@ def kind(id, label, text, icon, asks=("period",), periods=BROAD, need="read", he
 
 
 def kinds():
-    from . import reportdev, reportnet, reportout, reportvirt, reportmeraki         # noqa: F401 - they register their kinds
+    from . import reportdev, reportnet, reportout, reportvirt, reportmeraki, reportvoip         # noqa: F401 - they register their kinds
     return KINDS
 
 
