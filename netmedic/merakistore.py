@@ -17,6 +17,10 @@ attempt how many tries of a client worked and failed in the last day, and when o
 signal  the last measurement of how well a client is heard, or why there is none.
 span    traffic and errors of a port by the hour.
 finding problems that NetMedic has recognized, from when to when, with the values that they rest on.
+
+Since 1.20.0, for the history of the configuration (merakiconf.py):
+conf    a copy of one part of the configuration, encrypted, with the time when it was seen first and last. begun: there was nothing to compare it with.
+conf_log the change log of Cisco Meraki, encrypted. conf_read: when each part was asked for. conf_key: the encrypted key of the fingerprints.
 """
 import json
 
@@ -69,9 +73,17 @@ CREATE TABLE IF NOT EXISTS span (port TEXT NOT NULL, hour INTEGER NOT NULL, n IN
 CREATE INDEX IF NOT EXISTS span_hour ON span (hour);
 CREATE TABLE IF NOT EXISTS finding (key TEXT PRIMARY KEY, kind TEXT NOT NULL, part INTEGER, port TEXT NOT NULL DEFAULT '', mac TEXT NOT NULL DEFAULT '', net TEXT NOT NULL DEFAULT '', severity TEXT NOT NULL, body TEXT NOT NULL, value REAL, begun REAL, first REAL NOT NULL, last REAL NOT NULL, ended REAL) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS finding_part ON finding (part, port);
-CREATE INDEX IF NOT EXISTS finding_mac ON finding (mac)
+CREATE INDEX IF NOT EXISTS finding_mac ON finding (mac);
+CREATE TABLE IF NOT EXISTS conf (id INTEGER PRIMARY KEY AUTOINCREMENT, org TEXT NOT NULL, place TEXT NOT NULL, part TEXT NOT NULL, time REAL NOT NULL, last REAL NOT NULL, mark TEXT NOT NULL, begun INTEGER NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS conf_place ON conf (place, part, id);
+CREATE INDEX IF NOT EXISTS conf_time ON conf (time);
+CREATE TABLE IF NOT EXISTS conf_log (id INTEGER PRIMARY KEY AUTOINCREMENT, org TEXT NOT NULL, place TEXT NOT NULL, time REAL NOT NULL, mark TEXT NOT NULL, data TEXT NOT NULL, UNIQUE (org, mark));
+CREATE INDEX IF NOT EXISTS conf_log_time ON conf_log (time);
+CREATE TABLE IF NOT EXISTS conf_read (place TEXT NOT NULL, part TEXT NOT NULL, tried REAL NOT NULL, worked REAL, status INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (place, part)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS conf_key (id INTEGER PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS conf_wish (id INTEGER PRIMARY KEY, time REAL NOT NULL)
 """
-ALL = ("point", "series", "part", "client", "seat", "happen", "wire", "job", "event", "sync", "line", "alert", "remark", "word", "fail", "attempt", "signal", "span", "finding")
+ALL = ("point", "series", "part", "client", "seat", "happen", "wire", "job", "event", "sync", "line", "alert", "remark", "word", "fail", "attempt", "signal", "span", "finding", "conf", "conf_log", "conf_read", "conf_key", "conf_wish")
 SYNCS = 120                                            # synchronizations whose log is kept
 FLUTTER = ("link",)                                    # comes with every computer that is switched on and off, so it is kept for a shorter time
 

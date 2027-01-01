@@ -24,6 +24,7 @@ class Meraki(Site):
         self.orgs, self.nets, self.devices, self.stacks, self.clients, self.links, self.vpn, self.upgrades, self.vlans, self.alerts, self.spares, self.fails, self.signals = {}, {}, {}, {}, {}, {}, {}, [], {}, [], {}, {}, {}
         self.licence = {"status": "OK", "expirationDate": "Feb 8, 2030 UTC", "licensedDeviceCounts": {"MS": 10, "MR": 10}, "states": {"active": {"count": 20}, "expired": {"count": 0}, "expiring": {"count": 0}}}
         self.seats, self.plans = [], []
+        self.conf, self.conf_asked, self.changes = {}, [], []
         self.admins, self.me, self.page = [{"email": "reader@example.com", "orgAccess": "read-only"}], {"name": "Reader", "email": "reader@example.com"}, None
         super().__init__(port, cert)
         self.url += "/api/v1"
@@ -119,6 +120,17 @@ class Meraki(Site):
               (O + "/wireless/devices/channelUtilization/byDevice", "channels", 1000), (O + "/wireless/devices/ethernet/statuses", "cables", 1000), (O + "/assurance/alerts", "alerts", 300), (O + "/firmware/upgrades", "firmware", 1000), (O + "/licenses/overview", "licences", 0), (O + "/licenses", "seats", 1000), ("/administered/licensing/subscription/subscriptions", "subscriptions", 1000), (N + "/clients", "clients", 5000), (N + "/switch/stacks", "stacks", 0),
               (N + "/topology/linkLayer", "links", 0), (N + "/appliance/vlans", "vlans", 0), (N + "/appliance/warmSpare", "spare", 0), (N + "/appliance/singleLan", "lan", 0), (N + "/wireless/devices/connectionStats", "success", 0), (N + "/wireless/devices/latencyStats", "delays", 0), (N + "/events", "events", 0), (D + "/switch/ports/statuses/packets", "packets", 0),
               (N + "/wireless/signalQualityHistory", "signal", 0), (N + r"/wireless/clients/([^/]+)/connectivityEvents", "roams", 1000), (N + "/wireless/failedConnections", "failures", 0), (N + "/wireless/clients/connectionStats", "attempts", 0)]
+
+    places += [(N + r"/(appliance/(?:settings|ports|staticRoutes|contentFiltering|firewall/\w+|security/\w+|trafficShaping/\w+|vpn/siteToSiteVpn|vpn/bgp)|switch/(?:settings|stp|mtu|accessPolicies|accessControlLists|qosRules|linkAggregations|dhcpServerPolicy|stormControl|routing/ospf)|wireless/(?:ssids|settings)|groupPolicies|syslogServers)", "conf", 0),
+               (D + r"/(switch/routing/(?:interfaces|staticRoutes))", "conf", 0), (O + r"/(appliance/vpn/(?:thirdPartyVPNPeers|vpnFirewallRules))", "conf", 0), (O + "/configurationChanges", "changelog", 100000)]
+
+    def do_conf(self, q, ref, what):
+        """What was set with m.conf[(network, address)]; anything else is not there."""
+        self.conf_asked.append((ref, what))
+        return self.conf.get((ref, what)) or (400, {"errors": ["This is not turned on here"]})
+
+    def do_changelog(self, q, org):
+        return [x for x in self.changes if x["org"] == org and x["ts"] >= q.get("t0", [""])[0]]
 
     def of(self, org, kind=None):
         return [d for d in self.devices.values() if self.nets[d["networkId"]]["organizationId"] == org and kind in (None, d["productType"])]
@@ -337,6 +349,9 @@ def sample(port=0):
     m.vlans["N_1"] = [{"id": 10, "name": "Office", "subnet": "192.0.2.0/24", "applianceIp": "192.0.2.1", "dhcpHandling": "Run a DHCP server"}, {"id": 20, "name": "Voice", "subnet": "198.51.100.0/26", "applianceIp": "198.51.100.2", "dhcpHandling": "Do not respond to DHCP requests"}]
     m.alerts.append({"id": "5001", "categoryType": "connectivity", "network": {"id": "N_1", "name": "Main office"}, "startedAt": iso(time.time() - 7000), "resolvedAt": None, "dismissedAt": None, "deviceType": "switch", "type": "vlan_mismatch", "title": "VLAN mismatch", "description": 'VLAN mismatch: the ports at both ends have different VLANs. <a href="https://documentation.meraki.com/MS/Port" target="_blank">How to resolve this error</a>', "severity": "warning", "scope": {"devices": [{"serial": SW3, "name": "Floor 1 B", "lldp": {"port": "9"}}]}})
     m.upgrades.append({"upgradeId": "900", "upgradeBatchId": "901", "network": {"id": "N_1", "name": "Main office"}, "status": "Scheduled", "time": iso(time.time() + 86400 * 5), "completedAt": None, "productTypes": "switch", "toVersion": {"id": "1", "shortName": "MS 17.2.1", "firmware": "switch-17-2-1", "releaseType": "stable"}, "fromVersion": {"id": "2", "shortName": "MS 17.1.4", "firmware": "switch-17-1-4", "releaseType": "stable"}})
+    m.conf[("N_1", "appliance/firewall/l3FirewallRules")] = {"rules": [{"comment": "Guests stay outside", "policy": "deny", "protocol": "any", "srcCidr": "198.51.100.0/26", "destCidr": "192.0.2.0/24", "destPort": "Any"}, {"comment": "Default rule", "policy": "allow", "protocol": "Any", "srcCidr": "Any", "destCidr": "Any", "destPort": "Any"}]}
+    m.conf[("N_1", "wireless/ssids")] = [{"number": 0, "name": "Staff", "enabled": True, "authMode": "psk", "encryptionMode": "wpa", "psk": "Example-Wifi-1", "radiusServers": [{"host": "192.0.2.50", "port": 1812, "secret": "Example-Radius"}]}, {"number": 1, "name": "Guests", "enabled": True, "authMode": "open"}]
+    m.conf[("100", "appliance/vpn/thirdPartyVPNPeers")] = {"peers": [{"name": "Partner", "publicIp": "203.0.113.77", "secret": "Example-Tunnel", "privateSubnets": ["192.0.2.128/26"]}]}
     return m
 
 

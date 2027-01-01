@@ -582,7 +582,7 @@ def around(app, c, o, before, now):
     out = []
     for r in rows:
         x, key = shown(r, there), "device:%s" % r["device"]
-        rank, relation = (0, "The suspected cause itself") if key == suspect else (1, "On the way to it") if key in up else (2, "One of the affected parts") if key in affected else (3, "The whole installation") if r["kind"] in ("gateway", "dns") else \
+        rank, relation = (0, "The suspected cause itself") if key == suspect else (1, "On the way to it") if key in up else (2, "One of the affected parts") if key in affected else (3, "The whole installation") if r["kind"] in ("gateway", "dns") else (3, "Configuration of the network") if r["kind"] == "config" else \
             (4, "At the same location") if r["location"] and r["location"] == data.get("place") else (5, "Somewhere else")
         out.append(dict(x, rank=rank, relation=relation, during=r["time"] >= c["start"], apart=abs(c["start"] - r["time"])))
     out.sort(key=lambda r: (r["rank"], r["during"], r["apart"]))

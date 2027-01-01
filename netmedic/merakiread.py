@@ -24,8 +24,10 @@ JOBS = [("networks", HOUR, "org", None, "Networks"), ("devices", HOUR, "org", No
         ("stacks", 6 * HOUR, "net", "switch", "Switch stacks"), ("links", HOUR, "net", "switch|appliance", "Links between the devices"), ("uplinks", None, "org", "appliance", "Internet uplinks"), ("quality", None, "org", "appliance", "Delay and loss of the uplinks"),
         ("usage", HOUR, "org", "appliance", "Traffic of the uplinks"), ("vpn", None, "org", "appliance", "VPN connections"), ("radio", HOUR, "org", "wireless", "Wireless networks and channels"), ("wireless", None, "org", "wireless", "Clients of the access points"),
         ("channels", HOUR, "org", "wireless", "Use of the channels"), ("cables", HOUR, "org", "wireless", "Cables of the access points"), ("success", HOUR, "net", "wireless", "Results of wireless connections"), ("delays", HOUR, "net", "wireless", "Wireless delay"),
-        ("clients", "clients", "net", None, "Clients"), ("alerts", None, "org", None, "Alerts of Cisco Meraki"), ("alertlog", HOUR, "org", None, "Alerts that are over"), ("firmware", 6 * HOUR, "org", None, "Firmware updates"), ("licences", 6 * HOUR, "org", None, "Licenses"), ("packets", "packets", "org", "switch", "Errors of the switch ports"), ("failures", "failures", "net", "wireless", "Failed wireless connections"), ("signals", "signals", "org", "wireless", "Signal of the wireless clients"), ("spare", HOUR, "net", "appliance", "High availability"), ("vlans", 6 * HOUR, "net", "appliance", "VLANs"), ("lan", 6 * HOUR, "net", "appliance", "Addresses inside the network")]
+        ("clients", "clients", "net", None, "Clients"), ("alerts", None, "org", None, "Alerts of Cisco Meraki"), ("alertlog", HOUR, "org", None, "Alerts that are over"), ("firmware", 6 * HOUR, "org", None, "Firmware updates"), ("licences", 6 * HOUR, "org", None, "Licenses"), ("packets", "packets", "org", "switch", "Errors of the switch ports"), ("failures", "failures", "net", "wireless", "Failed wireless connections"), ("signals", "signals", "org", "wireless", "Signal of the wireless clients"), ("spare", HOUR, "net", "appliance", "High availability"), ("vlans", 6 * HOUR, "net", "appliance", "VLANs"), ("lan", 6 * HOUR, "net", "appliance", "Addresses inside the network"),
+        ("changelog", HOUR, "org", None, "Change log of the configuration"), ("configs", None, "org", None, "Copies of the configuration")]
 WORDS = {j[0]: j[4] for j in JOBS}
+CONFIGS = ("changelog", "configs")                         # only if somebody has turned it on
 MUST = ("networks", "devices", "status")                   # without these a round has failed
 MOST = 12                                                  # devices or clients that are asked one by one in one round
 FULL = DAY                                                 # so often all settings of the ports are read, and not only what was changed
@@ -151,7 +153,7 @@ class Reader:
         kinds = {t for n in nets.values() for t in n["data"]["types"]}
         for name, every, scope, needs, _ in JOBS:
             want = set(needs.split("|")) if needs else set()
-            if name in ("networks", "devices"):
+            if name in ("networks", "devices") or name in CONFIGS and not self.x.conf.on or name == "configs" and not self.x.conf.due(self, org):
                 continue
             if scope == "org" and (not want or want & kinds) and self.due(org, name, every):
                 out.append((org, name, (org,)))
@@ -583,6 +585,14 @@ class Reader:
         x = record(self.api.ask("/networks/%s/appliance/singleLan" % net))
         self.note(net, lan={"ip": text(x.get("applianceIp"), 45), "subnet": text(x.get("subnet"), 50)})
         return int(bool(x.get("applianceIp")))
+
+    # --- the configuration
+
+    def do_changelog(self, org):
+        return self.x.conf.read_log(self, org)
+
+    def do_configs(self, org):
+        return self.x.conf.read(self, org)
 
     # --- access points
 
