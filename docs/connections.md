@@ -462,7 +462,7 @@ Most switches, firewalls, access points and servers can send their log to anothe
 * The time is when a message arrived, because the clocks of devices are often wrong.
 * Passwords, communities and keys are replaced by "(hidden)" before a message is stored, if NetMedic recognizes them, as in `password=…`. This cannot find every one. Names and addresses in messages stay.
 * Messages are kept for 14 days and up to 500 MB, whatever comes first; both can be changed. They are not in the backups. Nothing is stored while less than 500 MB of the disk are free. More than 6000 messages in a minute from one sender are dropped.
-* **Delete the connection** in the settings also deletes all messages.
+* **Delete the settings** also deletes all stored messages. To keep them, only turn the receiver off.
 
 ## Firewall and container
 
