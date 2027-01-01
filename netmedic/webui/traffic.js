@@ -33,7 +33,7 @@ export async function trafficPage(main, _, query) {
     return [h("div", {class: "tiles"}, tile("From the internet", size(d.sums[0])), tile("To the internet", size(d.sums[1])), tile("Inside your network", size(d.sums[2]), "Only what passes a device that reports it")),
       graph("Internet", "", d.curve, d, ["From the internet", "To the internet"]),
       panel("Devices", d.total > d.devices.length ? `The ${d.devices.length} largest of ${d.total}.` : "", d.devices.length ? table(["Device", {text: "Received", num: true}, {text: "Sent", num: true}, {text: "Share", num: true}, "Mostly"], d.devices.map(r => [nameOf(r), size(r.down), size(r.up), share(r.down + r.up, all), r.kind]), {label: "Devices by traffic"}) : h("p", null, f.q ? "No device fits." : "Nothing was counted in this time."), note(d)),
-      d.kinds.length > 0 && panel("What it is for", "", kinds(d.kinds))];
+      d.kinds.length > 0 && panel("What it is for", "The sum of all devices. What goes from one of your devices to another counts for both.", kinds(d.kinds))];
   }
   function peers(d) {
     if (!d.may) return panel("Connected with", "", h("p", null, "Your account may not see with whom a device was connected. An administrator can allow it with a role of its own."));
