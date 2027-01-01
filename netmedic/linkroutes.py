@@ -117,6 +117,25 @@ def _logs(c, rest):
     return c.app.links.logs.search(c.get("q"), c.number("device"), c.number("level", 7, 0, 7), c.number("from", None, 0, 1 << 40), c.number("to", None, 0, 1 << 40), c.number("before", None, 1), c.now)
 
 
+def _traffic(c, rest):
+    """How much each device uses, and for those who may see it, with whom it was connected."""
+    c.need("devices")
+    c.need("technical details")
+    x, may = c.app.links.traffic, allowed(c.who, "conversations")
+    if c.method != "GET" or rest not in ("", "/one", "/names"):
+        return MISSING
+    if rest == "/names":
+        c.need("conversations")
+        return {"names": x.lookup(c.get("ips")[:2000].split(","))}
+    hours, via = c.number("hours", 24, 1, 9600), c.get("via")[:60]
+    if rest == "/one":
+        d = x.one(c.app, c.now, c.get("ip")[:60], hours, via, may)
+        if d["peers"]:
+            x.note(c.who["name"], d["ip"], c.now)
+        return d
+    return x.overview(c.app, c.now, hours, via, c.get("q")[:200], may)
+
+
 def _zabbix(c, rest):
     """The problems of Zabbix. Reading needs the technical details, acknowledging a permission of its own."""
     c.need("technical details")
@@ -363,4 +382,4 @@ def _wazuh(c, rest):
     return x.page(c.now, allowed(c.who, "devices"))
 
 
-ROUTES = {"wazuh": _wazuh, "about": _about, "connections": _connections, "ports": _ports, "traps": _traps, "logs": _logs, "zabbix": _zabbix, "netbox": _netbox, "glpi": _glpi, "tickets": _tickets}
+ROUTES = {"wazuh": _wazuh, "about": _about, "connections": _connections, "ports": _ports, "traps": _traps, "logs": _logs, "traffic": _traffic, "zabbix": _zabbix, "netbox": _netbox, "glpi": _glpi, "tickets": _tickets}

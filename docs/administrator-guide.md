@@ -109,6 +109,8 @@ What somebody has searched for is kept in that browser only, not on the server.
 | Acknowledging in Zabbix, creating tickets and notes in Zoho Desk, if allowed in the settings | no | yes | yes |
 | Saving and deleting baselines | no | yes | yes |
 | [Copies of the configuration](meraki.md#copies-of-the-configuration) of Cisco Meraki | no | no | yes |
+| [Traffic](connections.md#traffic-by-device): how much each device uses | no | yes | yes |
+| Traffic: with which addresses each device was connected | no | no | yes |
 | All tools, captures, files, snapshots, favorites | no | yes | yes |
 | Settings, monitoring, alerts, saved services, accounts, locations, backups, deleting the history, connections, corrections in NetBox, taking over from GLPI | no | no | yes |
 | Sharing dashboards, wallboards, entering connections on the map, the status page and announcements, branding | no | no | yes |
@@ -995,9 +997,10 @@ Everything is in the data folder: `/data` in the container (the `data` volume), 
 | `baselines/` | known good baselines |
 | `alerts.json` | mail server, webhook and maintenance windows, **with their password and secret** |
 | `reporting.json` | the main NetMedic that this one reports to, **with the key** |
-| `zabbix.json`, `netbox.json`, `glpi.json`, `desk.json`, `snmp.json`, `traps.json`, `logs.json` | the connections, **with their tokens and passwords**; each only when it is used |
+| `zabbix.json`, `netbox.json`, `glpi.json`, `desk.json`, `snmp.json`, `traps.json`, `logs.json`, `traffic.json` | the connections, **with their tokens and passwords**; each only when it is used |
 | `connect.db` | what was read from other systems, **with the names of users from GLPI**, what was taken over from GLPI, tickets, ports with their traffic, traps, and the list of changes (SQLite); only when a connection is used |
 | `logs.db` | the log messages of devices (SQLite); only when they are received. It is not in the backups, and never grows beyond the size in the settings |
+| `traffic.db` | which device used how much, and with whom it was connected (SQLite); only when reports about the traffic are received. It is not in the backups, and never grows beyond the size in the settings |
 | `dash.db` | branding with its pictures, dashboards, wallboards with a hash of each screen, the network map, the status page, notes about devices, what each person follows and has put off, and values of processor, memory and temperature for 31 days (SQLite) |
 | `setup.json` | whether the setup assistant is done |
 | `backups/` | backups |
@@ -1186,6 +1189,7 @@ Python 3.8 or later and the standard library, nothing else; `cryptography` is op
 | `virtevents.py`, `virtwatch.py`, `virtout.py` | what happened and whether somebody ordered it; what is watched, warnings, devices and map; what an incident means for guests |
 | `protect.py`, `virtplan.py`, `virtview.py`, `virtroutes.py` | which guests have a good backup; capacity; what the pages show; their addresses |
 | `reportvirt.py`, `widgetsvirt.py` | their reports and widgets |
+| `flows.py`, `traffic.py` | reading NetFlow, IPFIX and sFlow; who uses how much, `traffic.db` |
 | `merakiconf.py` | copies of the configuration of Cisco Meraki, what is different between them, and its change log |
 | `meraki.py`, `meraki_api.py`, `merakiread.py`, `merakistore.py` | the connection to Cisco Meraki, its requests, what is read when, `meraki.db` |
 | `merakisync.py`, `merakihealth.py`, `merakiha.py`, `merakialerts.py`, `merakitext.py` | how the connection is, how the networks are, pairs of appliances, alerts and their texts without markup |
