@@ -21,3 +21,11 @@
 .finding { background: var(--sunken); border-radius: 8px; padding: 14px 16px; display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 .finding h3, .finding h4, .finding p { margin: 0; }
 .plainsteps { margin: 0; padding-left: 1.4em; display: grid; gap: 4px; }
+.confdiff { border: 1px solid var(--line); border-radius: 8px; overflow: auto; max-height: 70vh; font: .8125rem/1.55 var(--mono); }
+.confdiff > div { display: grid; grid-template-columns: 2ch 1fr; gap: 8px; padding: 1px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.confdiff .new { background: var(--healthy-soft); }
+.confdiff .gone { background: var(--problem-soft); }
+.confdiff .same { color: var(--dim); }
+.confdiff .sign { font-weight: 700; position: relative; }
+.conftext, .confpair pre { margin: 0; font: .8125rem/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 70vh; overflow: auto; }
+.confpair { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); min-width: 0; }

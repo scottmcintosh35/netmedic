@@ -30,7 +30,7 @@ LABELS = {"solve": "Run guided tests", "read": "Read monitoring, incidents, cale
           "backup": "Backups", "setup": "Setup assistant", "accounts": "Accounts, roles, sign-in and the access log"}
 RESERVED = {"accounts", "backup", "setup"}             # never part of an own role: each of them would let somebody make themselves an administrator
 ALWAYS = {"solve", "read"}
-EVERYWHERE = {"wallboards", "map", "status page", "branding", "sites", "netbox", "glpi", "connections", "settings", "alerts", "history"} | RESERVED                       # not for somebody who is limited to some locations
+EVERYWHERE = {"wallboards", "map", "status page", "branding", "sites", "netbox", "glpi", "connections", "settings", "alerts", "history", "configurations"} | RESERVED                       # not for somebody who is limited to some locations
 ELSEWHERE = {"read", "incidents", "technical details"}                                  # all that is left without this installation itself
 IMPLIED = {"configurations": ("devices",), "files": ("tools",), "favorites": ("tools",), "tools": ("technical details",), "devices": ("technical details",), "services": ("technical details",), "zabbix": ("technical details",), "tickets": ("technical details",), "netbox": ("devices",), "people": ("devices",), "glpi": ("devices", "people"), "connections": ("devices",), "monitoring": ("technical details",),
            "system": ("technical details",), "settings": ("technical details",), "wallboards": ("technical details",), "map": ("devices",), "alerts": ("technical details",), "sites": ("technical details",)}

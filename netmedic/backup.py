@@ -833,12 +833,14 @@ def _forget_secrets(path, private):
 
 
 def _forget_users(path):
-    """Who is signed in at a device of the network is not in a backup without a password either."""
+    """Who is signed in at a device of the network is not in a backup without a password either, and neither are the copies of the configuration."""
     import sqlite3
     db = sqlite3.connect(path)
     try:
         db.execute("PRAGMA secure_delete = ON")
         db.execute("UPDATE client SET user = ''")
+        for (t,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('conf', 'conf_log', 'conf_read', 'conf_key', 'conf_wish')").fetchall():
+            db.execute("DELETE FROM " + t)
         db.commit()
         db.execute("VACUUM")
     finally:

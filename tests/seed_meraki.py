@@ -14,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from netmedic import depends, devices, meraki_api, settings, web  # noqa: E402
-from sim_meraki import AP1, AP2, KEY, LAPTOP, PC, PHONE, PRINTER, SW1, SW2, SW3, sample  # noqa: E402
+from sim_meraki import AP1, AP2, KEY, LAPTOP, PC, PHONE, PRINTER, SW1, SW2, SW3, iso, sample  # noqa: E402
 
 FOLDER, DAY, SW4, SW5 = sys.argv[1], 86400, "Q2AA-0001-0004", "Q2AA-0001-0005"
 
@@ -66,7 +66,7 @@ def main():
             devices.save(m.store, {"name": name, "category": kind, "address": address, "mac": mac, "location": "Main office", "department": "IT"}, now=clock[0])
         phone = m.store.one("SELECT id, created FROM device WHERE mac = ?", PHONE)
         m.store.write(*[("INSERT INTO phone_slot VALUES (?, ?, ?, 6, 6, 0, 18, ?, ?, ?, 7)", (phone["id"], phone["created"], int(time.time() // 1800 - n) * 1800, int(n % 9 == 0), 6 * (4 + n % 5), 9 + n % 7)) for n in range(1, 300)])
-        x.save({"on": True, "url": g.url, "key": KEY, "clients": 10, "places": [{"net": "N_1", "place": "Main office"}, {"net": "N_2", "place": "Branch"}]})
+        x.save({"on": True, "url": g.url, "key": KEY, "clients": 10, "configs": True, "places": [{"net": "N_1", "place": "Main office"}, {"net": "N_2", "place": "Branch"}]})
 
         def go(minutes):
             for n in range(minutes):
@@ -89,6 +89,12 @@ def main():
         series = x.db.all("SELECT s.part, s.metric, max(p.total / p.n) AS value FROM series s JOIN point p ON p.series = s.id GROUP BY s.id")
         for back in list(range(40 * 24, 14 * 24, -24)) + list(range(14 * 24, 1, -1)):
             x.db.measure({(r["part"], r["metric"]): max(0, r["value"] * rnd.uniform(.6, 1.3)) for r in series}, now - back * 3600)
+        rules = g.conf[("N_1", "appliance/firewall/l3FirewallRules")]["rules"]          # somebody changes the firewall and the password of a wireless network
+        g.conf[("N_1", "appliance/firewall/l3FirewallRules")] = {"rules": [dict(rules[0], policy="allow"), {"comment": "Cameras", "policy": "deny", "protocol": "tcp", "srcCidr": "192.0.2.192/27", "destCidr": "Any", "destPort": "443"}, rules[1]]}
+        g.conf[("N_1", "wireless/ssids")] = [dict(g.conf[("N_1", "wireless/ssids")][0], psk="Example-Wifi-2"), g.conf[("N_1", "wireless/ssids")][1]]
+        g.changes.append({"org": "100", "ts": iso(clock[0] - 60), "adminName": "Sam Example", "adminEmail": "sam@example.com", "adminId": "1", "networkId": "N_1", "networkName": "Main office", "ssidName": None, "page": "Firewall", "label": "Outbound rules",
+                          "oldValue": '{"comment": "Guests stay outside", "policy": "deny"}', "newValue": '{"comment": "Guests stay outside", "policy": "allow"}'})
+        x.db.write(("UPDATE conf_read SET tried = 0", ()), ("UPDATE job SET tried = 0 WHERE name = 'changelog'", ()))
         g.pull(SW2, "24")                                   # the printer moves
         g.plug(SW3, 7, "100 Mbps", name="Printer hall", vlan=30)
         g.client("N_1", PRINTER, "PRN-HALL", "192.0.2.77", SW3, "7", "30")

@@ -60,8 +60,7 @@ def cleaned(v, salt, depth=0):
     if depth > 20:
         return None
     if isinstance(v, dict):
-        return {str(k)[:200]: MARK + salt.mark(x) if NAMED.search(str(k)) and isinstance(x, (str, int, float)) and not isinstance(x, bool) and x != "" else
-                [MARK + salt.mark(y) if isinstance(y, (str, int)) and y != "" else cleaned(y, salt, depth + 1) for y in x] if NAMED.search(str(k)) and isinstance(x, list) else cleaned(x, salt, depth + 1) for k, x in v.items() if k not in MOVING}
+        return {str(k)[:200]: MARK + salt.mark(x) if NAMED.search(str(k)) and not isinstance(x, bool) and x not in (None, "", [], {}) else cleaned(x, salt, depth + 1) for k, x in v.items() if k not in MOVING}
     if isinstance(v, list):
         return [cleaned(x, salt, depth + 1) for x in v]
     return SECRET.sub(lambda m: m.group(1) + HIDDEN, v)[:20000] if isinstance(v, str) else v
@@ -166,14 +165,15 @@ class Conf:
             for p in PARTS:
                 if p[1] == kind and (not p[2] or p[2] in types):
                     c = have.get((ref, p[0]))
-                    wait = DAY if not c or c["status"] not in (400, 404) else WEEK
+                    status = c["status"] if c else 0
+                    wait = WEEK if status in (400, 404) else DAY if status in (0, 403) else HOUR
                     if not c or not 0 <= r.now - c["tried"] < wait - 300:
                         out.append((c["tried"] if c else 0, ref, p))
         return [(ref, p) for _, ref, p in sorted(out, key=lambda x: (x[0], x[1]))]
 
     def read(self, r, org):
         """The job "configs": what is due, but not more than a part of it at once. Returns how many parts were read."""
-        db, salt, got, asked = self.x.db, self.salt(), 0, 0
+        db, salt, got, asked, bad = self.x.db, self.salt(), 0, 0, 0
         for ref, (name, kind, _, path, _) in self.due(r, org):
             if asked >= ROUND or not self.on:
                 break
@@ -188,7 +188,8 @@ class Conf:
                     data = r.api.ask("/%s/%s%s" % ({"net": "networks", "dev": "devices", "org": "organizations"}[kind], ref, path))
                 except UserError as e:
                     status = getattr(e, "status", 0) or 0
-                    if status not in (400, 403, 404):      # it concerns more than this part: the rest waits for the next round
+                    bad = 0 if status in (400, 403, 404) else bad + 1
+                    if status in (0, 401, 429) or bad >= 3:          # it concerns more than this part: the rest waits for the next round
                         raise
             if not status:
                 self.keep(salt, org, ref, name, data, r.now)
@@ -217,7 +218,7 @@ class Conf:
     def tell(self, now, name, what):
         """What Changed says that there was a change, and not what it was: not everybody may see that."""
         if self.x.links.trail:
-            self.x.links.trail.safely(self.x.links.trail.add, now, "config", what, None, "changed", "meraki", name=name, severity="attention", text="The details are under Cisco Meraki, Configuration, for those who may see them.", once=False)
+            self.x.links.trail.safely(lambda: self.x.links.trail.add(now, "config", what, None, "changed", "meraki", name=name, severity="attention", text="The details are under Cisco Meraki, Configuration, for those who may see them.", once=False))
 
     def read_log(self, r, org):
         """The job "changelog": what Meraki itself has written down."""
@@ -286,7 +287,7 @@ class Conf:
 
     def view(self, now, place="", days=30, at=0):
         """What was changed, the newest first, and of what there are copies."""
-        out = {"copies": self.on, "changes": [], "places": [], "days": days, "place": place, "more": False, "page": at, "logged": None, "open": 0}
+        out = {"copies": self.on, "changes": [], "places": [], "days": days, "place": place, "more": False, "page": at, "logged": None, "choices": []}
         if not self.x.used():
             return out
         db = self.x.db
@@ -302,8 +303,11 @@ class Conf:
         groups = {}
         for r in db.all("SELECT place, part, count(*) AS n, max(id) AS id, max(last) AS last, max(CASE WHEN begun = 0 THEN time END) AS changed FROM conf GROUP BY place, part"):
             groups.setdefault(r["place"], []).append({"id": r["id"], "title": TITLE.get(r["part"], r["part"]), "copies": r["n"], "last": r["last"], "changed": r["changed"]})
+        bad = {}
+        for r in db.all("SELECT place, part, status FROM conf_read WHERE status != 0"):
+            bad.setdefault(r["place"], []).append({"title": TITLE.get(r["part"], r["part"]), "status": r["status"]})
         kinds = {"net": 0, "dev": 1, "org": 2}
-        out["places"] = sorted(({"ref": k, "name": called(k)[0], "kind": called(k)[1], "parts": sorted(v, key=lambda p: p["title"])} for k, v in groups.items()), key=lambda p: (kinds[p["kind"]], p["name"].lower()))
+        out["places"] = sorted(({"ref": k, "name": called(k)[0], "kind": called(k)[1], "parts": sorted(groups.get(k, []), key=lambda p: p["title"]), "unread": sorted(bad.get(k, []), key=lambda p: p["title"])} for k in {*groups, *bad}), key=lambda p: (kinds[p["kind"]], p["name"].lower()))
         jobs = db.all("SELECT worked, error FROM job WHERE name = 'changelog'")
         return dict(out, more=len(found) > (at + 1) * PAGE, logged=None if not jobs else all(j["worked"] and not j["error"] for j in jobs), choices=[[k, called(k)[0]] for k in sorted({r["place"] for r in db.all("SELECT DISTINCT place FROM conf UNION SELECT DISTINCT place FROM conf_log")}, key=lambda k: called(k)[0].lower())])
 

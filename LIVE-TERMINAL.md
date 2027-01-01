@@ -20,19 +20,19 @@ It is **off by default**. An administrator turns it on under **Settings → Serv
 
 ## Upgrade and build
 
-Make a backup under **Settings → Backup**, set `NETMEDIC_VERSION` of the stack to `1.19.0`, and update the stack in Portainer with **Re-pull image** on. Keep the `data` volume. Everything stays as it is, and the Live Terminal stays as you had set it. As after every restart, everybody signs in again. The first login or connection that you store makes the files `terminal.db` and `terminal.key` in the data folder.
+Make a backup under **Settings → Backup**, set `NETMEDIC_VERSION` of the stack to `1.20.0`, and update the stack in Portainer with **Re-pull image** on. Keep the `data` volume. Everything stays as it is, and the Live Terminal stays as you had set it. As after every restart, everybody signs in again. The first login or connection that you store makes the files `terminal.db` and `terminal.key` in the data folder.
 
 **To go back**, set `NETMEDIC_VERSION` to the earlier version. 1.9.1 knows everything that is stored. 1.9.0 does not know the stored connections and leaves their files alone; they are there again when you return.
 
-**To build the image on a Windows PC** instead, extract the source and run `./Build-NetMedic.ps1` in PowerShell. It builds the image, checks the version and the SSH client, and writes `netmedic-1.19.0.tar` next to the folder. If scripts are not allowed there, use these commands in the folder with the `Dockerfile`:
+**To build the image on a Windows PC** instead, extract the source and run `./Build-NetMedic.ps1` in PowerShell. It builds the image, checks the version and the SSH client, and writes `netmedic-1.20.0.tar` next to the folder. If scripts are not allowed there, use these commands in the folder with the `Dockerfile`:
 
 ```powershell
-docker build --tag ghcr.io/scottmcintosh35/netmedic:local-1.19.0 .
-docker run --rm ghcr.io/scottmcintosh35/netmedic:local-1.19.0 --version
-docker save --output "$env:USERPROFILE\Downloads\netmedic-1.19.0.tar" ghcr.io/scottmcintosh35/netmedic:local-1.19.0
+docker build --tag ghcr.io/scottmcintosh35/netmedic:local-1.20.0 .
+docker run --rm ghcr.io/scottmcintosh35/netmedic:local-1.20.0 --version
+docker save --output "$env:USERPROFILE\Downloads\netmedic-1.20.0.tar" ghcr.io/scottmcintosh35/netmedic:local-1.20.0
 ```
 
-In Portainer, import the TAR under **Images**, set `NETMEDIC_VERSION` of the stack to `local-1.19.0`, and redeploy with **Re-pull image** off. Images with other tags stay, so you can go back to them.
+In Portainer, import the TAR under **Images**, set `NETMEDIC_VERSION` of the stack to `local-1.20.0`, and redeploy with **Re-pull image** off. Images with other tags stay, so you can go back to them.
 
 ## Local Shell and Quick SSH
 
@@ -43,7 +43,7 @@ Both require a full administrator on HTTPS with Live Terminal and SSH enabled. U
 
 ### Turn on Local Shell
 
-1. Use the updated `compose.yaml` with the same 1.19.0 image for both services. Add `COMPOSE_PROFILES=shell` to the stack environment and redeploy. With Docker Compose, run `docker compose --profile shell up -d`. Verify that the **shell** service starts and becomes healthy. If the stack manager ignores profiles, deploy the same compose file with the shell service's `profiles` line removed.
+1. Use the updated `compose.yaml` with the same 1.20.0 image for both services. Add `COMPOSE_PROFILES=shell` to the stack environment and redeploy. With Docker Compose, run `docker compose --profile shell up -d`. Verify that the **shell** service starts and becomes healthy. If the stack manager ignores profiles, deploy the same compose file with the shell service's `profiles` line removed.
 2. In **Settings → Server → Diagnostics**, enable Live Terminal, SSH and **Allow Local Shell in the Live Terminal**. Save and reload over trusted HTTPS. Keep the unencrypted backend port private.
 3. Select **Local Shell** on the toolbar. Check **Default in Advanced** to start there when opening a fresh Advanced workspace in this browser. Restored tabs and explicit device actions take priority. Right-click with no selection to paste, or use Ctrl+Shift+V.
 

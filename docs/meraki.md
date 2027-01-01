@@ -18,6 +18,7 @@ New in 1.13.0, and much extended in 1.13.1. NetMedic reads your Cisco Meraki org
 * [Signal of wireless clients](#signal-of-wireless-clients)
 * [Findings: what is wrong and what to check](#findings-what-is-wrong-and-what-to-check)
 * [Names and manufacturers](#names-and-manufacturers)
+* [Copies of the configuration](#copies-of-the-configuration)
 * [Incidents and warnings](#incidents-and-warnings)
 * [Requests and limits of the API](#requests-and-limits-of-the-api)
 * [Where it is stored](#where-it-is-stored)
@@ -181,6 +182,34 @@ The name of a client is the best one that is known, in this order: entered in Ne
 
 **Assets of GLPI** are joined only if the hardware address is the same, or somebody has said so. Everything else is a *possible match* with what speaks for and against it. The same manufacturer, location or address is never enough. NetMedic writes nothing into GLPI.
 
+## Copies of the configuration
+
+New in 1.20.0. NetMedic can keep copies of the configuration and show what was changed in it. **It only reads.** It cannot change anything in the dashboard, and it cannot put an older copy back: you look at it here and enter it in the dashboard yourself.
+
+It is off. An administrator turns it on under **Settings → Connections → Cisco Meraki → Keep copies of the configuration**. No new key is needed. Afterwards, **Cisco Meraki → Configuration** has:
+
+* **What was changed**: when, where, what, and who. *Change log* comes from Cisco Meraki, with the time, the person, and the value before and after. It is read every hour, the first time for the last 30 days. *Copy* means that NetMedic found a difference between two copies. The change was then made at some time between them, and who made it is not known. The same change can appear as both.
+* **Copies**: each part of the configuration with its copies. Choose two of them to see line by line what is different.
+
+| Of | What is copied |
+| --- | --- |
+| Security appliances | firewall rules (outgoing, incoming, for applications, for the cellular uplink), port forwarding, NAT, services that can be reached from outside, VLANs and DHCP, ports, static routes, VPN between locations and to other manufacturers, BGP, content filter, intrusion detection, protection against malware, traffic rules, bandwidth and choice of the uplinks |
+| Switches | ports, spanning tree, MTU, access policies, access lists, priority rules, bundled ports, allowed DHCP servers, storm control, OSPF, routed interfaces, static routes |
+| Access points | wireless networks (SSIDs) and general settings |
+| Networks | group policies, log servers |
+
+Everything else in the dashboard is not copied. This is a help for finding a change, not a complete backup of the dashboard.
+
+**How often.** Each part is read once a day and kept only if it is different. A part that is not turned on in a network is asked for once a week. NetMedic asks for at most 120 parts of an organization in one synchronization, within the [limit of requests](#requests-and-limits-of-the-api), so the first copies of a large organization take several synchronizations. **Read everything now** brings the next reading forward.
+
+**Passwords and keys** are never kept: not the password of a wireless network, not the keys of RADIUS, VPN, BGP or OSPF. In their place is a fingerprint that only this server can make. So NetMedic can say *the password or key was changed*, and nothing else. NetMedic recognizes them by the name of the field. A password that somebody has written into a comment or a name cannot always be recognized.
+
+**Who sees it.** Only administrators, because a configuration says how the network is protected. To allow it to others, give them an [own role](administrator-guide.md#own-roles) with *See copies of the configuration of firewalls and switches*. An account that is limited to some locations never sees it. **What Changed?** and the page of an incident tell everybody who may see them *that* something was changed and where, but not what.
+
+**Where it is stored.** Encrypted in `meraki.db`, with the same key as the API key. Copies and the change log are kept for a year; the setting is next to the switch. The newest copy of each part always stays. A backup without a password does not contain them. On another server the copies of a backup cannot be read, unless the key file was taken along; new ones are made there.
+
+If the key may not read something, the page names it, and everything else goes on.
+
 ## Incidents and warnings
 
 Meraki devices, internet uplinks and VPN connections get incidents, messages and dependencies like everything else. If a switch fails, the devices behind it do not get an incident each. **Watch devices, internet uplinks and VPNs** in the settings of the connection turns this off.
@@ -202,7 +231,7 @@ Meraki allows 10 requests a second for each organization, for all programs toget
 |---|---|
 | `meraki.json` | the settings; the key is encrypted |
 | `terminal.key` | the key for the stored secrets, the same as for the Live Terminal |
-| `meraki.db` | what was read, the history of ports, measured values, events, failed connections (90 days), findings, and what people have decided or written about alerts and clients |
+| `meraki.db` | what was read, the encrypted [copies of the configuration](#copies-of-the-configuration), the history of ports, measured values, events, failed connections (90 days), findings, and what people have decided or written about alerts and clients |
 | `makers.gz` | newer lists of manufacturers, only if an administrator has loaded them |
 
 The key is never shown again, and is not in answers to the browser, logs, reports or files that you save. A [backup of NetMedic](administrator-guide.md#backup-and-restore) without a password contains neither the key nor the names of people who are signed in at devices. After a restore on another server, enter the key again. With a password, both are in the encrypted file.

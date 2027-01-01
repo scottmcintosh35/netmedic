@@ -49,7 +49,10 @@ def _config(c, x, view, key, more):
         if c.body() != {}:
             raise UserError("bad request")
         x.conf.again(c.now)
-        x.order(c.now)
+        try:
+            x.order(c.now)
+        except UserError:                                  # one has just ended, or Meraki wants to be left alone: the next one reads it
+            pass
         return {"ok": True}
     if key:
         return dict(_ready(c, view), **x.conf.one(int(key), c.number("against", None, 1))) if key.isdigit() else MISSING
