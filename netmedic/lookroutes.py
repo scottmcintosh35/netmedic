@@ -4,7 +4,7 @@ import json
 import re
 import time
 
-from . import addresslog, addressplan, boards, branding, finder, known, linkroutes, makers, merakiroutes, netinfo, profile, reporting, settings, statuspage, topology, tracing, virtroutes, voip, wallboards, widgets
+from . import addresslog, addressplan, boards, branding, finder, known, linkroutes, makers, merakiroutes, netinfo, profile, reporting, settings, statuspage, topology, tracing, virtroutes, voip, voipdiag, wallboards, widgets
 from .core import UserError
 from .dashstore import only
 from .permissions import allowed
@@ -234,6 +234,12 @@ def _phones(c, rest):
             raise UserError("bad request")
         voip.assign(store, body["device"], body["extension"], c.who["name"], c.now)
         return {"ok": True}
+    elif c.method == "POST" and rest == "/diagnose":
+        c.need("devices")                                  # it sends pings
+        body = c.body()
+        if set(body) != {"device"} or isinstance(body["device"], bool) or not isinstance(body["device"], int):
+            raise UserError("bad request")
+        return voipdiag.diagnose(c.app, body["device"], c.now, people)
     elif c.method == "POST" and rest == "/rules":
         c.need("settings")
         voip.save_rules(store, c.body(), c.who["name"], c.now)
