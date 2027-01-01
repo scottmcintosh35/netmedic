@@ -4,6 +4,7 @@ import {rateChart} from "/charts.js";
 import {extend, stateLine} from "/connections.js";
 
 const SPANS = [["1", "Last hour"], ["6", "Last 6 hours"], ["24", "Last day"], ["168", "Last 7 days"], ["720", "Last 30 days"]];
+const HIDDEN = "An access point can stand for many phones and laptops. Some wireless networks, often those for guests, hide their devices behind the address of the access point (Cisco Meraki calls it NAT mode). The reports then name only the access point.";
 const share = (v, all) => !all ? "–" : v / all < .01 ? "<1%" : Math.round(100 * v / all) + "%";
 const tile = (title, value, more) => h("article", {class: "tile"}, h("p", {class: "dim"}, title), h("p", {class: "big"}, value), more && h("p", {class: "dim small"}, more));
 const panel = (title, text, ...kids) => h("section", {class: "panel"}, h("h2", null, title), text && h("p", {class: "dim"}, text), ...kids);
@@ -24,15 +25,15 @@ export async function trafficPage(main, _, query) {
     const box = h("div", {class: "chart"}), values = h("div"), draw = () => rateChart(box, values, {points, step: d.step, start: d.start, end: d.now, names: words}); charts.push(draw);
     return panel(title, text, box, h("details", {ontoggle: draw, "data-keep": "values"}, h("summary", null, "As a table"), values));
   };
-  const nameOf = r => h("span", null, h("a", {href: to({ip: r.ip, q: ""})}, r.name), r.name !== r.ip && h("span", {class: "dim small mono"}, h("br"), r.ip));
-  const note = d => h("p", {class: "dim small"}, `Since ${when(d.start)}. `, d.vias.some(x => x.sampled && (!f.via || x.ip === f.via)) && "Some senders report only a sample of the packets; these numbers are estimates. ", "A name is the one that has the address now; earlier it may have been another device. What traffic is for is only concluded from the port.");
+  const nameOf = r => h("span", null, h("a", {href: to({ip: r.ip, q: ""})}, r.name), r.name !== r.ip && h("span", {class: "dim small mono"}, h("br"), r.ip), r.point && h("span", {class: "dim small"}, " Access point"));
+  const note = d => h("p", {class: "dim small"}, `Since ${when(d.since)}. `, d.since > d.start && "Nothing was counted before. ", d.vias.some(x => x.sampled && (!f.via || x.ip === f.via)) && "Some senders report only a sample of the packets; these numbers are estimates. ", "A name is the one that has the address now; earlier it may have been another device. What traffic is for is only concluded from the port.");
   const kinds = rows => { const all = rows.reduce((a, r) => a + r[1] + (r[2] || 0), 0); return table(["Kind", {text: "Amount", num: true}, {text: "Share", num: true}], rows.map(r => [r[0], size(r[1] + (r[2] || 0)), share(r[1] + (r[2] || 0), all)]), {label: "Kinds of traffic"}); };
 
   function overview(d) {
     const all = d.devices.reduce((a, r) => a + r.down + r.up, 0);
     return [h("div", {class: "tiles"}, tile("From the internet", size(d.sums[0])), tile("To the internet", size(d.sums[1])), tile("Inside your network", size(d.sums[2]), "Only what passes a device that reports it")),
       graph("Internet", "", d.curve, d, ["From the internet", "To the internet"]),
-      panel("Devices", d.total > d.devices.length ? `The ${d.devices.length} largest of ${d.total}.` : "", d.devices.length ? table(["Device", {text: "Received", num: true}, {text: "Sent", num: true}, {text: "Share", num: true}, "Mostly"], d.devices.map(r => [nameOf(r), size(r.down), size(r.up), share(r.down + r.up, all), r.kind]), {label: "Devices by traffic"}) : h("p", null, f.q ? "No device fits." : "Nothing was counted in this time."), note(d)),
+      panel("Devices", d.total > d.devices.length ? `The ${d.devices.length} largest of ${d.total}.` : "", d.devices.length ? table(["Device", {text: "Received", num: true}, {text: "Sent", num: true}, {text: "Share", num: true}, "Mostly"], d.devices.map(r => [nameOf(r), size(r.down), size(r.up), share(r.down + r.up, all), r.kind]), {label: "Devices by traffic"}) : h("p", null, f.q ? "No device fits." : "Nothing was counted in this time."), d.devices.some(r => r.point) && h("p", {class: "dim small"}, HIDDEN), note(d)),
       d.kinds.length > 0 && panel("What it is for", "The sum of all devices. What goes from one of your devices to another counts for both.", kinds(d.kinds))];
   }
   function peers(d) {
@@ -46,7 +47,7 @@ export async function trafficPage(main, _, query) {
   }
   function one(d) {
     return [h("p", null, h("a", {href: to({})}, "All devices")), h("div", {class: "row spread"}, h("h2", {class: "big"}, d.name, d.name !== d.ip && h("span", {class: "dim mono"}, " " + d.ip)), d.device && linkButton("The device", "server", "#/devices/" + d.device)),
-      d.inside && h("div", {class: "tiles"}, tile("Received", size(d.down)), tile("Sent", size(d.up))), d.inside ? graph("Over time", "", d.curve, d, ["Received", "Sent"]) : h("p", null, "This address is outside of your network. Below is which of your devices were connected with it."),
+      d.inside && h("div", {class: "tiles"}, tile("Received", size(d.down)), tile("Sent", size(d.up))), d.point && h("div", {class: "notebox", role: "note"}, h("p", null, HIDDEN)), d.inside ? graph("Over time", "", d.curve, d, ["Received", "Sent"]) : h("p", null, "This address is outside of your network. Below is which of your devices were connected with it."),
       d.kinds.length > 0 && panel("What it is for", "", kinds(d.kinds)), peers(d), note(d)];
   }
   async function load(alive = () => true) {

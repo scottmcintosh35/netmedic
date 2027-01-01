@@ -96,6 +96,7 @@ def old_traffic(links, now):
     x, rnd = links.traffic, random.Random(3)
     x.save({"on": True, "listen": "127.0.0.1", "port": free_port(), "known": False})
     people = ["192.168.50.%d" % n for n in range(20, 60)]
+    devices.save(links.monitor.store, {"name": "Access point lobby", "category": "access_point", "address": "192.168.50.20", "location": "Lobby"})
     for slot in range(3 * 288, 0, -1):
         t = now - slot * 300
         busy = .15 + max(0, 1 - abs((t % 86400) / 3600 - 17) / 7)
