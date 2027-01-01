@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.19.0
+
+* **Monitoring → Logs**: NetMedic can receive the log messages (syslog) of switches, firewalls, access points and servers, and search all of them in one place by words, device, importance and time. It is off until an administrator turns it on.
+* An incident shows the most important log messages of the affected devices, from 10 minutes before it to 10 minutes after it.
+* Passwords that NetMedic recognizes in a message are replaced before it is stored. The file has a limit of its own and is not in the backups.
+
 ## 1.18.0
 
 * **Devices → Phones** lists the telephones with their extension, switch port, VLAN and power, and shows which of them have a fault or missing details. The switch port comes from Cisco Meraki or from switches that are read with SNMP.

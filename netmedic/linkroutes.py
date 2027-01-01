@@ -109,6 +109,14 @@ def _traps(c, rest):
     return c.app.links.traps.search(c.get("q"), c.number("device"), c.get("severity"), c.get("category"), c.number("days", None, 1, 400), c.number("page", 0, 0, 100000), key=c.number("id"))
 
 
+def _logs(c, rest):
+    c.need("devices")
+    c.need("technical details")
+    if c.method != "GET" or rest:
+        return MISSING
+    return c.app.links.logs.search(c.get("q"), c.number("device"), c.number("level", 7, 0, 7), c.number("from", None, 0, 1 << 40), c.number("to", None, 0, 1 << 40), c.number("before", None, 1), c.now)
+
+
 def _zabbix(c, rest):
     """The problems of Zabbix. Reading needs the technical details, acknowledging a permission of its own."""
     c.need("technical details")
@@ -355,4 +363,4 @@ def _wazuh(c, rest):
     return x.page(c.now, allowed(c.who, "devices"))
 
 
-ROUTES = {"wazuh": _wazuh, "about": _about, "connections": _connections, "ports": _ports, "traps": _traps, "zabbix": _zabbix, "netbox": _netbox, "glpi": _glpi, "tickets": _tickets}
+ROUTES = {"wazuh": _wazuh, "about": _about, "connections": _connections, "ports": _ports, "traps": _traps, "logs": _logs, "zabbix": _zabbix, "netbox": _netbox, "glpi": _glpi, "tickets": _tickets}

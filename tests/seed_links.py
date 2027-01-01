@@ -77,6 +77,20 @@ def old_traps(links, now, devices_):
                      for a, b, n, oid, title, text, severity in ((30, 29.9, 3, "1.3.6.1.4.1.318.0.5", "Runs on its battery", "There is a power failure. The battery lasts for a limited time.", "problem"), (29.8, 29.8, 1, "1.3.6.1.4.1.318.0.9", "Mains power is back", "The UPS charges its battery again.", "healthy"))])
 
 
+def old_logs(links, now, devices_):
+    """Messages in the logs, as if the receiver had been on. The devices and the texts are invented."""
+    x = links.logs
+    x.save({"on": True, "listen": "127.0.0.1", "port": free_port(), "known": False})
+    for n in range(130):
+        x.waiting.append((now - 7200 + n * 30, "192.0.2.11", devices_["UPS server room"], None, 6, "", "events", "Self-test step %d finished" % n))
+    for ago, level, app, text in ((900, 3, "LINK-3-UPDOWN", "Interface Gi1/0/3, changed state to down"), (840, 4, "power", "Input voltage is low"), (600, 5, "sshd", "Failed password for ada from 192.0.2.77 port 5022")):
+        x.waiting.append((now - ago, "192.0.2.9", devices_["UPS server room"], None, level, "", app, text))
+    born = links.born()
+    x.waiting = [r[:3] + (born[r[2]],) + r[4:] for r in x.waiting]
+    x.waiting.append((now - 300, "192.0.2.200", None, None, 5, "gate", "", "Hello from a device that is not in the list"))
+    x.flush()
+
+
 def zabbix(links, now):
     """Hosts of which some are in the list of devices, with problems now and before."""
     z = sim_services.Zabbix()
@@ -198,6 +212,7 @@ def main():
     links = connections.installed(monitor, FOLDER)
     switch, ups, _ = snmp_devices(links, now)
     old_traps(links, now, {d["name"]: d["id"] for d in monitor.store.all("SELECT id, name FROM device")})
+    old_logs(links, now, {d["name"]: d["id"] for d in monitor.store.all("SELECT id, name FROM device")})
     z = zabbix(links, now)
     netbox(links, now)
     d = zoho(links, now)

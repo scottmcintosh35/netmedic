@@ -161,7 +161,7 @@ def case(app, cid, now):
     """What the other systems knew at the time of an incident."""
     links, store = app.links, app.monitor.store
     c = store.one("SELECT * FROM cases WHERE id = ?", cid)
-    if not c or not links.used():
+    if not c or not links.used() and not (links.logs and links.logs.on):
         return {"now": now, "problems": [], "traps": [], "devices": []}
     keys = unify.devices_of(links, unify.keys_of(store, c))
     whose = sorted(set().union(*keys.values() or [set()]))[:20]
@@ -176,7 +176,11 @@ def case(app, cid, now):
         r = records.get(mine.get(k))
         out.append({"id": k, "name": names.get(k, ""), "record": n.thing(r)["about"] if r else "", "where": ", ".join(str(v) for v in (r.get("room"), r.get("rack") and "rack %s" % r["rack"]) if v) if r else "", "link": n.link(mine[k]) if r else ""})
     traps = [dict(x, device=k, device_name=names.get(k, "")) for k in whose for x in t.during(k, c["start"], c["end"] or now)] if t and t.on else []
-    return {"now": now, "problems": problems, "traps": sorted(traps, key=lambda x: x["time"])[:20], "devices": out}
+    logs = None
+    if links.logs and links.logs.on:
+        start, end = int(c["start"]) - 600, int(min(now, (c["end"] or now) + 600)) + 1
+        logs = {"lines": links.logs.around(whose, start, end), "from": start, "to": end}
+    return {"now": now, "problems": problems, "traps": sorted(traps, key=lambda x: x["time"])[:20], "devices": out, "logs": logs}
 
 
 def ports(links, page):
