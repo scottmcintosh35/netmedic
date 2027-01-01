@@ -110,7 +110,7 @@ class Links(Database):
 
 
 # --- settings ----------------------------------------------------------------------------------------------------------------
-# A field is (group, key, kind, default, label, help, choices or limits), as in settings.py. More kinds here: "secret", "pem", "text" (several lines), "address", "numbers" (of devices),
+# A field is (group, key, kind, default, label, help, choices or limits), as in settings.py. More kinds here: "secret", "key" (a private key: a secret of several lines), "pem", "text" (several lines), "address", "numbers" (of devices),
 # "pick" and "picks" (one or several of what the other side knows, see Service.picks), "rules" (rows that the service checks itself) and "kept" (never on the page, and never taken from it).
 
 def clean(fields, data, old):
@@ -124,6 +124,10 @@ def clean(fields, data, old):
         if kind == "secret":
             if v is not None and (not isinstance(v, str) or len(v) > 1000 or re.search(r"[\x00-\x1f\x7f]", v)):
                 raise UserError("%s must be one line of text" % label)
+            out[key] = "" if v is None else v.strip() or old[key]
+        elif kind == "key":
+            if v is not None and (not isinstance(v, str) or len(v) > 60000):
+                raise UserError("%s must be text" % label)
             out[key] = "" if v is None else v.strip() or old[key]
         elif kind in ("pem", "text"):
             if not isinstance(v, str) or len(v) > (60000 if kind == "pem" else 4000):
@@ -172,7 +176,7 @@ def form(fields, values):
         if kind == "kept":
             continue
         f = {"group": g, "key": key, "kind": kind, "default": default, "label": label, "help": text, "choices": [list(c) for c in extra] if kind in ("choice", "many") else None, "range": list(extra) if kind == "number" else None, "free": extra == "free"}
-        out.append(dict(f, set=bool(values[key])) if kind == "secret" else dict(f, value=values[key]))
+        out.append(dict(f, set=bool(values[key])) if kind in ("secret", "key") else dict(f, value=values[key]))
     return out
 
 
@@ -275,7 +279,7 @@ class Service:
         return s
 
     def secrets(self):
-        return [f[1] for f in self.fields if f[2] in ("secret", "kept")]
+        return [f[1] for f in self.fields if f[2] in ("secret", "key", "kept")]
 
     def cleaned(self, data):
         out = clean(self.fields, data, self.set)

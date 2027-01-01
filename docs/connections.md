@@ -459,11 +459,34 @@ Most switches, firewalls, access points and servers can send their log to anothe
 10 minutes before it to 10 minutes after it, with a link to the whole log of that time.
 
 * Only devices in the list are accepted, unless you allow others. A device is recognized by the address from which it sends. If another log server passes messages on, they all count as messages of that server.
-* Syslog over UDP is not encrypted and does not prove who sent a message. Use it only in a network that you trust. So a message never opens an incident and never changes the state of a device. Syslog over TCP or TLS is not supported.
+* Syslog over UDP and plain TCP is not encrypted and does not prove who sent a message. Use them only in a network that you trust, or use [TLS](#encrypted-log-messages-tls). However it arrives, a message never opens an incident and never changes the state of a device.
 * The time is when a message arrived, because the clocks of devices are often wrong.
 * Passwords, communities and keys are replaced by "(hidden)" before a message is stored, if NetMedic recognizes them, as in `password=…`. This cannot find every one. Names and addresses in messages stay.
 * Messages are kept for 14 days and up to 500 MB, whatever comes first; both can be changed. They are not in the backups. Nothing is stored while less than 500 MB of the disk are free. More than 6000 messages in a minute from one sender are dropped.
 * **Delete the settings** also deletes all stored messages. To keep them, only turn the receiver off.
+
+### Encrypted log messages (TLS)
+
+NetMedic can also receive log messages over TLS, and over TCP without encryption. Both are off. UDP goes on working next to them, or can be turned off.
+
+1. Get a certificate for the name or address of NetMedic that the devices use: from the certificate authority of your company, or make one yourself. This makes one for 2 years; replace the name and the address:
+
+   ```sh
+   openssl req -x509 -newkey rsa:2048 -nodes -days 730 -keyout logs.key -out logs.pem \
+     -subj "/CN=netmedic.example.com" -addext "subjectAltName=DNS:netmedic.example.com,IP:192.0.2.10"
+   ```
+
+2. **Settings → Connections → Log messages → Encrypted, and over TCP**: turn on **Receive over TLS**, and paste the text of `logs.pem` as the certificate and that of `logs.key` as its private key. Then delete `logs.key`, or keep it in a safe place.
+3. Open TCP port 6514 in the firewall of the server.
+4. In each device, choose TLS, the address of NetMedic and port 6514, and let it trust the authority of your company, or `logs.pem` itself if you made it yourself.
+
+* TLS 1.2 or newer is needed. Some old devices only know earlier versions or ways of encrypting, and cannot connect.
+* **Who sent it**: paste the certificate of an authority at **Only accept senders with a certificate of this authority**, and a sender without one is refused. NetMedic still recognizes the device by its address, not by the name in its certificate.
+* The private key is stored encrypted and never shown again. This needs the Python package `cryptography`, which the Docker image contains. A backup has the key only if you include passwords.
+* Replace the certificate before it ends: NetMedic says so here from 30 days before. Paste the new one with its key; only the connections are made again.
+* Up to 200 connections are possible at the same time, and 10 from one address. An address that is not in the list of devices is refused at once, unless you allow others. A sender has 10 seconds to set up the encryption.
+* Messages are divided by their length (octet counting) or by the end of the line; NetMedic recognizes which. Of a message, 8192 bytes are read. The limit of 6000 messages in a minute counts for everything that one sender sends, in whatever way.
+* Why a device could not connect is in the journal of NetMedic, for example that it does not trust the certificate.
 
 ## Traffic by device
 
@@ -506,6 +529,7 @@ Tested with packets that were made after the published descriptions, not with re
 | NetMedic → devices | UDP 161 | SNMP |
 | devices → NetMedic | UDP 162, or the one that you choose | traps |
 | devices → NetMedic | UDP 5514, or the one that you choose | log messages |
+| devices → NetMedic | TCP 6514 for TLS, TCP 5514 without encryption, or the ones that you choose | log messages, only if you turn this on |
 | devices → NetMedic | UDP 2055, or the one that you choose | reports about the traffic |
 | NetMedic → Zabbix | TCP 443, or that of its address | reading, acknowledging, sending over the API |
 | NetMedic → Zabbix server or proxy | TCP 10051 | only for sending to the trapper port |
@@ -514,7 +538,7 @@ Tested with packets that were made after the published descriptions, not with re
 | your browser → GLPI, and back to NetMedic | as usual | only for *Connect to GLPI*; GLPI itself never has to reach NetMedic |
 | NetMedic → Zoho | TCP 443 to `accounts.` and `desk.` of your region | for example `accounts.zoho.com` and `desk.zoho.com` |
 
-The container uses the network of the server, so nothing has to be published. No connection needs a change of `compose.yaml`, with one exception: **a UDP port below 1024 for traps or log messages**. Either use a port such as 1162 or 5514 in NetMedic
+The container uses the network of the server, so nothing has to be published. No connection needs a change of `compose.yaml`, with one exception: **a port below 1024 for traps or log messages**. Either use a port such as 1162 or 5514 in NetMedic
 and in the devices, or allow the container to use low ports:
 
 ```yaml
@@ -523,7 +547,7 @@ and in the devices, or allow the container to use low ports:
 
 In Portainer, change this in the stack (**Editor**; a stack from Git has to be detached from it first), then update it. Without Docker, `netmedic web` needs root or `CAP_NET_BIND_SERVICE` for that.
 
-If the firewall of the server is on, open the port there as well, for example `ufw allow from 192.168.1.0/24 to any port 162 proto udp` for traps, and the same with 5514 for log messages.
+If the firewall of the server is on, open the port there as well, for example `ufw allow from 192.168.1.0/24 to any port 162 proto udp` for traps, and the same with 5514 for log messages. For those over TLS: `ufw allow from 192.168.1.0/24 to any port 6514 proto tcp`.
 
 ## What was tested, and what was not
 

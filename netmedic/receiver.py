@@ -34,7 +34,7 @@ class Receiver(Service):
         with self.lock:
             out = self.check(clean(self.fields, data, self.set))
             from .settings import write_json
-            write_json(self.path, {k: v for k, v in out.items() if v != {f[1]: f[3] for f in self.fields}[k]})
+            write_json(self.path, self.outward({k: v for k, v in out.items() if v != {f[1]: f[3] for f in self.fields}[k]}))
             self.set, self.damaged = out, False
         self.close()
         if self.on:
@@ -51,12 +51,16 @@ class Receiver(Service):
 
     # --- listening
 
-    def close(self):
+    def quiet(self):
+        """Stop listening at the UDP port."""
         sock, thread, self.sock, self.thread, self.at = self.sock, self.thread, None, None, None
         if sock:
             sock.close()
             if thread and thread is not threading.current_thread():
                 thread.join(2)
+
+    def close(self):
+        self.quiet()
 
     rest = close
 
@@ -64,7 +68,7 @@ class Receiver(Service):
         where = (self.set["listen"], self.set["port"])
         if self.sock and self.at == where and self.thread.is_alive():
             return
-        self.close()
+        self.quiet()
         family = socket.AF_INET6 if ":" in where[0] else socket.AF_INET
         sock = socket.socket(family, socket.SOCK_DGRAM)
         try:
@@ -84,17 +88,17 @@ class Receiver(Service):
         self.thread = threading.Thread(target=self._listen, args=(sock,), daemon=True)
         self.thread.start()
 
-    def why(self, e, address, port):
+    def why(self, e, address, port, kind="UDP"):
         """Why it cannot listen, in words that help."""
         if e.errno == errno.EADDRINUSE:
             try:
                 owners = kernel.socket_owners()
-                who = sorted({owners[x["inode"]].split("[")[0] for x in kernel.udp_sockets() if x["lport"] == port and x["inode"] in owners})
+                who = sorted({owners[x["inode"]].split("[")[0] for x in (kernel.udp_sockets() if kind == "UDP" else kernel.tcp_sockets()) if x["lport"] == port and x["inode"] in owners})
             except (OSError, ValueError):
                 who = []
-            return "Another program on this server already receives on UDP port %d%s. Stop that program, or choose another port here and in the devices." % (port, " (%s)" % ", ".join(who) if who else "; often it is " + self.others)
+            return "Another program on this server already receives on %s port %d%s. Stop that program, or choose another port here and in the devices." % (kind, port, " (%s)" % ", ".join(who) if who else "; often it is " + self.others)
         if e.errno in (errno.EACCES, errno.EPERM):
-            return "NetMedic may not use UDP port %d, because ports below 1024 need a special right. Use port %d here and in the devices, or allow NET_BIND_SERVICE for the container (see the guide)." % (port, self.high)
+            return "NetMedic may not use %s port %d, because ports below 1024 need a special right. Use port %d here and in the devices, or allow NET_BIND_SERVICE for the container (see the guide)." % (kind, port, self.high)
         if e.errno == errno.EADDRNOTAVAIL:
             return "This server does not have the address %s." % address
         return "The receiver cannot listen at %s, port %d: %s" % (address, port, e.strerror or e)

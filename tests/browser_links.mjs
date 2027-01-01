@@ -1,5 +1,6 @@
 // The pages of the connections in a real browser: ports, Zabbix, NetBox, GLPI, Zoho Desk and traps, against simulated ones.
 // Started by   node tests/browser.mjs --links [WORD]
+import {spawnSync} from "node:child_process";
 import repair from "./browser_repair.mjs";
 export const PAGES = ["traffic", "traffic?ip=192.168.50.10", "wazuh", "settings/connections?show=wazuh", "glpi", "glpi?kind=possible", "glpi?kind=missing", "glpi?kind=conflict", "glpi?kind=absent", "glpi?kind=unseen", "glpi?kind=synced", "glpi/history", "glpi/import", "glpi/import?do=ask", "glpi/repair", "glpi/repair?state=review", "glpi/networks", "changes/addresses?q=192", "devices/1/addresses", "glpi/pair?bothsides", "glpi/pair?onlyasset", "settings/connections?show=glpi", "devices?show=new", "", "zabbix", "zabbix?state=past", "zabbix/problem", "netbox", "netbox/difference", "netbox/inventory", "traps", "logs", "settings/connections?show=logs", "tickets", "tickets?state=all", "tickets/1", "tickets/new?kind=case&ref=5", "devices", "devices/1", ...["performance", "ports", "ports?port=busy", "connections", "incidents", "diagnostics", "monitoring", "tickets", "inventory", "maintenance?plan=1", "notes", "history"].map(x => "devices/1/" + x), "devices/ups/ports", "devices/storage/ports", "devices/7", "devices/7/ports", "incidents/4", "incidents/1", "warnings", "settings/connections", ...["zabbix", "netbox", "desk", "snmp", "traps"].map(x => "settings/connections?show=" + x), "settings/system", "settings/backup"];
 const SECRETS = /test-refresh|sign-in-secret|encrypt-secret|test-community|user-token-for-tests|client-secret-for-tests/;
@@ -131,6 +132,13 @@ export default ({open, post, must, has, sleep, sim}) => {
       await p.fill("#l-q", "failed -interface"); await p.until('$$("#main tbody tr").length === 1', "the search"); await p.fill("#l-q", ""); await p.until('$$("#main tbody tr").length === 100', "everything again");
       await p.js('const e = $("#l-level"); e.value = "4"; e.dispatchEvent(new Event("change"))'); await p.until('$$("#main tbody tr").length === 2', "only warnings and errors");
       await p.click("#main tbody a", "UPS server room"); await p.until('location.hash.startsWith("#/devices/")', "the device"); return p;
+    },
+    async "logs: a certificate for TLS is pasted, and its key is never shown again"() {
+      const made = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "90", "-keyout", "-", "-subj", "/CN=netmedic.example.com"], {encoding: "utf8"}).stdout, part = word => made.match(new RegExp(`-----BEGIN ${word}-----[^]+?-----END ${word}-----`))[0];
+      const p = await open(); await p.go("settings/connections?show=logs"); await p.until('$("#k-logs-tls")', "the settings"); has(await p.text(), "Encrypted, and over TCP", "Private key of the certificate");
+      await p.js('const e = $("#k-logs-tls"); if (!e.checked) e.click()'); await p.fill("#k-logs-listen", "127.0.0.1"); await p.fill("#k-logs-tls_port", "26514"); await p.fill("#k-logs-cert", part("CERTIFICATE")); await p.click("#main button", "Save"); await p.until('/needs the certificate of this server and its private key/.test($("#main").innerText)', "what is missing");
+      await p.fill("#k-logs-key", part("PRIVATE KEY")); await p.click("#main button", "Save"); await p.until('/Listening on .*TLS port 26514/.test($("#main").innerText)', "that it listens"); must(await p.js('return $("#k-logs-key").value') === "", "the key does not come back"); has(await p.js('return $("#k-logs-key").placeholder'), "Stored"); await p.shot("links-logs-tls");
+      await p.js('$("#k-logs-tls").click()'); await p.click("#main button", "Save"); await p.until('!/TLS port 26514/.test($("#main").innerText)', "that it is off again"); return p;
     },
     async "traffic: the largest devices, one of them, and with whom it was connected"() {
       const p = await open(); await p.go("traffic"); await p.until('$$("#main tbody tr").length > 30 && $("#main .chart path.l1")', "the devices"); has(await p.text(), "From the internet", "192.168.50.10", "Shared files", "Seen by", "estimates"); await p.shot("links-traffic");

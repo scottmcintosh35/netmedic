@@ -10,7 +10,8 @@ import shutil
 import threading
 import time
 
-from . import journal
+from . import journal, streams, termstore
+from .connections import clean
 from .core import UserError
 from .receiver import Receiver
 from .store import Database
@@ -24,9 +25,16 @@ CREATE INDEX line_time ON line (time);
 CREATE INDEX line_device ON line (device, time);
 """]
 FIELDS = [
-    ("logs", "on", "flag", False, "Receive log messages", "Messages (syslog) that switches, firewalls, access points and servers send by themselves.", None),
+    ("logs", "on", "flag", False, "Receive log messages over UDP", "Messages (syslog) that switches, firewalls, access points and servers send by themselves. This is what almost every device can do.", None),
     ("logs", "listen", "line", "0.0.0.0", "Listen at this address", "0.0.0.0 is every IPv4 address of this server, :: is IPv6 as well.", None),
     ("logs", "port", "number", 5514, "UDP port", "Usual is 514. Ports below 1024 need a right that the container does not have by default; use 5514 then and enter that port in the devices, or see the guide.", (1, 65535)),
+    ("stream", "tls", "flag", False, "Receive over TLS", "Encrypted. It works with UDP turned on or off, and needs a certificate and its private key.", None),
+    ("stream", "tls_port", "number", 6514, "Port for TLS", "TCP. Usual is 6514.", (1, 65535)),
+    ("stream", "cert", "pem", "", "Certificate of this server", "As text (PEM), with the ones in between below it if there are any. Devices check it to know that they reach NetMedic, so it has the name or address that you enter there. The guide shows how to make one.", None),
+    ("stream", "key", "key", "", "Private key of the certificate", "As text (PEM), without a password. NetMedic stores it encrypted and never shows it again.", None),
+    ("stream", "clients", "pem", "", "Only accept senders with a certificate of this authority", "Optional. Paste the certificate of the authority as text (PEM). Without it, every sender may connect over TLS, within the rules below.", None),
+    ("stream", "tcp", "flag", False, "Receive over TCP without encryption", "For devices that know TCP but not TLS. Fewer messages get lost than with UDP, but others in the network can read them.", None),
+    ("stream", "tcp_port", "number", 5514, "Port for TCP without encryption", "It may have the same number as the UDP port.", (1, 65535)),
     ("keep", "known", "flag", True, "Only from devices in the list", "Messages from other addresses are ignored.", None),
     ("keep", "least", "choice", "6", "Keep", "", [("7", "Everything, also messages for finding errors"), ("6", "Information and above"), ("5", "Notices and above"), ("4", "Warnings and above"), ("3", "Errors and above")]),
     ("keep", "skip", "numbers", [], "Devices whose messages are ignored", "", None),
@@ -88,12 +96,60 @@ class File(Database):
 
 class Logs(Receiver):
     name, title, fields, where = "logs", "Log messages", FIELDS, ()
-    groups = [("logs", "Receiver", "Enter the address of this server and the port as the syslog server in the devices. The messages are sent without encryption and without a proof of who sent them."), ("keep", "What is kept", "")]
+    groups = [("logs", "Receiver", "Enter the address of this server and the port as the syslog server in the devices. Over UDP, messages are sent without encryption and without a proof of who sent them."),
+              ("stream", "Encrypted, and over TCP", "Both are off until you turn them on. Use TLS where your devices can."), ("keep", "What is kept", "")]
     per_minute, high, others = 6000, 5514, "rsyslog or another log server"
+    needs = {"tls": ("key",)}
 
     def __init__(self, links, ports):
         self.file, self.guard, self.waiting, self.flushed, self.grown, self.full = None, threading.RLock(), [], 0.0, 0, None
+        self.gate, self.vault, self.streams = threading.Lock(), termstore.Vault(links.data), streams.Streams(self)          # gate: messages come from two threads
         super().__init__(links, ports)
+
+    # --- the settings: the private key lies encrypted on the disk
+
+    @property
+    def on(self):
+        return any(self.set.get(k) for k in ("on", "tcp", "tls")) and not self.damaged
+
+    def inward(self, stored):
+        if not isinstance(stored.get("key"), dict):
+            return stored
+        try:
+            return dict(stored, key=self.vault.open(stored["key"]["sealed"]))
+        except (UserError, KeyError, TypeError, AttributeError):          # UDP still works; TLS says what is missing
+            journal.note(self.title, "The private key of the certificate cannot be read any more. Enter it again.", "warning")
+            return dict(stored, key="")
+
+    def outward(self, values):
+        if not values.get("key"):
+            return values
+        if not termstore.Fernet:
+            raise UserError("Storing the private key needs the Python package \"cryptography\" on the server (python3-cryptography on Debian and Ubuntu). The Docker image contains it.")
+        return dict(values, key={"sealed": self.vault.seal(values["key"])})
+
+    def save(self, data):
+        with self.lock:
+            out = self.check(clean(self.fields, data, self.set))
+            if out["tls"] and not (out["cert"] and out["key"]):
+                raise UserError("TLS needs the certificate of this server and its private key")
+            if out["cert"] and out["key"]:
+                streams.context(out["cert"], out["key"], out["clients"])
+            if out["tcp"] and out["tls"] and out["tcp_port"] == out["tls_port"]:
+                raise UserError("TCP and TLS cannot use the same port")
+            super().save(data)
+
+    def for_backup(self, private, sealed=False):
+        """sealed: the private key as it lies on the disk, for a file that stays on this server."""
+        out = super().for_backup(private)
+        return self.outward(out) if sealed else out
+
+    def fitting(self, stored):
+        if isinstance(stored.get("key"), dict):
+            stored = self.inward(stored)
+            if not stored["key"]:                          # made with another key of the vault: somebody has to enter it again
+                stored = dict({k: v for k, v in stored.items() if k != "key"}, left_out=list(stored.get("left_out", [])) + ["key"])
+        return super().fitting(stored)
 
     # --- the file
 
@@ -109,8 +165,17 @@ class Logs(Receiver):
                     journal.note(self.title, self.file.note_text, "warning")
             return self.file
 
+    def tick(self, s, now):
+        if self.set["on"]:
+            super().tick(s, now)
+        else:
+            self.quiet()
+            self.error = None
+        self.streams.tick(self.set)
+
     def close(self):
         super().close()
+        self.streams.close()
         with self.guard:
             self.flush()
             if self.file:
@@ -132,7 +197,17 @@ class Logs(Receiver):
 
     # --- what arrives
 
+    def welcome(self, source, now):
+        """May this address connect at all?"""
+        with self.gate:
+            d = self._device(source, now)
+        return not (self.set["known"] and not d or d and d["id"] in self.set["skip"])
+
     def arrived(self, data, source, now, answer=None):
+        with self.gate:
+            self._take(data, source, now)
+
+    def _take(self, data, source, now):
         if self._too_many(source, now):
             return self._ignore()
         d = self._device(source, now)
@@ -198,10 +273,17 @@ class Logs(Receiver):
     # --- what the pages show
 
     def state(self):
-        out = super().state()
-        if self.on and self.full and not self.error:
-            out.update(status="problem", text="Cannot be written", error=self.full)
-        return dict(out, info=dict(self.seen, size=self.db.size() if self.used() else 0))
+        out, s = super().state(), self.streams
+        if self.on:
+            heard = (["UDP port %d" % self.set["port"]] if self.sock else []) + ["%s port %d" % x for x in sorted(s.ports.items())]
+            wrong = ([self.error] if self.error else []) + list(s.errors.values())
+            left = s.until and s.until - time.time()
+            out.update(status="problem" if wrong else "healthy" if heard else "untested", text="Listening on " + ", ".join(heard) if heard else "Cannot listen" if wrong else "Starting", error=" ".join(wrong) or None)
+            if self.full and not wrong:
+                out.update(status="problem", text="Cannot be written", error=self.full)
+            elif left is not None and left < streams.SOON and not wrong:
+                out.update(status="problem" if left <= 0 else "attention", error="The certificate for TLS %s. Devices that check it refuse the connection then." % ("has expired" if left <= 0 else "expires in %d days" % (left // 86400)))
+        return dict(out, info=dict(self.seen, connections=len(s.peers), size=self.db.size() if self.used() else 0))
 
     def _names(self):
         """{number: (name, when it was entered)}"""

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* **Settings → Connections → Log messages**: log messages can also be received encrypted over TLS, and over TCP without encryption. Both are off until an administrator turns them on, and UDP works as before. TLS needs a certificate that you paste; senders can be required to show one as well.
+
 ## 1.21.0
 
 * **Monitoring → Traffic** shows which devices use how much of the network, over time and by kind, such as web, shared files or email. Firewalls, routers and switches report it by themselves with NetFlow 5 or 9, IPFIX or sFlow 5. It is off until an administrator turns it on, and it needs one more open port (UDP 2055).

@@ -166,8 +166,8 @@ class Backups:
                 files, term = self.collect(history, private), self.app.terminal.store
                 if term and kind == "safety" or term and password and private and "terminal" in files:
                     files["terminal"] = {"terminal.json": term.for_backup(True, bool(password))}          # a safety backup also says that there was nothing
-                if kind == "safety" and "connections" in files:          # it is not encrypted: the tokens of clusters and the key of Meraki stay sealed in it, as they are on the disk
-                    for x in self.app.links.virtual.all() + [self.app.links.services["meraki"], self.app.links.services["wazuh"]]:
+                if kind == "safety" and "connections" in files:          # it is not encrypted: the tokens of clusters, the key of Meraki and that of the log receiver stay sealed in it, as they are on the disk
+                    for x in self.app.links.virtual.all() + [self.app.links.services["meraki"], self.app.links.services["wazuh"], self.app.links.logs]:
                         if x.name in files["connections"]["connections.json"]["services"]:
                             files["connections"]["connections.json"]["services"][x.name] = x.for_backup(True, True)
                 store = self.app.monitor.store
