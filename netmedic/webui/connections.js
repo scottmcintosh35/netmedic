@@ -15,6 +15,7 @@ const PARTS = {
   snmp: ["SNMP", "local", "Read the ports and the health of switches, routers, UPSs and servers."],
   traps: ["SNMP traps", "bell", "Receive messages that devices send by themselves."],
   logs: ["Log messages", "report", "Receive the logs (syslog) of switches, firewalls and servers, and search all of them in one place."],
+  traffic: ["Traffic by device", "chart", "Receive reports about the traffic (NetFlow, IPFIX, sFlow) and see which devices use the most."],
 };
 const EXTRA = {};
 /** Another module adds something to the page of one connection. more() gives {before, below: (d, reload) => elements, after: (d, read, act) => {group: element}}. */
@@ -22,7 +23,7 @@ export const extend = (name, more) => { EXTRA[name] = more; };
 export const stepList = steps => h("ul", {class: "plainlist", role: "status"}, steps.map(x => h("li", {class: "row nowrap start"}, statusIcon(x.ok === true ? "healthy" : x.ok === false ? "problem" : "untested", 20), h("span", null, x.text))));
 export const stateBadge = x => h("span", {class: "badge " + (x.status === "untested" ? "" : x.status)}, statusIcon(x.status, 16), x.text);
 /** When it last worked, and what is wrong if it does not. */
-export const stateLine = (x, now) => h("div", {class: "stack tight"}, h("div", {class: "row"}, stateBadge(x), x.worked ? h("span", {class: "dim", title: when(x.worked)}, `${["traps", "logs"].includes(x.id) ? "Last message" : "Last successful"}: ${ago(x.worked, now)}`) : x.on && x.status !== "healthy" ? h("span", {class: "dim"}, "It has not worked yet") : null), x.error && h("p", {class: "error"}, x.error));
+export const stateLine = (x, now) => h("div", {class: "stack tight"}, h("div", {class: "row"}, stateBadge(x), x.worked ? h("span", {class: "dim", title: when(x.worked)}, `${["traps", "logs", "traffic"].includes(x.id) ? "Last message" : "Last successful"}: ${ago(x.worked, now)}`) : x.on && x.status !== "healthy" ? h("span", {class: "dim"}, "It has not worked yet") : null), x.error && h("p", {class: "error"}, x.error));
 
 /** Which location a network of another system belongs to. */
 function places(f, id, read) {

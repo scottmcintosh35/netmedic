@@ -442,7 +442,7 @@ class Connections:
         self.monitor, self.data, self.log, self._db, self.lock, self.pool, self.cleaned = monitor, data, log, None, threading.RLock(), None, 0.0
         self.services, self.parts = {}, []                 # parts: what else has a tick(settings, now)
         self.virtual = None                                # the clusters and backup servers, see virtual.py
-        self.ports = self.traps = self.logs = self.trail = None        # trail: writes down what has changed, see trail.py; set by web.py
+        self.ports = self.traps = self.logs = self.traffic = self.trail = None        # trail: writes down what has changed, see trail.py; set by web.py
         self.notes = None                                  # tells if somebody has written a note about a device; set by web.py
         self._awaited = (0.0, frozenset())
 
@@ -566,7 +566,7 @@ class Connections:
         """Put the settings of a backup in the place of those of now. Devices that do not exist any more are left out."""
         ours = {x.name for x in self.virtual.all()} if self.virtual else set()
         for x in self.all():
-            if x.name in ("meraki", "wazuh", "logs") and x.name not in content["services"]:
+            if x.name in ("meraki", "wazuh", "logs", "traffic") and x.name not in content["services"]:
                 continue                                   # a backup from before 1.13.0 does not know it: it stays as it is
             if x.name not in ours and (x.name in content["services"] or os.path.exists(x.path)):
                 x.restore(content["services"].get(x.name))
@@ -727,6 +727,7 @@ def installed(monitor, data, log=None):
     from .meraki import Meraki
     from .netbox import NetBox
     from .ports import Ports
+    from .traffic import Traffic
     from .traps import Traps
     from .virtual import Virtuals
     from .wazuh import Wazuh
@@ -736,7 +737,8 @@ def installed(monitor, data, log=None):
     links.ports = Ports(links)
     links.traps = Traps(links, links.ports)
     links.logs = Logs(links, links.ports)
-    links.parts += [links.ports, links.traps, links.logs]
+    links.traffic = Traffic(links, links.ports)
+    links.parts += [links.ports, links.traps, links.logs, links.traffic]
     Virtuals(links)
     monitor.awaited = links.awaited
     return links

@@ -91,6 +91,24 @@ def old_logs(links, now, devices_):
     x.flush()
 
 
+def old_traffic(links, now):
+    """Three days of traffic, as a firewall and a switch would report it. The devices, the addresses and the amounts are invented."""
+    x, rnd = links.traffic, random.Random(3)
+    x.save({"on": True, "listen": "127.0.0.1", "port": free_port(), "known": False})
+    people = ["192.168.50.%d" % n for n in range(20, 60)]
+    for slot in range(3 * 288, 0, -1):
+        t = now - slot * 300
+        busy = .15 + max(0, 1 - abs((t % 86400) / 3600 - 17) / 7)
+        found = [("203.0.113.80", ip, 6, 443, 51000, int(rnd.expovariate(1) * 4e6 * busy) + 1, 9) for ip in rnd.sample(people, 9)] + [(ip, "198.51.100.25", 6, 51000, 993, int(rnd.expovariate(1) * 3e5 * busy) + 1, 9) for ip in rnd.sample(people, 3)]
+        found += [("192.168.50.2", ip, 6, 445, 50000, int(rnd.expovariate(1) * 9e6 * busy) + 1, 9) for ip in rnd.sample(people, 3)] + [("192.168.50.21", "192.0.2.53", 17, 50000, 53, 900, 9), ("203.0.113.9", "192.168.50.10", 6, 443, 50000, int(8e6 * busy), 9)]
+        x.vias["192.0.2.1"] = ("NetFlow 9", 0, t)
+        x.count(found, "192.0.2.1", t)
+        x.flush() if slot % 50 == 0 else None
+    x.vias["192.0.2.2"] = ("sFlow 5", 1, now - 60)
+    x.count([("192.168.50.2", "192.168.50.20", 6, 445, 50000, 5 * 10 ** 7, 9)], "192.0.2.2", now - 60)
+    x.flush()
+
+
 def zabbix(links, now):
     """Hosts of which some are in the list of devices, with problems now and before."""
     z = sim_services.Zabbix()
@@ -212,6 +230,7 @@ def main():
     links = connections.installed(monitor, FOLDER)
     switch, ups, _ = snmp_devices(links, now)
     old_traps(links, now, {d["name"]: d["id"] for d in monitor.store.all("SELECT id, name FROM device")})
+    old_traffic(links, now)
     old_logs(links, now, {d["name"]: d["id"] for d in monitor.store.all("SELECT id, name FROM device")})
     z = zabbix(links, now)
     netbox(links, now)

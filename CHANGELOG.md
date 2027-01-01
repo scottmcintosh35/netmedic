@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.21.0
+
+* **Monitoring → Traffic** shows which devices use how much of the network, over time and by kind, such as web, shared files or email. Firewalls, routers and switches report it by themselves with NetFlow 5 or 9, IPFIX or sFlow 5. It is off until an administrator turns it on, and it needs one more open port (UDP 2055).
+* The page of a device says with which addresses it was connected, and over which service. Only administrators see that, unless they allow it to others with a role of its own, and looking at it is written into the access log. It can be turned off.
+* NetMedic never sees the content of a connection. The amounts are kept for 31 days and the connections for 7. They are in a file with a limit of its own, and not in the backups.
+
 ## 1.20.0
 
 * **Cisco Meraki → Configuration**: NetMedic can keep copies of the configuration of firewalls, switches and wireless networks, and shows what was changed, line by line. It is off until an administrator turns it on, reads once a day, and never changes anything.

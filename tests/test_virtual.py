@@ -530,7 +530,7 @@ class Background(Virtual):
         bad.ends[0].spoil = (200, {}, b"<html>not Proxmox</html>")
         self.links.tick(settings.current(), time.time())
         end = time.time() + 20
-        while time.time() < end and not (x.state()["error"] and y.state()["worked"]):
+        while time.time() < end and not (x.state()["error"] and y.state()["worked"] and not x.busy and not y.busy):    # the round is written down after "worked"
             time.sleep(0.05)
         self.links.pool.stop()
         self.assertTrue(x.state()["error"])

@@ -14,6 +14,7 @@ For the administrator who connects NetMedic with other systems. The rest is in t
 * [What each manufacturer offers](#what-each-manufacturer-offers)
 * [SNMP traps](#snmp-traps)
 * [Log messages](#log-messages)
+* [Traffic by device](#traffic-by-device)
 * [Firewall and container](#firewall-and-container)
 * [What was tested, and what was not](#what-was-tested-and-what-was-not)
 * [When something does not work](#when-something-does-not-work)
@@ -48,7 +49,7 @@ NetBox stays the place for the network, GLPI the place for the assets and who us
 
 | Permission | Built-in role | For |
 |---|---|---|
-| Set up connections: Zabbix, NetBox, GLPI, Zoho Desk, SNMP | Administrator | settings, tokens, reading a device with SNMP, traps, log messages |
+| Set up connections: Zabbix, NetBox, GLPI, Zoho Desk, SNMP | Administrator | settings, tokens, reading a device with SNMP, traps, log messages, traffic |
 | Approve changes in NetBox and import from it | Administrator | deciding about differences |
 | Take over information about devices from GLPI | Administrator | confirming matches, taking values over, undoing it |
 | See who uses a device, as GLPI says | Technician | the assigned user, and the description of an asset |
@@ -464,6 +465,40 @@ Most switches, firewalls, access points and servers can send their log to anothe
 * Messages are kept for 14 days and up to 500 MB, whatever comes first; both can be changed. They are not in the backups. Nothing is stored while less than 500 MB of the disk are free. More than 6000 messages in a minute from one sender are dropped.
 * **Delete the settings** also deletes all stored messages. To keep them, only turn the receiver off.
 
+## Traffic by device
+
+New in 1.21.0. Firewalls, routers and many switches can report who sends how much to whom. NetMedic receives these reports and shows which devices fill the connection. The receiver is optional and off.
+
+1. **Settings → Connections → Traffic by device**: turn it on. The port is UDP 2055 for all kinds of reports.
+2. Open that port in the firewall of the server. See [Firewall and container](#firewall-and-container).
+3. In your firewall, router or switch, enter the address of NetMedic and the port as the collector for NetFlow 5 or 9, IPFIX or sFlow 5. In Cisco Meraki, a network with a security appliance has this at **Network-wide → General → Reporting**, as *NetFlow traffic reporting*. NetMedic changes nothing in your devices.
+
+The first numbers appear after a few minutes. NetFlow 9 and IPFIX describe their records only every few minutes, and until then NetMedic cannot read them.
+
+**Monitoring → Traffic** shows what came from the internet and went to it, the devices by their traffic, and what it is for. Choose a device to see it over time and with whom it was connected. Choose an address on the internet to see which of your devices were connected with it. The page of a device has a link to its traffic.
+
+**What is kept, and who sees it**
+
+| | Kept for | Who |
+|---|---|---|
+| how much each device received and sent, by the hour and by kind | 31 days | technicians and administrators |
+| with which addresses it was connected, how much and over which port, by the hour | 7 days | administrators, or an [own role](administrator-guide.md#own-roles) with *See with which addresses each device was connected* |
+
+* **No content.** The reports have addresses, ports and amounts. NetMedic does not see pages, messages or files.
+* **Connections say much about people.** Find out which rules your organization has for that, and tell people if these rules ask for it. **Also keep who was connected with whom** turns this part off, and what was kept of it is deleted at once. Whoever looks at the connections of an address is written into the access log, once an hour for each address.
+* **Names.** A device has the name that belongs to its address now. Where a DHCP server gives out addresses, it may have been another device before. *Look up the names* asks your name server for the addresses on the internet, and only when you press it. The name often belongs to a hosting company and not to the website.
+* **What it is for** is concluded from the port alone. Port 443 counts as web, also if a backup or a video call goes over it.
+* **Between two of your own devices**, the amount counts for both: one has sent it, the other has received it. So the sum of all devices is larger than what went over the network.
+* **Two senders.** The firewall and a switch may both report the same packet. NetMedic never adds up what different senders say: for each device, the largest number counts. With **Seen by** you choose one of them. A device whose traffic goes partly over one sender and partly over another shows too little.
+* **Samples.** sFlow, and NetFlow on some devices, count only one of many packets. NetMedic multiplies and says that the numbers are estimates.
+* **Inside your network**, only traffic is counted that passes a device that reports it. Two computers at the same switch often do not appear.
+* Private addresses count as yours. Enter other networks that belong to you in the settings. What goes between two addresses that are not yours is left out.
+* The reports are not encrypted and do not prove who sent them. Use this only in a network that you trust. So traffic never opens an incident. Only devices in the list are accepted, unless you allow others.
+* The file has up to 1000 MB; the oldest connections are deleted first. It is not in the backups. Nothing is stored while less than 500 MB of the disk are free. For an address with very many partners in one hour, such as during a scan, the 200 largest are kept one by one and the rest as one sum.
+* **Delete the settings** also deletes everything that was counted. To keep it, only turn the receiver off.
+
+Tested with packets that were made after the published descriptions, not with real devices.
+
 ## Firewall and container
 
 | Way | Port | For |
@@ -471,6 +506,7 @@ Most switches, firewalls, access points and servers can send their log to anothe
 | NetMedic → devices | UDP 161 | SNMP |
 | devices → NetMedic | UDP 162, or the one that you choose | traps |
 | devices → NetMedic | UDP 5514, or the one that you choose | log messages |
+| devices → NetMedic | UDP 2055, or the one that you choose | reports about the traffic |
 | NetMedic → Zabbix | TCP 443, or that of its address | reading, acknowledging, sending over the API |
 | NetMedic → Zabbix server or proxy | TCP 10051 | only for sending to the trapper port |
 | NetMedic → NetBox | TCP 443, or that of its address | |
