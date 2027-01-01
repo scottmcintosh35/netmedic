@@ -411,7 +411,7 @@ def view(monitor, s, now, may_scan):
     return {"now": now, "watching": monitor.on, "devices": rows, "categories": CATEGORIES, "columns": COLUMNS, "scan": scan_state(monitor, s, may_scan)}
 
 
-SORTS = ("name", "user", "ip", "mac", "maker", "model", "serial", "asset", "location", "department", "category", "verified", "last", "status")
+SORTS = ("name", "user", "ip", "mac", "maker", "model", "serial", "asset", "location", "department", "category", "verified", "last", "status", "warranty")
 
 
 def sort_key(d, by, kinds):
@@ -430,7 +430,7 @@ def sort_key(d, by, kinds):
         return {"yes": 0, "review": 1}.get(d.get("verified"), 2)
     if by == "status":
         return [k for k, _ in STATUS].index(d["status"])
-    v = kinds.get(d["category"], "") if by == "category" else (d["mac"] or other.get("mac")) if by == "mac" else facts.get(by) if by in ("user", "maker", "model", "serial", "asset") else d[by]
+    v = kinds.get(d["category"], "") if by == "category" else (d["mac"] or other.get("mac")) if by == "mac" else facts.get(by) if by in ("user", "maker", "model", "serial", "asset") else d.get("warranty") if by == "warranty" else d[by]
     return [int(x) if x.isdigit() else x for x in re.split(r"([0-9]+)", v.lower())] if v else ""          # PC-9 before PC-10; the parts take turns, so a number is only compared with a number
 
 

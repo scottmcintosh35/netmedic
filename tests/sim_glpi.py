@@ -19,7 +19,7 @@ from sim_services import Site
 APP, TOKEN = "app-token-for-tests-0123456789abcdef", "user-token-for-tests-0123456789abcdef"
 CLIENT, SECRET = "client-0123456789abcdef", "client-secret-for-tests-0123456789"
 NAMES = {"computer": "Computer", "networkequipment": "NetworkEquipment", "printer": "Printer", "phone": "Phone", "peripheral": "Peripheral", "monitor": "Monitor"}
-LISTS = {"users_id": "User", "groups_id": "Group", "manufacturers_id": "Manufacturer", "states_id": "State", "locations_id": "Location", "entities_id": "Entity", "operatingsystems_id": "OperatingSystem", "operatingsystemversions_id": "OperatingSystemVersion", "deviceprocessors_id": "DeviceProcessor"}
+LISTS = {"users_id": "User", "groups_id": "Group", "manufacturers_id": "Manufacturer", "states_id": "State", "locations_id": "Location", "entities_id": "Entity", "suppliers_id": "Supplier", "operatingsystems_id": "OperatingSystem", "operatingsystemversions_id": "OperatingSystemVersion", "deviceprocessors_id": "DeviceProcessor"}
 
 
 class Glpi(Site):
@@ -86,6 +86,11 @@ class Glpi(Site):
     def plug(i, n=0):
         """The number of a network port: of asset i, its card n."""
         return i * 1000 + n
+
+    def bought(self, kind, i, buy=None, warranty=None, months=0, supplier="", value="1234.5600"):
+        """What GLPI calls financial information. The value is there to see that NetMedic leaves it alone."""
+        n = self.number()
+        self.tables.setdefault("Infocom", {})[n] = {"id": n, "itemtype": kind, "items_id": i, "buy_date": buy, "warranty_date": warranty, "warranty_duration": months, "suppliers_id": self.named("Supplier", supplier), "value": value, "order_number": "ORDER-77"}
 
     def vlan(self, port, tag, name, tagged=False):
         v = self.named("Vlan", name, tag=tag)
@@ -175,7 +180,7 @@ class Glpi(Site):
             return (200, out, {}) if "User" not in self.forbidden else no(403, "ERROR_RIGHT_MISSING", "You don't have permission to perform this action.")
         if method != "GET":
             return no(400, "ERROR_BAD_ARRAY", "this simulated GLPI is not written to")
-        kind = next((t for t in list(NAMES.values()) + ["Location", "Entity", "Group", "Item_OperatingSystem", "Item_DeviceProcessor", "Item_DeviceMemory", "Item_Disk", "NetworkPort_Vlan", "Vlan"] if t.lower() == path.lower()), None)
+        kind = next((t for t in list(NAMES.values()) + ["Location", "Entity", "Group", "Item_OperatingSystem", "Item_DeviceProcessor", "Item_DeviceMemory", "Item_Disk", "NetworkPort_Vlan", "Vlan", "Infocom"] if t.lower() == path.lower()), None)
         if not kind:
             return no(400, "ERROR_ITEMTYPE_NOT_FOUND_NOR_COMMONDBTM", "itemtype not found")
         if kind in self.forbidden:
@@ -262,6 +267,11 @@ class Glpi(Site):
             if kind in self.forbidden:
                 return no(403, "ERROR_RIGHT_MISSING", "You don't have permission to perform this action.")
             if m.group(2):
+                if m.group(3) == "Infocom":                    # one object, not a list; 404 if nothing was entered
+                    x = next((x for x in self.tables.get("Infocom", {}).values() if (x["itemtype"], x["items_id"]) == (kind, int(m.group(2)))), None)
+                    if "Infocom" in self.forbidden:
+                        return no(403, "ERROR_RIGHT_MISSING", "You don't have permission to perform this action.")
+                    return no(404, "ERROR_ITEM_NOT_FOUND", "Item not found") if not x else (200, {"id": x["id"], "itemtype": kind, "items_id": x["items_id"], "date_buy": x["buy_date"], "date_warranty": x["warranty_date"], "warranty_duration": x["warranty_duration"], "supplier": self._of("Supplier", x["suppliers_id"]), "value": x["value"], "order_number": x["order_number"]}, {})
                 got = self._part(kind, int(m.group(2)), m.group(3), api)
                 return no(404, "ERROR_ITEM_NOT_FOUND", "Item not found") if got is None else self._some(got, query)
             return self._some([self._shown(kind, x, api) for x in self.tables.get(kind, {}).values()], query)

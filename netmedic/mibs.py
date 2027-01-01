@@ -1,7 +1,7 @@
 """What can be read from a device with SNMP: its identity, its ports, its health. Only reading; nothing here knows how to write.
 
-Standard objects (MIB-II, IF-MIB, EtherLike, BRIDGE, Q-BRIDGE, LLDP, POWER-ETHERNET, ENTITY, HOST-RESOURCES, UPS-MIB) are used
-wherever a device has them. What only the manufacturer describes is read by a profile. No device has everything: what it does
+Standard objects (MIB-II, IF-MIB, EtherLike, BRIDGE, Q-BRIDGE, LLDP, POWER-ETHERNET, ENTITY, HOST-RESOURCES, UPS-MIB,
+Printer-MIB) are used wherever a device has them. What only the manufacturer describes is read by a profile. No device has everything: what it does
 not report is listed as missing and never guessed.
 """
 import re
@@ -17,6 +17,7 @@ WRAP = 2 ** 32
 # What a page can show, and what to call it when a device does not report it
 PARTS = [("ports", "Ports"), ("counters", "Traffic counters"), ("duplex", "Duplex"), ("vlans", "VLANs"), ("poe", "Power over Ethernet"), ("neighbours", "Neighbours (LLDP or CDP)"), ("addresses", "Hardware addresses behind each port"), ("cpu", "Processor"), ("memory", "Memory"),
          ("temperature", "Temperature"), ("fan", "Fans"), ("power", "Power supplies"), ("battery", "Battery (UPS)")]
+PRINTER, NO_PRINTERS = "1.3.6.1.2.1.43.", ("cisco", "meraki", "ubiquiti", "apc", "eaton", "synology")          # those are not asked for toner
 PORT_TYPES = {6, 26, 62, 69, 117}                      # Ethernet in all its kinds
 NOT_PORTS = re.compile(r"(?i)^(vlan|vl\d|loopback|lo\d*$|null|nu\d|stack|cpu|bluetooth|unrouted|port-?channel|po\d|bond|lag|trk|ae\d|br-|br\d|bridge|virbr|veth|docker|tun|tap|sit|wg|ovs|cali|flannel|irb|mgmt_vlan|app|ap\d)")
 
@@ -302,6 +303,43 @@ def health(s, who):
         out += [x for x in _sensors(s) if x["group"] not in have]
     if "battery" not in have:
         out += _ups(s)
+    if who["vendor"] not in NO_PRINTERS:
+        out += _printer(s)
+    return out
+
+
+def level(now, most, unit):
+    """(percent or None, status, words) as the Printer-MIB counts: -3 is "some is left", -2 is "unknown". The box for used toner tells how much room it has left, so less is worse there as well."""
+    if not isinstance(now, int) or now in (-1, -2) or now < -3:
+        return None, "untested", "Unknown"
+    if now == -3:
+        return None, "healthy", "Some is left"
+    if unit == 19 and not (isinstance(most, int) and most > 0):
+        most = 100                                         # it counts in percent
+    if not isinstance(most, int) or most <= 0:
+        return (0, "healthy", "") if now == 0 else (None, "healthy", "Some is left")
+    return min(100, round(100.0 * now / most)), "healthy", ""
+
+
+def _printer(s):
+    """Printer-MIB, RFC 3805: toner, ink and drums, and the paper in the trays."""
+    a, b = PRINTER + "11.1.1.", PRINTER + "8.2.1."
+    t, out = s.columns(*[a + c for c in ("4", "6", "7", "8", "9")]), []
+    order = lambda i: [int(n) for n in i.split(".")]          # noqa: E731
+    for i, v in sorted(t[a + "9"].items(), key=lambda x: order(x[0]))[:24]:
+        name = str(text(t[a + "6"].get(i)) or "Supply %s" % i.split(".")[-1]).strip("\x00 ")
+        share, status, words = level(v, t[a + "8"].get(i), t[a + "7"].get(i))
+        if t[a + "4"].get(i) == 4:
+            name, words = name + " (room left)", words.replace("Some is left", "Has room left")
+        out.append(item("supply", "supply:" + i, name, share, "%" if share is not None else "", status, words))
+    if not out:
+        return out
+    t = s.columns(*[b + c for c in ("2", "8", "9", "10", "13", "18")])
+    for i, v in sorted(t[b + "10"].items(), key=lambda x: order(x[0]))[:12]:
+        if t[b + "2"].get(i) == 5:                         # the tray for single sheets is empty nearly always
+            continue
+        share, status, words = level(v, t[b + "9"].get(i), None)
+        out.append(item("paper", "paper:" + i, str(text(t[b + "13"].get(i)) or text(t[b + "18"].get(i)) or "Tray %s" % i.split(".")[-1]).strip("\x00 "), share, "%" if share is not None else "", "attention" if share == 0 else status, "Empty" if share == 0 else words))
     return out
 
 

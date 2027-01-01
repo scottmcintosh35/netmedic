@@ -183,6 +183,8 @@ GLPI 11 and 12 have this API too, and it tells the most about the network.
 | New API 2.3 and newer | | the one from which a GLPI agent has reported; with **Also read the IP addresses in the inventories of the GLPI agents**, those of every network card of that computer. The user needs the right to read agents |
 | New API without `graphql`, or 2.0 and 2.1 | of the network cards of computers | none |
 
+**Warranty.** NetMedic also reads the dates of purchase and warranty and the supplier (in GLPI: the tab **Management** of an asset). For this, the profile of its user needs the right to *read* "Financial and administrative information". Without it, only these dates are missing. Prices, budgets and order numbers are not stored. With the new API, the dates are read again once a week.
+
 No version of the new API up to 12.0 has the IP address of a network port. We looked through all addresses and data types of GLPI 11.0.4, 12.0.1 and 12.0.3. An inventory of an agent also names users and programs, so it is read only if you want it; NetMedic keeps nothing of it but the network cards.
 
 **Version 2 or 3?** GLPI 12 offers both. They tell the same about assets and their network, so NetMedic takes 2, which GLPI 11 has as well, and 3 where there is no 2. **Version of the new API** chooses another one.
@@ -391,6 +393,7 @@ What a device does not report is listed as *What this device does not report*. N
 **What is watched**
 
 * A recognized uplink, and every port that you mark as important, is watched like a service. If it loses its link, that is an outage with an incident, a message, and if you want a ticket. When the whole switch is gone, that is one incident, not one for each port.
+* Printers that know the Printer-MIB show toner, ink, drums and the paper in the trays. A warning comes at 10%, or the limit that you choose; paper is never reported. Some printers only say that "some is left".
 * Warnings: a port that is used too much, transmission errors, discarded packets, a link that keeps changing, a slower speed than before, half duplex, a hot device, a fan or power supply that fails, a UPS on battery, a full disk.
   They are in **Monitoring → Early warnings**, and can be sent as messages.
 * Ports that nobody uses are left alone. An access port that loses its link is no fault, because computers are turned off; mark it as important if it matters.

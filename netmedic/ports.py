@@ -37,6 +37,7 @@ FIELDS = [
     ("warn", "cpu", "number", 90, "Warn when the processor of a device is busier than (%)", "On average over 5 readings.", (10, 100)),
     ("warn", "memory", "number", 95, "Warn when the memory is fuller than (%)", "", (10, 100)),
     ("warn", "hot", "number", 80, "Warn when a device is hotter than (°C)", "Only for sensors without a limit of their own.", (20, 150)),
+    ("warn", "supply", "number", 10, "Warn when the toner or ink of a printer is below (%)", "0: only when it is empty. Paper is shown, but never reported.", (0, 50)),
     ("warn", "send", "flag", True, "Send these warnings by email or webhook as well", "If one of them is set up. Outages of important ports follow the settings for alerts.", None),
 ]
 PERIODS = {"1h": ("1 hour", 3600, 0), "24h": ("24 hours", 86400, 900), "7d": ("7 days", 7 * 86400, 1800), "30d": ("30 days", 30 * 86400, 7200), "90d": ("90 days", 90 * 86400, 21600)}
@@ -654,7 +655,11 @@ class Ports(Service):
                     warn(h["group"], "attention", "%s: the %s is %s" % (name, "processor" if h["group"] == "cpu" else "memory", "very busy" if h["group"] == "cpu" else "almost full"), "%.0f%% on average over the last %d readings. The device may answer slowly or lose data." % (sum(v) / len(v), len(v)), basis="trend")
             elif h["group"] == "temperature" and h["status"] == "healthy" and isinstance(h["value"], (int, float)) and h["value"] >= self.set["hot"]:
                 h["status"], h["text"] = "attention", "Hot"
-            if h["group"] in ("cpu", "memory") or h["status"] not in ("attention", "problem"):
+            elif h["group"] == "supply" and isinstance(h["value"], (int, float)) and h["value"] <= self.set["supply"]:
+                empty, room = h["value"] == 0, h["name"].endswith("(room left)")
+                h["status"], h["text"] = "attention", ("Full" if room else "Empty") if empty else "Nearly full" if room else "Nearly empty"
+                warn(h["key"], "attention", "%s: %s is %s" % (name, h["name"].replace(" (room left)", ""), h["text"].lower()), "%sHave a new one ready%s." % ("" if empty else "%d%% is left. " % h["value"], ", and change it" if empty else ""), level=int(empty))
+            if h["group"] in ("cpu", "memory", "supply", "paper") or h["status"] not in ("attention", "problem"):
                 continue
             if h["key"] == "output":
                 left, charge = rows.get("runtime", {}).get("value"), rows.get("charge", {}).get("value")

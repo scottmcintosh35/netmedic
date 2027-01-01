@@ -28,6 +28,7 @@ def snmp_devices(links, now):
     """A switch, a UPS and a storage server, with a past."""
     store, p, rnd = links.monitor.store, links.ports, random.Random(3)
     switch, ups, nas = sim.Switch(ports=24), sim.Ups(), sim.Storage()
+    printer = sim.Printer()
     switch.rows[7]["in_errors"], switch.rows[9]["alias"], switch.rows[12]["admin"], switch.rows[12]["oper"], switch.rows[25]["rate_in"], switch.rows[25]["rate_out"] = 0, "Warehouse", 2, 2, 90 * 10 ** 6, 41 * 10 ** 6
     macs = {d["name"]: (d["mac"] or "").replace(":", "") for d in store.all("SELECT name, mac FROM device")}
     switch.neighbour(7, "Access point 1st floor", "eth0", b"\x10\x00", "Wi-Fi 6")
@@ -40,7 +41,7 @@ def snmp_devices(links, now):
     p.save({"on": True, "every": 30, "timeout": 1, "tries": 2})
     name = {d["name"]: d["id"] for d in store.all("SELECT id, name FROM device")}
     name["Backup storage"] = devices.save(store, {"name": "Backup storage", "category": "storage", "address": "192.0.2.22", "location": "Server room", "department": "IT"})
-    for n, x in (("Server room switch", switch), ("UPS server room", ups), ("Backup storage", nas)):
+    for n, x in (("Server room switch", switch), ("UPS server room", ups), ("Backup storage", nas), ("Label printer", printer)):
         p.configure(name[n], {"profile": access, "address": "127.0.0.1", "port": x.agent.port})
         p.read(name[n], True)
     db, sw = links.db, name["Server room switch"]
@@ -178,6 +179,10 @@ def glpi(links, now):
     g.asset("Printer", "PRN-WAREHOUSE", group="Shipping", maker="Example Print", model="LabelPro 400", serial="EXP400D", location="Warehouse", nics=[("Management", "", ["192.0.2.31"])])
     g.asset("Phone", "TEL-101", user=kim, group="Administration", maker="Example Voice", model="V45", serial="EXV45F", location="Main office > Reception", nics=[("LAN", "00:00:5e:00:53:07", ["192.0.2.71"])])
     g.asset("NetworkEquipment", "SW-WAREHOUSE", group="IT", maker="Example Networks", model="ES-8", serial="EXS8G", type="Switch", location="Warehouse")
+    day = lambda n: time.strftime("%Y-%m-%d", time.localtime(now + n * D))          # noqa: E731
+    for (kind, name), got in {("Computer", "PC-FRONT-1 (Dana Reed)"): (day(-1070), day(-1070), 36, "Example Supplies"), ("Computer", "PC-FRONT-2 (Sam Fox)"): (day(-1500), day(-1500), 36, "Example Supplies"), ("Phone", "TEL-101"): (day(-2400), None, -1, ""),
+                              ("Printer", "PRN-WAREHOUSE"): (day(-2300), day(-2300), 24, "Example Print")}.items():
+        g.bought(kind, next(i for i, x in g.tables[kind].items() if x["name"] == name), *got)
     x = links.services["glpi"]
     x.save({"on": True, "url": "http://localhost:%d" % g.port, "user_token": sim_glpi.TOKEN, "net_on": True})          # another name than that of NetMedic, so that for a browser it is another website
     x.run()

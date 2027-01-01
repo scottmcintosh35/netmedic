@@ -262,6 +262,31 @@ def temperatures(r, f, o):
     return {"shape": "list", "rows": rows[:40], "total": len(rows), "empty": "", "asof": min(a["worked"] or 0 for _, a, _ in found) or None, "note": "Whether a temperature is too high is what the device itself says.", "link": "#/devices"}
 
 
+@widget("supplies", "Printer supplies", "Devices and ports", "Toner, ink and drums of the printers, the emptiest first.", need="devices", size=(4, 4), filters=DEVICES, icon="printer")
+def supplies(r, f, o):
+    found, rows = agents(r, f), []
+    for d, a, st in found or ():
+        for h in st.get("health", []):
+            if h["group"] == "supply" and (h["value"] is not None or h["status"] in ("attention", "problem")):
+                rows.append({"status": "untested" if a["error"] else h["status"], "title": d["name"], "text": h["name"], "value": {"v": h["value"], "unit": h["unit"]}, "note": h["text"], "link": "#/devices/%d/ports" % d["id"]})
+    if not rows:
+        return no_snmp(r) if found is None else off("No printer that is read with SNMP tells how much toner is left.", "#/devices", "Devices")
+    rows.sort(key=lambda x: (x["value"]["v"] if x["value"]["v"] is not None else -1, x["title"].lower()))
+    return {"shape": "list", "rows": rows[:40], "total": len(rows), "empty": "", "asof": min(a["worked"] or 0 for _, a, _ in found) or None, "note": "What the printers themselves say.", "link": "#/devices"}
+
+
+@widget("networks", "Free addresses", "Devices and ports", "How full the networks are, the fullest first.", need="devices", size=(4, 4), icon="local")
+def networks(r, f, o):
+    from . import addressplan, settings
+    rows = []
+    for n in addressplan.view(r.app, settings.current(), r.now, False)["networks"]:
+        c = n["count"]
+        rows.append({"name": n["name"] or n["subnet"], "value": max(c["share"] or 0, c["pool_share"] or 0), "status": n["status"] if n["status"] != "healthy" else None, "text": "%d free%s" % (c["free"], ", %d of %d given out automatically" % (c["pool_used"], c["pool"]) if c["pool"] else ""), "link": "#/addresses?net=" + n["subnet"]})
+    if not rows:
+        return off("No network is known yet.", "#/addresses", "Addresses")
+    return {"shape": "bars", "unit": "%", "max": 100, "rows": sorted(rows, key=lambda x: -x["value"])[:40], "note": "Taken, as far as NetMedic knows the devices.", "empty": "", "link": "#/addresses"}
+
+
 @widget("traps", "Recent SNMP traps", "Connected systems", "Messages that devices have sent by themselves.", need="technical details", size=(6, 4), filters=("device", "severity", "range"), icon="bell")
 def recent_traps(r, f, o):
     x = next((p for p in r.links.parts if p.name == "traps"), None)

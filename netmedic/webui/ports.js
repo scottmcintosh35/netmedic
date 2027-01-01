@@ -87,7 +87,7 @@ export async function portsPage(main, id, query) {
 }
 
 // --- the health of a device --------------------------------------------------------------------------------------------------
-const GROUP = {cpu: "Processor", memory: "Memory", temperature: "Temperature", fan: "Fans", power: "Power", battery: "Battery", disk: "Storage space", storage: "Disks", system: "System"};
+const GROUP = {cpu: "Processor", memory: "Memory", temperature: "Temperature", fan: "Fans", power: "Power", battery: "Battery", disk: "Storage space", storage: "Disks", system: "System", supply: "Toner and ink", paper: "Paper"};
 const valueText = x => x.value === null || x.value === undefined ? x.text || {healthy: "Works", untested: "Unknown"}[x.status] || "" : x.unit === "min" ? duration(x.value * 60) : `${x.value} ${x.unit}`.replace(" %", "%");
 const meter = (x, name) => { const bar = h("i"); bar.style.width = Math.max(0, Math.min(100, x.value)) + "%"; return h("div", {class: "meter " + x.status, role: "img", "aria-label": `${name}: ${x.value}%`}, bar); };
 export function health(d) {
@@ -95,7 +95,7 @@ export function health(d) {
   const by = {};
   for (const x of d.health) (by[x.group] ||= []).push(x);
   const worst = l => ["problem", "attention", "healthy"].find(k => l.some(x => x.status === k)) || "untested";
-  const line = x => h("li", {class: "healthline"}, statusIcon(x.status, 18), h("span", {class: "grow"}, x.name), h("span", {class: "num"}, h("b", null, valueText(x)), x.value !== null && x.text && h("span", {class: "dim"}, ` ${x.text}`)), x.unit === "%" && ["cpu", "memory", "disk", "battery", "power"].includes(x.group) && x.value !== null ? meter(x, x.name) : null);
+  const line = x => h("li", {class: "healthline"}, statusIcon(x.status, 18), h("span", {class: "grow"}, x.name), h("span", {class: "num"}, h("b", null, valueText(x)), x.value !== null && x.text && h("span", {class: "dim"}, ` ${x.text}`)), x.unit === "%" && ["cpu", "memory", "disk", "battery", "power", "supply", "paper"].includes(x.group) && x.value !== null ? meter(x, x.name) : null);
   const card = ([g, l]) => {
     const many = l.length > 6 && worst(l) === "healthy", hot = g === "temperature" ? `, highest ${Math.max(...l.map(x => x.value ?? -99))} °C` : "";
     return h("section", {class: "panel healthcard", "data-health": g}, h("h3", {class: "row"}, statusIcon(worst(l), 20), GROUP[g] || upper(g)), many ? h("details", null, h("summary", null, `All ${l.length} work${hot}`), h("ul", {class: "plainlist"}, l.map(line))) : h("ul", {class: "plainlist"}, l.map(line)));

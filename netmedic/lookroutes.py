@@ -4,7 +4,7 @@ import json
 import re
 import time
 
-from . import addresslog, boards, branding, finder, known, linkroutes, makers, merakiroutes, netinfo, profile, reporting, settings, statuspage, topology, tracing, virtroutes, wallboards, widgets
+from . import addresslog, addressplan, boards, branding, finder, known, linkroutes, makers, merakiroutes, netinfo, profile, reporting, settings, statuspage, topology, tracing, virtroutes, wallboards, widgets
 from .core import UserError
 from .dashstore import only
 from .permissions import allowed
@@ -200,6 +200,23 @@ def _addresses(c, rest):
     return dict(addresslog.search(c.store(), c.get("q"), c.number("page", 0, 0, 100000)), now=c.now)
 
 
+def _plan(c, rest):
+    """How full the networks are. Only whoever may change the settings writes something down about them."""
+    c.need("devices")
+    store, s, may = c.store(), settings.current(), allowed(c.who, "settings")
+    if c.method == "POST" and not rest:
+        c.need("settings")
+        addressplan.save(store, c.body(), c.who["name"], c.now)
+    elif c.method == "DELETE" and not rest:
+        c.need("settings")
+        addressplan.remove(store, c.get("net"))
+    elif c.method != "GET" or rest:
+        return MISSING
+    elif c.get("net"):
+        return addressplan.one(c.app, s, c.get("net"), c.number("block", 0, 0, 255), c.now, may)
+    return addressplan.view(c.app, s, c.now, may)
+
+
 def _reports(c, rest):
     """The kinds of reports and what can be chosen for them, or one report: for the page, or as a file."""
     m = re.match(r"^/([a-z][a-z-]{2,19})$", rest)
@@ -261,7 +278,7 @@ def status(handler, app, who):
     return handler._json(dict(d, brand=branding.public(app.look.db), signed=bool(who), settings={k: settings.current()[k] for k in ("timezone", "time_format", "theme")}))
 
 
-ROUTES = {"reports": _reports, "addresses": _addresses, "known": _known, "page": _page, "map": _map, "device": _device, "brand": _brand, "search": _search, "boards": _boards, "widgets": _widgets, "walls": _walls}
+ROUTES = {"reports": _reports, "addresses": _addresses, "plan": _plan, "known": _known, "page": _page, "map": _map, "device": _device, "brand": _brand, "search": _search, "boards": _boards, "widgets": _widgets, "walls": _walls}
 ROUTES.update(virtroutes.ROUTES)
 ROUTES.update(merakiroutes.ROUTES)
 ROUTES["trace"] = tracing.route

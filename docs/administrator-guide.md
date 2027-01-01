@@ -440,6 +440,21 @@ Devices can also come from Zabbix and NetBox, GLPI can fill in who uses them and
 | Scan them by itself | `device_scan` | Never, only when somebody starts it | Choices: `0`, `1`, `6`, `24`. |
 | Tell when a scan finds an unknown device | `device_unknown` | on | In the notification center. |
 
+### Free addresses
+
+**Devices → Addresses** lists the networks that NetMedic scans, those with fixed addresses from GLPI, and those that an administrator adds (private IPv4 networks from /16 to /30). Open one to see every address, and the next free ones.
+
+| State | Meaning |
+|---|---|
+| In use | A device was seen there within 30 days |
+| Taken, but not seen lately | It is in the list of devices or in GLPI, but nobody has seen it for 30 days |
+| Was in use until lately | A device had it within the last 30 days and has another one now |
+| Several devices | More than one device was seen there |
+| Given out automatically, Kept | What an administrator has written down with **Set up** |
+| Free | Nobody knows a device there |
+
+"Free" is no promise: a device can hide from scans. Send a ping and look at the DHCP server before you use an address. NetMedic does not read a DHCP server, and it changes nothing there. With a limit under **Set up**, an early warning comes when that much is taken.
+
 ## Connections
 
 NetMedic can work together with **Zabbix** (problems, hosts, measurements), **NetBox** (inventory), **GLPI** (assets), **Zoho Desk** (tickets), and with switches, UPSs and servers over **SNMP** (ports, health, traps). All of it is optional and off, and each reads only until
@@ -538,6 +553,7 @@ in the meantime makes no message. You can let outages through.
 | Location health report | How is one location? | everybody |
 | Device health report | How is one device, or all important ones? | technicians |
 | Network inventory report | What do we have, where, and what is missing in the list? | technicians |
+| Warranty and age report | Which warranties end soon or are over, and how old are the devices? Needs GLPI | technicians |
 | Certificate expiration report | Which certificates have to be renewed, and when? | everybody |
 | SNMP interface report | Which ports are busy, faulty or unstable? | technicians, with SNMP |
 | Outage report | How often did something fail, how fast was it noticed and solved, what is unreliable, and how long was which location or department down? | technicians |

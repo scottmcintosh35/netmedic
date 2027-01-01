@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.17.0
+
+* **Devices → Addresses** shows how full each network is, which addresses are free, and who has the others. Write down which ones a DHCP server gives out or which are kept, and get a warning before a network is full. Nothing is changed on a router or DHCP server.
+* Warranty: the dates of purchase and warranty and the supplier come from GLPI, if the user of NetMedic may read them. They are on the page of the device, in the column **Warranty until**, and in the new **Warranty and age report**. Prices are not taken over.
+* Printers that are read with SNMP show their toner, ink, drums and paper. A warning tells when toner or ink runs low.
+* New widgets: **Free addresses** and **Printer supplies**.
+
 ## 1.16.0
 
 * Devices: **Save this view** keeps the search, the filters, the order and the columns under a name, and one click shows them again. The views stay in the browser.

@@ -1,9 +1,10 @@
 // What all systems together know about one device: the inventory of NetBox, the problems of Zabbix, its ports, its incidents, tickets and tests. And the same for an incident.
-import {ago, api, button, can, confirmButton, duration, errorLine, h, linkButton, poll, redraw, say, solve, statusIcon, table, when} from "/api.js";
+import {ago, api, button, can, confirmButton, dayText, duration, errorLine, h, linkButton, poll, redraw, say, solve, statusIcon, table, when} from "/api.js";
 import {stateLine} from "/connections.js";
 import {icon} from "/icons.js";
 import {problemTable} from "/zabbix.js";
 
+const DAY = {year: "numeric", month: "long", day: "numeric"};
 const outside = (href, text) => h("a", {class: "button", href, target: "_blank", rel: "noopener noreferrer"}, icon("arrow", 18), h("span", null, text));
 const value = v => v ? h("span", {class: /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$|^\d+(\.\d+){3}$/i.test(v) ? "pre addr" : "pre"}, v) : h("span", {class: "dim"}, "nothing");
 const facts = rows => h("dl", {class: "kv"}, rows.map(([k, v]) => [h("dt", null, k), h("dd", null, v)]));
@@ -35,7 +36,7 @@ export function aboutDevice(id, parts) {
   function asset(d, now) {
     const a = d.asset, from = r => r.source === "Entered by hand" ? r.source : [r.source, r.synced && ago(r.synced, now)].filter(Boolean).join(", ");
     return panel("asset", "GLPI Asset Information", trouble(d), d.rows.length ? table(["", "Value", "Source"], d.rows.map(r => [h("b", null, r.label), h("span", null, value(r.ours), r.theirs && r.ours !== r.theirs && !["ignored", "same", "only"].includes(r.state) ? h("span", {class: "dim small"}, h("br"), "GLPI: " + r.theirs) : null), h("span", {class: "dim", title: r.synced ? when(r.synced) : null}, from(r))]), {label: "Asset information"}) : null,
-      a ? [h("p", {class: "dim small"}, `${a.name} in GLPI (${d.joined ? d.joined.how : ""}).`, a.inventoried ? ` Last inventory: ${a.inventoried}.` : " GLPI does not say when it was last inventoried."), d.conflicts.length ? h("p", {class: "row nowrap start"}, statusIcon("attention", 18), h("span", null, `GLPI says something else about: ${d.conflicts.join(", ")}.`)) : null, h("div", {class: "row"}, a.link && outside(a.link, "Open in GLPI"), linkButton("Compare both sides", "compare", `#/glpi/pair?device=${id}&ref=${encodeURIComponent(a.ref)}`), d.may && apart("glpi"))]
+      a ? [h("p", {class: "dim small"}, `${a.name} in GLPI (${d.joined ? d.joined.how : ""}).`, a.inventoried ? ` Last inventory: ${a.inventoried}.` : " GLPI does not say when it was last inventoried."), a.bought || a.warranty ? facts([["Bought", a.bought && dayText(a.bought, DAY)], ["Warranty until", a.warranty && (a.warranty === "forever" ? "No end" : dayText(a.warranty, DAY))], ["Supplier", a.supplier]].filter(r => r[1])) : null, d.conflicts.length ? h("p", {class: "row nowrap start"}, statusIcon("attention", 18), h("span", null, `GLPI says something else about: ${d.conflicts.join(", ")}.`)) : null, h("div", {class: "row"}, a.link && outside(a.link, "Open in GLPI"), linkButton("Compare both sides", "compare", `#/glpi/pair?device=${id}&ref=${encodeURIComponent(a.ref)}`), d.may && apart("glpi"))]
         : [d.open.length ? [h("p", null, "This may be the asset:"), h("ul", {class: "plainlist"}, d.open.map(x => h("li", null, h("a", {href: `#/glpi/pair?device=${id}&ref=${encodeURIComponent(x.ref)}`}, x.name), h("span", {class: "dim"}, " " + x.text))))] : null, d.may ? choice("glpi", d) : h("p", {class: "dim"}, "No entry in GLPI clearly belongs to this device.")]);
   }
   function ports(d) {
