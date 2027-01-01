@@ -285,10 +285,15 @@ class Traffic(Receiver):
                 if r["name"] and r["name"] != r["mac"]:
                     clients[r["ip"]] = r["name"]
 
+        points = {addressplan.number(a) for r in app.monitor.store.all("SELECT address, ip FROM device WHERE category = 'access_point'") for a in (r["address"], r["ip"])}
+        if meraki and meraki.on:
+            points |= {addressplan.number(r["data"].get("ip")) for r in meraki.parts("dev") if r["data"].get("type") == "wireless"}
+
         def name(ip):
             n = addressplan.number(ip)
             who = sorted(there.who.get(n, {}).values(), key=lambda w: (not w["fresh"], w["id"] is None)) if n is not None else []
             return (who[0]["name"], who[0]["id"]) if who else (clients[ip], None) if ip in clients else (there.own.get(n, ""), None)
+        name.points = points - {None}                      # access points: a wireless network can hide all its devices behind one
         return name
 
     def _largest(self, table, keys, start, where="", values=()):
@@ -309,14 +314,17 @@ class Traffic(Receiver):
         name = self.names(app, now)
         for r in self.db.all("SELECT * FROM via ORDER BY last DESC"):
             out["vias"].append({"ip": r["ip"], "name": name(r["ip"])[0] or r["ip"], "kind": r["kind"], "sampled": bool(r["sampled"]), "last": r["last"]})
-        return dict(out, ready=bool(out["vias"])), name
+        begun = self.db.one("SELECT min(start) AS t FROM total WHERE ? = '' OR via = ?", via, via)["t"]
+        first = self.db.one("SELECT min(first) AS t FROM via WHERE ? = '' OR ip = ?", via, via)["t"]
+        since = start if begun is None else first if first and begun <= first < begun + SLOT else begun    # the sender says it more exactly, as long as it is the same five minutes
+        return dict(out, ready=bool(out["vias"]), since=max(start, since)), name
 
-    def _curve(self, rows, start, now, step, keys):
-        """[[time, bits per second of each key]] with zeros where nothing was seen."""
-        found = {}
+    def _curve(self, rows, start, now, step, keys, via):
+        """[[time, bits per second of each key]]: 0 where others had traffic, None where no report came at all, so that nothing is known."""
+        found = {int((r["start"] - start) // step): {} for r in self.db.all("SELECT DISTINCT start FROM total WHERE start >= ? AND (? = '' OR via = ?)", start, via, via)}
         for r in rows:
             found.setdefault(int((r["start"] - start) // step), {})[r["k"]] = r["v"]
-        return [[start + n * step, *(round(found.get(n, {}).get(k, 0) * 8 / step) for k in keys)] for n in range(int((now - start) // step) + (now - start < step))]          # the step that is not over yet would look like a fall
+        return [[start + n * step, *(round(found[n].get(k, 0) * 8 / step) if n in found else None for k in keys)] for n in range(int((now - start) // step) + (now - start < step))]          # the step that is not over yet would look like a fall
 
     def overview(self, app, now, hours=24, via="", q="", may=False):
         """Which devices use the most, and how it was over time."""
@@ -333,14 +341,14 @@ class Traffic(Receiver):
             down, up = sum(v[0] for v in ks.values()), sum(v[1] for v in ks.values())
             if q and q.lower() not in (n + " " + ip).lower():
                 continue
-            rows.append({"ip": ip, "name": n or ip, "device": device, "down": down, "up": up, "kind": WORDS[max(ks, key=lambda k: sum(ks[k]))]})
+            rows.append({"ip": ip, "name": n or ip, "device": device, "point": addressplan.number(ip) in name.points, "down": down, "up": up, "kind": WORDS[max(ks, key=lambda k: sum(ks[k]))]})
             for k, v in ks.items():
                 kinds[k] = kinds.get(k, 0) + sum(v)
         rows.sort(key=lambda r: (-r["down"] - r["up"], r["ip"]))
         step = SLOT if hours <= 24 else HOUR if hours <= 168 else 6 * HOUR
         flow = self.db.all("SELECT at AS start, way AS k, max(v) AS v FROM (SELECT (start - ?) / ? * ? + ? AS at, via, way, sum(bytes) AS v FROM total WHERE start >= ? %s GROUP BY at, via, way) GROUP BY at, way" % where, out["start"], step, step, out["start"], out["start"], *values)
         sums = {r["k"]: r["v"] for r in self.db.all("SELECT way AS k, max(v) AS v FROM (SELECT via, way, sum(bytes) AS v FROM total WHERE start >= ? %s GROUP BY via, way) GROUP BY way" % where, out["start"], *values)}
-        return dict(out, devices=rows[:ROWS], total=len(rows), kinds=sorted(([WORDS[k], v] for k, v in kinds.items()), key=lambda x: -x[1]), curve=self._curve(flow, out["start"], now, step, ("in", "out", "local")), step=step, sums=[sums.get(k, 0) for k in ("in", "out", "local")])
+        return dict(out, devices=rows[:ROWS], total=len(rows), kinds=sorted(([WORDS[k], v] for k, v in kinds.items()), key=lambda x: -x[1]), curve=self._curve(flow, out["start"], now, step, ("in", "out", "local"), via), step=step, sums=[sums.get(k, 0) for k in ("in", "out", "local")])
 
     def one(self, app, now, ip, hours=24, via="", may=False):
         """One address: how much over time, for what, and with whom, if that may be seen."""
@@ -353,12 +361,12 @@ class Traffic(Receiver):
         if not out["ready"]:
             return out
         n, out["device"] = name(ip)
-        out["name"] = n or ip
+        out.update(name=n or ip, point=addressplan.number(ip) in name.points)
         where, values = "AND ip = ?" + (" AND via = ?" if via else ""), (ip,) + ((via,) if via else ())
         ks = self._largest("use", "kind", out["start"], where, values)
         step = HOUR if hours <= 168 else 6 * HOUR
         flow = self.db.all("SELECT at AS start, max(down) AS down, max(up) AS up FROM (SELECT (start - ?) / ? * ? + ? AS at, via, sum(down) AS down, sum(up) AS up FROM use WHERE start >= ? %s GROUP BY at, via) GROUP BY at" % where, out["start"], step, step, out["start"], out["start"], *values)
-        curve = self._curve([{"start": r["start"], "k": k, "v": r[k]} for r in flow for k in ("down", "up")], out["start"], now, step, ("down", "up"))
+        curve = self._curve([{"start": r["start"], "k": k, "v": r[k]} for r in flow for k in ("down", "up")], out["start"], now, step, ("down", "up"), via)
         out.update(kinds=sorted(([WORDS[k], *v] for (k,), v in ks.items()), key=lambda x: -x[1] - x[2]), down=sum(v[0] for v in ks.values()), up=sum(v[1] for v in ks.values()), curve=curve, step=step)
         return dict(out, peers=self.peers(name, out["start"], ip, via)) if may and self.set["talk"] else out
 

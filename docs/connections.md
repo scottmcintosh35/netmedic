@@ -489,6 +489,8 @@ The first numbers appear after a few minutes. NetFlow 9 and IPFIX describe their
 * **Names.** A device has the name that belongs to its address now. Where a DHCP server gives out addresses, it may have been another device before. *Look up the names* asks your name server for the addresses on the internet, and only when you press it. The name often belongs to a hosting company and not to the website.
 * **What it is for** is concluded from the port alone. Port 443 counts as web, also if a backup or a video call goes over it.
 * **Between two of your own devices**, the amount counts for both: one has sent it, the other has received it. So the sum of all devices is larger than what went over the network.
+* **Access points** can stand for many phones and laptops. Some wireless networks, often those for guests, hide their devices behind the address of the access point; Cisco Meraki calls it NAT mode. The firewall then sees only the access point. Which device it was is in Cisco Meraki at **Network-wide → Clients**.
+* **Gaps in the graph** are times without any report: before the receiver was turned on, or while NetMedic or the sender was off.
 * **Two senders.** The firewall and a switch may both report the same packet. NetMedic never adds up what different senders say: for each device, the largest number counts. With **Seen by** you choose one of them. A device whose traffic goes partly over one sender and partly over another shows too little.
 * **Samples.** sFlow, and NetFlow on some devices, count only one of many packets. NetMedic multiplies and says that the numbers are estimates.
 * **Inside your network**, only traffic is counted that passes a device that reports it. Two computers at the same switch often do not appear.

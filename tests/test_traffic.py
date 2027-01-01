@@ -143,14 +143,35 @@ class Counting(unittest.TestCase):
         self.assertEqual(dict(d["kinds"]), {"Web": 10000, "Shared files": 10000})
         top = d["devices"][0]
         self.assertEqual((top["name"], top["ip"], top["kind"], bool(top["device"])), ("Reception PC", PC, "Web", True))
-        self.assertEqual(sum(p[1] for p in d["curve"]), 0, "the five minutes that are not over yet are not drawn")
+        self.assertEqual(sum(p[1] or 0 for p in d["curve"]), 0, "the five minutes that are not over yet are not drawn")
         self.now += 300
-        self.assertEqual(sum(p[1] for p in self.ask()["curve"]) * 300 / 8, 9000)
+        self.assertEqual(sum(p[1] or 0 for p in self.ask()["curve"]) * 300 / 8, 9000)
         self.now -= 300
         self.assertEqual(len(self.ask(q="reception")["devices"]), 1)
         self.send(WEB, ago=3 * 3600)
         self.assertEqual(self.rows()[PC], (18000, 1000))
         self.assertEqual(self.rows(hours=1)[PC], (9000, 1000))
+
+    def test_nothing_known_is_not_zero(self):
+        self.send(WEB, ago=7200)
+        self.send((OUT, TV, 6, 443, 50000, 70, 1), ago=600)
+        d, one = self.ask(hours=6), self.ask("/one", ip=PC, hours=6)
+        known = {p[0]: p[1:] for p in d["curve"] if p[1] is not None}
+        self.assertEqual(sorted(known), [self.now - 7200, self.now - 600], "only these five minutes had a report")
+        self.assertEqual(known[self.now - 7200], [240, 0, 0])
+        self.assertEqual(d["since"], self.now - 7200)
+        hours = {p[0]: p[1:] for p in one["curve"]}
+        self.assertEqual(hours[self.now - 1800 - 7200], [20, 0])
+        self.assertEqual(hours[self.now - 1800 - 3600], [None, None])
+        self.assertIsNone(one["curve"][0][1])
+        self.assertTrue(all(p[1] is None for p in self.ask(hours=6, via="192.0.2.2")["curve"]), "the other sender has reported nothing")
+        self.assertEqual(self.ask(hours=1)["since"], self.ask(hours=1)["start"])
+
+    def test_access_points_are_marked(self):
+        devices.save(self.store, {"name": "Access point 1", "category": "access_point", "address": TV})
+        self.send(WEB, (OUT, TV, 6, 443, 50000, 70, 1))
+        self.assertEqual({r["ip"]: r["point"] for r in self.ask()["devices"]}, {PC: False, TV: True})
+        self.assertEqual([self.ask("/one", ip=i)["point"] for i in (PC, TV, OUT)], [False, True, False])
 
     def test_two_senders_are_not_added_up(self):
         self.send(WEB)
