@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.16.0
+
+* Devices: **Save this view** keeps the search, the filters, the order and the columns under a name, and one click shows them again. The views stay in the browser.
+* Devices: the tiles above the list open the devices that they count.
+* Wazuh: the columns can be resized and fitted to their content.
+* Wazuh: the same problem on several computers gives one notice with the number of computers, not one for each.
+
 ## 1.15.2
 
 * The columns of the lists of devices, outages and changes, and of the lists for virtualization and Cisco Meraki can be resized: drag the line at the right of a heading, double-click it to fit the content, or use the arrow keys. **Fit to content** does it for all columns, **Reset the widths** goes back.

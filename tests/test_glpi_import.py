@@ -789,6 +789,9 @@ class ImportPages(Accounts):
         self.assertEqual([x["name"] for x in self.ask("GET", "/api/devices?page=0&sort=name&order=down")["devices"]][0], "TEL-101")
         self.assertEqual(self.ask("GET", "/api/devices?page=0&status=awaiting&verified=yes&q=192.0.2.110")["fit"], 1)
         self.ask("GET", "/api/devices?page=0&sort=nonsense", status=400)
+        for status, count in (("online", "online"), ("offline", "offline"), ("unseen", "unseen"), ("", "known")):          # the tile and the list that it opens
+            x = self.ask("GET", "/api/devices?page=0&status=" + status)
+            self.assertEqual(x["fit"], x["counts"][count], status)
         self.assertEqual(self.ask("GET", "/api/glpi/history")["batches"][0]["rows"][0]["label"], "Import")
         self.assertEqual(self.ask("POST", "/api/glpi/undo", {"batch": r["batch"]})["values"], 6)
         self.assertEqual(self.ask("GET", "/api/devices?page=0")["pool"], 0)

@@ -27,7 +27,7 @@ FIELDS = [
     ("scope", "quiet", "choice", 6, "Mark quiet after", "Only after a successful refresh. Quiet does not confirm recovery.", [(1, "1 hour"), (6, "6 hours"), (12, "12 hours"), (24, "24 hours")]),
     ("scope", "agents", "flag", False, "Read agent status", "Requires wazuh-monitoring-*.", None),
     ("scope", "vulns", "flag", False, "Read current vulnerabilities", "Requires wazuh-states-vulnerabilities-*.", None),
-    ("scope", "notify", "flag", False, "Notify technicians of new or escalating high and critical problems", "One local notice per problem on opening or escalation. No automatic ticket creation.", None),
+    ("scope", "notify", "flag", False, "Notify technicians of new or escalating high and critical problems", "One local notice per problem on opening or escalation, also when several computers have it. No automatic ticket creation.", None),
 ]
 SOURCES = {"alerts": "wazuh-alerts-*", "agents": "wazuh-monitoring-*", "vulns": "wazuh-states-vulnerabilities-*"}
 COLUMNS = {
@@ -143,6 +143,14 @@ def merged(parts, fields):
             row["level"], row["first"], row["last"] = max(row["level"], level), min(row["first"], first), max(row["last"], last)
             row["events"].extend(e for e in events if e not in row["events"])
     return rows
+
+
+def same(row):
+    """What the same problem has in common on all computers; across() in wazuhrows.js shows it as one row."""
+    product = row["category"] == "Vulnerability" and (row.get("package") or (re.match(r"CVE-\d{4}-\d+ affects (.+)$", row["title"], re.I) or [None, None])[1])
+    what = ["product", product] if product else ["guest", row["title"], row["provider"]] if row.get("rollup") else \
+        ["row"] + [row.get(k) for k in ("rule", "provider", "title", "events", "app", "code", "account", "source", "detail")]
+    return hashlib.sha256(json.dumps(what).encode()).hexdigest()
 
 
 def grouped(docs):
@@ -415,10 +423,19 @@ class Wazuh(connections.Service):
         db.write(*steps)
         store = self.links.monitor.store
         if store:
+            groups, having = {}, {}
             for key, row in tell:
-                notices.add(store, now, "warning", "problem", "Wazuh · level %d" % row["level"],
-                            "Agent %s · rule %s. Review the problem in Wazuh." % (row["agent"], row["rule"]),
-                            link="#/wazuh", tag="wazuh:" + key, technical=True)
+                groups.setdefault(same(row), []).append((key, row))
+            for row in rows.values() if groups else ():
+                if row["last"] > now - s["quiet"] * 3600:
+                    having.setdefault(same(row), set()).add(row["agent"])
+            for what, found in groups.items():          # one for each problem, however many computers have it
+                top = max((row for _, row in found), key=lambda row: row["level"])
+                new, n = len({row["agent"] for _, row in found}), len(having[what])
+                who = "Agent %s" % top["agent"] if n == 1 else "%d computers have the same problem, %s" % (n, "all of them new or worse" if new == n else "%d of them new or worse" % new)
+                notices.add(store, now, "warning", "problem", "Wazuh · level %d" % top["level"],
+                            "%s · rule %s. Review the problem in Wazuh." % (who, top["rule"]),
+                            link="#/wazuh", tag="wazuh:" + what, technical=True)
 
     def change(self, keys, action, who, now, until="day"):
         """keys: one problem, or several that are shown as one row. until: how long they are muted, see MUTES."""

@@ -80,17 +80,17 @@ function sizes(name) {
 /** All texts in a cell, each for itself: compact rows show only the first line. */
 const words = e => [...e.childNodes].flatMap(n => n.nodeType === 3 ? [n.textContent.trim()] : words(n)).filter(Boolean);
 
-/** Widths and compact rows for one list: the buttons for them, and what they do to its table. */
-export function fitting(name, again) {
+/** Widths and compact rows for one list: the buttons for them, and what they do to its table. dense: whether its rows can be compact. */
+export function fitting(name, again, dense = true) {
   const widths = sizes(name), key = "compact-" + name, small = (text, onclick) => h("button", {type: "button", class: "small", onclick}, text);
   const compact = h("input", {type: "checkbox", class: "compactrows", checked: stored(key) === "1", onchange: () => { store(key, compact.checked ? "1" : ""); again(); }});
   return {
-    tools: [small("Fit to content", () => widths.fit()), small("Reset the widths", () => { widths.reset(); again(); }), h("label", {class: "plaincheck"}, compact, "Compact rows")],
+    tools: [small("Fit to content", () => widths.fit()), small("Reset the widths", () => { widths.reset(); again(); }), dense && h("label", {class: "plaincheck"}, compact, "Compact rows")],
     note: h("p", {class: "dim small"}, "Drag the line at the right of a heading to change the width of a column. Double-click it to fit the content. Your choice stays in this browser."),
-    look: () => compact.checked ? "tight" : "",
+    look: () => dense && compact.checked ? "tight" : "",
     /** box: what table() gives; keys: which column is which. */
     sized(box, keys) {
-      if (compact.checked) for (const td of box.querySelectorAll("tbody td")) td.title = words(td).join(" ");
+      if (dense && compact.checked) for (const td of box.querySelectorAll("tbody td")) td.title = words(td).join(" ");
       return widths.apply(box, keys);
     },
     busy: widths.busy,

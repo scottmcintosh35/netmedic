@@ -437,12 +437,12 @@ def sort_key(d, by, kinds):
 def narrow(out, get, most=100):
     """One page of the list, narrowed by what somebody looks for. The numbers above it are about all devices. get: gives the values of the address."""
     rows, kinds, show_ = out["devices"], dict(CATEGORIES), get("show")
-    if show_ not in ("", "new", "ignored") or get("status") not in ["", "important"] + [k for k, _ in STATUS] or get("category") not in [""] + list(kinds) or get("sort") not in ("",) + SORTS or get("verified") not in ("", "yes", "no", "review"):
+    if show_ not in ("", "new", "ignored") or get("status") not in ["", "important", "unseen"] + [k for k, _ in STATUS] or get("category") not in [""] + list(kinds) or get("sort") not in ("",) + SORTS or get("verified") not in ("", "yes", "no", "review"):
         raise UserError("bad request")
     by = {k: [d for d in rows if d["state"] == k] for k in ("known", "new", "ignored")}
     pool, words = by[show_ or "known"], get("q").lower().split()[:10]
     text = lambda d: " ".join(str(x) for x in [d[k] or "" for k in ("name", "text", "address", "ip", "mac", "vendor", "location", "department", "notes")] + [kinds.get(d["category"], "")] + list((d.get("facts") or {}).values()) + list((d.get("glpi") or {}).values())[1:]).lower()          # noqa: E731
-    fit = [d for d in pool if (not get("category") or d["category"] == get("category")) and (not get("status") or (d["important"] if get("status") == "important" else d["status"] == get("status"))) and
+    fit = [d for d in pool if (not get("category") or d["category"] == get("category")) and (not get("status") or (d["important"] if get("status") == "important" else d["status"] in UNSEEN if get("status") == "unseen" else d["status"] == get("status"))) and
            (not get("verified") or d.get("verified", "no") == get("verified")) and (not get("location") or d["location"] == get("location")) and (not get("department") or d["department"] == get("department"))]
     fit = [d for d in fit for t in [text(d)] if all(w in t for w in words)] if words else fit
     if get("sort"):                                        # what is not known comes last in both directions
