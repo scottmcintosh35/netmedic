@@ -4,7 +4,7 @@ import json
 import re
 import time
 
-from . import addresslog, addressplan, boards, branding, finder, known, linkroutes, makers, merakiroutes, netinfo, profile, reporting, settings, statuspage, topology, tracing, virtroutes, wallboards, widgets
+from . import addresslog, addressplan, boards, branding, finder, known, linkroutes, makers, merakiroutes, netinfo, profile, reporting, settings, statuspage, topology, tracing, virtroutes, voip, wallboards, widgets
 from .core import UserError
 from .dashstore import only
 from .permissions import allowed
@@ -217,6 +217,40 @@ def _plan(c, rest):
     return addressplan.view(c.app, s, c.now, may)
 
 
+def _phones(c, rest):
+    """The telephones, their extensions and the voice networks. Who uses a phone is only told to those who may see the names of people."""
+    c.need("technical details")
+    store, people = c.store(), allowed(c.who, "people")
+    if c.method == "GET" and not rest:
+        some = voip.phones(c.app, c.now, people)
+        found = voip.find(some, c.get("q")) if c.get("q") else some
+        return {"now": c.now, "phones": found, "total": len(some), "extensions": voip.directory(some), "flaws": voip.FLAWS, "unknown": voip.UNKNOWN, "may": {"devices": allowed(c.who, "devices"), "settings": allowed(c.who, "settings")}}
+    if c.method == "GET" and rest == "/settings":
+        c.need("settings")
+    elif c.method == "POST" and rest == "/extension":
+        c.need("devices")
+        body = c.body()
+        if set(body) != {"device", "extension"} or isinstance(body["device"], bool) or not isinstance(body["device"], int):
+            raise UserError("bad request")
+        voip.assign(store, body["device"], body["extension"], c.who["name"], c.now)
+        return {"ok": True}
+    elif c.method == "POST" and rest == "/rules":
+        c.need("settings")
+        voip.save_rules(store, c.body(), c.who["name"], c.now)
+        c.app.links.audit("phones", "The rules for telephone extensions were changed", c.who["name"])
+    elif c.method == "POST" and rest == "/net":
+        c.need("settings")
+        n = voip.save_net(store, c.body(), c.get("net"), c.who["name"], c.now)
+        c.app.links.audit("phones", "The voice network %s was saved" % n["name"], c.who["name"], n["subnet"])
+    elif c.method == "DELETE" and rest == "/net":
+        c.need("settings")
+        voip.remove_net(store, c.get("net"), c.who["name"], c.now)
+        c.app.links.audit("phones", "A voice network was removed", c.who["name"], c.get("net"))
+    else:
+        return MISSING
+    return {"rules": voip.rules(store), "nets": voip.nets(store), "fields": voip.FIELDS, "every": voip.EVERY, "empty": voip.NET}
+
+
 def _reports(c, rest):
     """The kinds of reports and what can be chosen for them, or one report: for the page, or as a file."""
     m = re.match(r"^/([a-z][a-z-]{2,19})$", rest)
@@ -278,7 +312,7 @@ def status(handler, app, who):
     return handler._json(dict(d, brand=branding.public(app.look.db), signed=bool(who), settings={k: settings.current()[k] for k in ("timezone", "time_format", "theme")}))
 
 
-ROUTES = {"reports": _reports, "addresses": _addresses, "plan": _plan, "known": _known, "page": _page, "map": _map, "device": _device, "brand": _brand, "search": _search, "boards": _boards, "widgets": _widgets, "walls": _walls}
+ROUTES = {"reports": _reports, "addresses": _addresses, "plan": _plan, "phones": _phones, "known": _known, "page": _page, "map": _map, "device": _device, "brand": _brand, "search": _search, "boards": _boards, "widgets": _widgets, "walls": _walls}
 ROUTES.update(virtroutes.ROUTES)
 ROUTES.update(merakiroutes.ROUTES)
 ROUTES["trace"] = tracing.route

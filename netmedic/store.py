@@ -231,6 +231,7 @@ class Database:
 # trail: what has changed in the network. basis: observed, or administrative if somebody has done it here.
 # Came with version 1.12.1. device_net: the address that GLPI has supplied for a device (given), which stays a hint until the device was seen there, and the address of its web page if somebody has entered one.
 # Came with version 1.17. address_plan: what an administrator has written down about the addresses of a network.
+# Came with version 1.18. phone_set: the rules for extensions, and the voice networks. phone_ext: an extension that somebody has entered by hand ("" for none).
 # address_log: every address that a device had, and why it changed. It stays when the device is deleted, so that an old address can still be found.
 MORE = """
 CREATE TABLE IF NOT EXISTS outage (cid INTEGER PRIMARY KEY, detected REAL, updated REAL NOT NULL, suspect TEXT, said TEXT, root_name TEXT, root_kind TEXT, confirmed INTEGER NOT NULL DEFAULT 0, confidence INTEGER NOT NULL DEFAULT 0, severity TEXT, severity_by TEXT,
@@ -250,6 +251,8 @@ CREATE TABLE IF NOT EXISTS address_log (id INTEGER PRIMARY KEY, time REAL NOT NU
 CREATE INDEX IF NOT EXISTS address_log_device ON address_log (device, time);
 CREATE INDEX IF NOT EXISTS address_log_ip ON address_log (ip_after);
 CREATE TABLE IF NOT EXISTS address_plan (net TEXT PRIMARY KEY, data TEXT NOT NULL, who TEXT NOT NULL, since REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS phone_set (key TEXT PRIMARY KEY, data TEXT NOT NULL, who TEXT NOT NULL, since REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS phone_ext (device INTEGER PRIMARY KEY, born REAL NOT NULL, ext TEXT NOT NULL, who TEXT NOT NULL, time REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS device_ip ON device (ip);
 CREATE INDEX IF NOT EXISTS device_address ON device (address);
 """
