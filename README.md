@@ -1,6 +1,6 @@
 # netmedic
 
-**1.18.0** • [Wazuh setup and grouped problems](docs/wazuh.md) • [Live Terminal: setup, SSH connections and building on Windows](LIVE-TERMINAL.md)
+**1.19.0** • [Wazuh setup and grouped problems](docs/wazuh.md) • [Live Terminal: setup, SSH connections and building on Windows](LIVE-TERMINAL.md)
 
 
 Network troubleshooting for a Linux server, in the browser or on the command line. Choose a problem, run the test, and read
@@ -25,7 +25,7 @@ and the wire directly, so it works on minimal servers where `dig`, `mtr`, `tcpdu
 * **[Virtualization](docs/virtualization.md)**: Proxmox VE clusters, Ceph and Proxmox Backup Server, with the steps to make a token that can only read.
 * **[Cisco Meraki](docs/meraki.md)**: switches with every port, access points, firewalls, uplinks and clients, Trace Connection, with the steps to make a key that can only read.
 * **[Connections](docs/connections.md)**: Zabbix, NetBox, GLPI, Zoho Desk, and switches, UPSs and servers over SNMP.
-* **[Changelog](CHANGELOG.md)**: what is new in 1.18.0.
+* **[Changelog](CHANGELOG.md)**: what is new in 1.19.0.
 
 ## Install with Portainer
 
@@ -65,7 +65,7 @@ the source can stay.
 | `NETMEDIC_PASSWORD` | made up | Left empty, a password is made up at the first start and printed in the container log. |
 | `NETMEDIC_PORT` | `8787` | Choose another one if this port is taken. |
 | `NETMEDIC_BIND` | `0.0.0.0` | One address of the server, to listen only there. |
-| `NETMEDIC_VERSION` | `latest` | For example `1.18.0`, to stay on one version. |
+| `NETMEDIC_VERSION` | `latest` | For example `1.19.0`, to stay on one version. |
 | `TZ` | `UTC` | Time zone of the times in the output, for example `America/Chicago`. |
 
 To update, open the stack, choose **Pull and redeploy**, turn on **Re-pull image and redeploy**, then **Update**. Without
@@ -99,6 +99,7 @@ The command line is there too: `docker exec -it netmedic netmedic doctor`.
 * **Early warnings** find certificates that expire soon, connections that get slower from day to day, damaged cables, and faults that come back.
 * **What Changed?** compares the network with a baseline that you saved while everything worked.
 * **Devices** is a list of what is in the network, by hand, from a CSV file, from Zabbix or NetBox, or from a scan of the networks that you allow.
+* **Logs** of switches, firewalls and servers (syslog) in one place, with a search, and next to each incident.
 * **Telephones** with their extension, switch port, VLAN and power, a guided diagnosis, and a support report for the telephone provider. No access to the telephone system is needed.
 * **Ports of a switch**, drawn as they are: what is connected, how fast, how busy, with errors, VLAN and power; and the health of switches, UPSs and servers. Read with SNMP, encrypted with version 3. Devices can also report by themselves (traps).
 * **Zabbix**: its problems, explained in plain words next to the incidents of NetMedic, and a test that starts from there. NetMedic can send its measurements back; a template is included.

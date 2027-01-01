@@ -14,6 +14,7 @@ const PARTS = {
   desk: ["Zoho Desk", "mail", "Make tickets from incidents and test results, and see how far they are."],
   snmp: ["SNMP", "local", "Read the ports and the health of switches, routers, UPSs and servers."],
   traps: ["SNMP traps", "bell", "Receive messages that devices send by themselves."],
+  logs: ["Log messages", "report", "Receive the logs (syslog) of switches, firewalls and servers, and search all of them in one place."],
 };
 const EXTRA = {};
 /** Another module adds something to the page of one connection. more() gives {before, below: (d, reload) => elements, after: (d, read, act) => {group: element}}. */
@@ -21,7 +22,7 @@ export const extend = (name, more) => { EXTRA[name] = more; };
 export const stepList = steps => h("ul", {class: "plainlist", role: "status"}, steps.map(x => h("li", {class: "row nowrap start"}, statusIcon(x.ok === true ? "healthy" : x.ok === false ? "problem" : "untested", 20), h("span", null, x.text))));
 export const stateBadge = x => h("span", {class: "badge " + (x.status === "untested" ? "" : x.status)}, statusIcon(x.status, 16), x.text);
 /** When it last worked, and what is wrong if it does not. */
-export const stateLine = (x, now) => h("div", {class: "stack tight"}, h("div", {class: "row"}, stateBadge(x), x.worked ? h("span", {class: "dim", title: when(x.worked)}, `${x.id === "traps" ? "Last message" : "Last successful"}: ${ago(x.worked, now)}`) : x.on && x.status !== "healthy" ? h("span", {class: "dim"}, "It has not worked yet") : null), x.error && h("p", {class: "error"}, x.error));
+export const stateLine = (x, now) => h("div", {class: "stack tight"}, h("div", {class: "row"}, stateBadge(x), x.worked ? h("span", {class: "dim", title: when(x.worked)}, `${["traps", "logs"].includes(x.id) ? "Last message" : "Last successful"}: ${ago(x.worked, now)}`) : x.on && x.status !== "healthy" ? h("span", {class: "dim"}, "It has not worked yet") : null), x.error && h("p", {class: "error"}, x.error));
 
 /** Which location a network of another system belongs to. */
 function places(f, id, read) {
@@ -158,7 +159,7 @@ async function one(box, name) {
       try { out.replaceChildren(h("section", {class: "panel"}, h("h2", null, "Result of the test"), stepList((await api(`/api/connections/${name}/test`, {body: form.read()})).steps))); if (name === "meraki") form.renew(await api("/api/connections/" + name)); } catch (e) { out.replaceChildren(h("p", {class: "error", role: "alert"}, e.message)); }
       b.disabled = false;
     });
-    const f = h("form", {class: "stack", novalidate: true}, form.groups, h("div", {class: "savebar"}, save, test, d.syncs && d.on ? button("Synchronize now", "again", () => act(async () => { await api(`/api/connections/${name}/now`, {body: {}}); await new Promise(ok => { setTimeout(ok, 1500); }); return api("/api/connections/" + name); }, "Asked for new data")) : null, d.on || d.fields.some(x => x.set) ? confirmButton("Delete the settings", "Turn it off and delete them?", () => act(() => api("/api/connections/" + name, {method: "DELETE"}), "Deleted")) : null, done, error));
+    const f = h("form", {class: "stack", novalidate: true}, form.groups, h("div", {class: "savebar"}, save, test, d.syncs && d.on ? button("Synchronize now", "again", () => act(async () => { await api(`/api/connections/${name}/now`, {body: {}}); await new Promise(ok => { setTimeout(ok, 1500); }); return api("/api/connections/" + name); }, "Asked for new data")) : null, d.on || d.fields.some(x => x.set) ? confirmButton("Delete the settings", ["traps", "logs"].includes(name) ? "Turn it off and delete them and all stored messages?" : "Turn it off and delete them?", () => act(() => api("/api/connections/" + name, {method: "DELETE"}), "Deleted")) : null, done, error));
     f.addEventListener("submit", ev => { ev.preventDefault(); act(() => api("/api/connections/" + name, {body: form.read()}), "Saved"); });
     f.addEventListener("input", ev => { done.textContent = ""; if (after.typed) after.typed(ev); });
     box.replaceChildren(head, more && more.before ? h("div", {class: "stack"}, await more.before(d, x => { d = x; return show("Saved"); })) : "", f, out, more && more.below ? h("div", {class: "stack"}, await more.below(d, x => { d = x; return show("Saved"); })) : "", d.writes ? await changes(name) : "");

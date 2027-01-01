@@ -13,6 +13,7 @@ For the administrator who connects NetMedic with other systems. The rest is in t
 * [SNMP: ports and health](#snmp-ports-and-health)
 * [What each manufacturer offers](#what-each-manufacturer-offers)
 * [SNMP traps](#snmp-traps)
+* [Log messages](#log-messages)
 * [Firewall and container](#firewall-and-container)
 * [What was tested, and what was not](#what-was-tested-and-what-was-not)
 * [When something does not work](#when-something-does-not-work)
@@ -47,7 +48,7 @@ NetBox stays the place for the network, GLPI the place for the assets and who us
 
 | Permission | Built-in role | For |
 |---|---|---|
-| Set up connections: Zabbix, NetBox, GLPI, Zoho Desk, SNMP | Administrator | settings, tokens, reading a device with SNMP, traps |
+| Set up connections: Zabbix, NetBox, GLPI, Zoho Desk, SNMP | Administrator | settings, tokens, reading a device with SNMP, traps, log messages |
 | Approve changes in NetBox and import from it | Administrator | deciding about differences |
 | Take over information about devices from GLPI | Administrator | confirming matches, taking values over, undoing it |
 | See who uses a device, as GLPI says | Technician | the assigned user, and the description of an asset |
@@ -445,12 +446,31 @@ routing neighbour, and others from Cisco and APC. Unknown ones are shown with th
 * The same message within 10 minutes is one line with a count. More than 120 in a minute from one sender are ignored.
 * A trap never makes an incident by itself, because anybody could send one. It appears at the incident of the device that it belongs to, and serious ones are in the notification center, except during maintenance.
 
+## Log messages
+
+Most switches, firewalls, access points and servers can send their log to another computer (syslog). NetMedic can receive it and search everything in one place. The receiver is optional and off.
+
+1. **Settings → Connections → Log messages**: turn it on. The usual port is UDP 514, but the container may not use ports below 1024; 5514 works without any change.
+2. Open that port in the firewall of the server. See [Firewall and container](#firewall-and-container).
+3. In each device, enter the address of NetMedic and the port as its syslog server. In Cisco Meraki, this is at **Network-wide → General → Reporting**. NetMedic changes nothing in your devices.
+
+**Monitoring → Logs** shows the newest first. Search for words, a device or an address; a minus before a word leaves out what has it, such as `interface -up`. Filters are there for importance, device and time. An incident shows the most important messages of the affected devices, from
+10 minutes before it to 10 minutes after it, with a link to the whole log of that time.
+
+* Only devices in the list are accepted, unless you allow others. A device is recognized by the address from which it sends. If another log server passes messages on, they all count as messages of that server.
+* Syslog over UDP is not encrypted and does not prove who sent a message. Use it only in a network that you trust. So a message never opens an incident and never changes the state of a device. Syslog over TCP or TLS is not supported.
+* The time is when a message arrived, because the clocks of devices are often wrong.
+* Passwords, communities and keys are replaced by "(hidden)" before a message is stored, if NetMedic recognizes them, as in `password=…`. This cannot find every one. Names and addresses in messages stay.
+* Messages are kept for 14 days and up to 500 MB, whatever comes first; both can be changed. They are not in the backups. Nothing is stored while less than 500 MB of the disk are free. More than 6000 messages in a minute from one sender are dropped.
+* **Delete the settings** also deletes all stored messages. To keep them, only turn the receiver off.
+
 ## Firewall and container
 
 | Way | Port | For |
 |---|---|---|
 | NetMedic → devices | UDP 161 | SNMP |
 | devices → NetMedic | UDP 162, or the one that you choose | traps |
+| devices → NetMedic | UDP 5514, or the one that you choose | log messages |
 | NetMedic → Zabbix | TCP 443, or that of its address | reading, acknowledging, sending over the API |
 | NetMedic → Zabbix server or proxy | TCP 10051 | only for sending to the trapper port |
 | NetMedic → NetBox | TCP 443, or that of its address | |
@@ -458,7 +478,7 @@ routing neighbour, and others from Cisco and APC. Unknown ones are shown with th
 | your browser → GLPI, and back to NetMedic | as usual | only for *Connect to GLPI*; GLPI itself never has to reach NetMedic |
 | NetMedic → Zoho | TCP 443 to `accounts.` and `desk.` of your region | for example `accounts.zoho.com` and `desk.zoho.com` |
 
-The container uses the network of the server, so nothing has to be published. No connection needs a change of `compose.yaml`, with one exception: **a UDP port below 1024 for traps**. Either use a port such as 1162 in NetMedic
+The container uses the network of the server, so nothing has to be published. No connection needs a change of `compose.yaml`, with one exception: **a UDP port below 1024 for traps or log messages**. Either use a port such as 1162 or 5514 in NetMedic
 and in the devices, or allow the container to use low ports:
 
 ```yaml
@@ -467,7 +487,7 @@ and in the devices, or allow the container to use low ports:
 
 In Portainer, change this in the stack (**Editor**; a stack from Git has to be detached from it first), then update it. Without Docker, `netmedic web` needs root or `CAP_NET_BIND_SERVICE` for that.
 
-If the firewall of the server is on, open the port there as well, for example `ufw allow from 192.168.1.0/24 to any port 162 proto udp`.
+If the firewall of the server is on, open the port there as well, for example `ufw allow from 192.168.1.0/24 to any port 162 proto udp` for traps, and the same with 5514 for log messages.
 
 ## What was tested, and what was not
 

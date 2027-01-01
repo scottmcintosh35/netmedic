@@ -105,7 +105,7 @@ What somebody has searched for is kept in that browser only, not on the server.
 | Acknowledging incidents, notes, solutions | no | yes | yes |
 | Network map, the page of a device with notes | no | yes | yes |
 | Devices, System Health | no | yes | yes |
-| Problems of Zabbix, inventory of NetBox, assets of GLPI and who uses them, ports, traps, tickets | no | yes | yes |
+| Problems of Zabbix, inventory of NetBox, assets of GLPI and who uses them, ports, traps, log messages, tickets | no | yes | yes |
 | Acknowledging in Zabbix, creating tickets and notes in Zoho Desk, if allowed in the settings | no | yes | yes |
 | Saving and deleting baselines | no | yes | yes |
 | All tools, captures, files, snapshots, favorites | no | yes | yes |
@@ -994,8 +994,9 @@ Everything is in the data folder: `/data` in the container (the `data` volume), 
 | `baselines/` | known good baselines |
 | `alerts.json` | mail server, webhook and maintenance windows, **with their password and secret** |
 | `reporting.json` | the main NetMedic that this one reports to, **with the key** |
-| `zabbix.json`, `netbox.json`, `glpi.json`, `desk.json`, `snmp.json`, `traps.json` | the connections, **with their tokens and passwords**; each only when it is used |
+| `zabbix.json`, `netbox.json`, `glpi.json`, `desk.json`, `snmp.json`, `traps.json`, `logs.json` | the connections, **with their tokens and passwords**; each only when it is used |
 | `connect.db` | what was read from other systems, **with the names of users from GLPI**, what was taken over from GLPI, tickets, ports with their traffic, traps, and the list of changes (SQLite); only when a connection is used |
+| `logs.db` | the log messages of devices (SQLite); only when they are received. It is not in the backups, and never grows beyond the size in the settings |
 | `dash.db` | branding with its pictures, dashboards, wallboards with a hash of each screen, the network map, the status page, notes about devices, what each person follows and has put off, and values of processor, memory and temperature for 31 days (SQLite) |
 | `setup.json` | whether the setup assistant is done |
 | `backups/` | backups |
@@ -1178,7 +1179,8 @@ Python 3.8 or later and the standard library, nothing else; `cryptography` is op
 | `netbox.py`, `desk.py`, `tickettext.py` | NetBox; Zoho Desk, and the words of a ticket |
 | `glpi.py`, `glpi_api.py`, `glpi_net.py`, `glpi_oauth.py`, `glpi_import.py` | GLPI: settings and rounds, both of its APIs, ports and addresses, Connect to GLPI, importing assets |
 | `matching.py`, `inventory.py` | which asset is which device; comparing, taking over, undoing |
-| `snmp.py`, `mibs.py`, `ports.py`, `traps.py` | the protocol, what devices report and the profiles of manufacturers, ports with their history, the receiver |
+| `snmp.py`, `mibs.py`, `ports.py`, `traps.py` | the protocol, what devices report and the profiles of manufacturers, ports with their history, the receiver of traps |
+| `receiver.py`, `logs.py` | what the receivers have in common, the log messages with their search |
 | `virtual.py`, `proxmox.py`, `cephread.py`, `pbs.py`, `virtstore.py` | connections to clusters and backup servers, what is read from them, explanations for Ceph, `virt.db` |
 | `virtevents.py`, `virtwatch.py`, `virtout.py` | what happened and whether somebody ordered it; what is watched, warnings, devices and map; what an incident means for guests |
 | `protect.py`, `virtplan.py`, `virtview.py`, `virtroutes.py` | which guests have a good backup; capacity; what the pages show; their addresses |

@@ -2,6 +2,7 @@
 import {ago, api, button, can, confirmButton, dayText, duration, errorLine, h, linkButton, poll, redraw, say, solve, statusIcon, table, when} from "/api.js";
 import {stateLine} from "/connections.js";
 import {icon} from "/icons.js";
+import {logLines, logLink} from "/logs.js";
 import {problemTable} from "/zabbix.js";
 
 const DAY = {year: "numeric", month: "long", day: "numeric"};
@@ -72,8 +73,9 @@ export function aboutCase(id) {
   const box = h("section", {class: "panel", hidden: true, "data-about": "case"});
   api("/api/about/case/" + id).then(d => {
     const known = d.devices.filter(x => x.record);
-    box.hidden = !(d.problems.length || d.traps.length || known.length);
+    box.hidden = !(d.problems.length || d.traps.length || known.length || d.logs);
     redraw(box, h("h2", null, "What other systems know"), d.problems.length ? [h("h3", null, "Problems in Zabbix at the same time"), problemTable(d.problems, d.now)] : null, d.traps.length ? [h("h3", null, "Messages from the devices"), trapList(d.traps, true)] : null,
+      d.logs ? [h("h3", null, "From the logs"), d.logs.lines.length ? [h("p", {class: "dim"}, "The most important messages of the affected devices, from 10 minutes before the incident to 10 minutes after it."), logLines(d.logs.lines)] : h("p", null, "The affected devices have sent no notice or warning in this time."), h("div", {class: "row"}, logLink({from: d.logs.from, to: d.logs.to}))] : null,
       known.length ? [h("h3", null, "From the inventory"), h("ul", {class: "plainlist"}, known.map(x => h("li", null, h("a", {href: "#/devices/" + x.id}, x.name), h("span", {class: "dim"}, ` ${[x.record, x.where].filter(Boolean).join(". ")}`))))] : null);
   }).catch(() => {});                                      // the page of the incident is complete without it
   return box;
