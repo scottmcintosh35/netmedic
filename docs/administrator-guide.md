@@ -1184,7 +1184,7 @@ Python 3.8 or later and the standard library, nothing else; `cryptography` is op
 | `glpi.py`, `glpi_api.py`, `glpi_net.py`, `glpi_oauth.py`, `glpi_import.py` | GLPI: settings and rounds, both of its APIs, ports and addresses, Connect to GLPI, importing assets |
 | `matching.py`, `inventory.py` | which asset is which device; comparing, taking over, undoing |
 | `snmp.py`, `mibs.py`, `ports.py`, `traps.py` | the protocol, what devices report and the profiles of manufacturers, ports with their history, the receiver of traps |
-| `receiver.py`, `logs.py` | what the receivers have in common, the log messages with their search |
+| `receiver.py`, `logs.py`, `streams.py` | what the receivers have in common, the log messages with their search, receiving them over TCP and TLS |
 | `virtual.py`, `proxmox.py`, `cephread.py`, `pbs.py`, `virtstore.py` | connections to clusters and backup servers, what is read from them, explanations for Ceph, `virt.db` |
 | `virtevents.py`, `virtwatch.py`, `virtout.py` | what happened and whether somebody ordered it; what is watched, warnings, devices and map; what an incident means for guests |
 | `protect.py`, `virtplan.py`, `virtview.py`, `virtroutes.py` | which guests have a good backup; capacity; what the pages show; their addresses |

@@ -83,9 +83,10 @@ export function fieldsForm(d, devices = [], after = {}) {
     }
     if (f.kind === "rules" && Array.isArray(f.choices)) return places(f, id, read);
     if (f.kind === "rules") return rules(f, id, read);
-    if (f.kind === "secret") {
-      const [e, box] = input(id, f.label, "", f.help, {type: "password", autocomplete: "new-password", maxLength: 1000, placeholder: f.set ? "Stored. Leave it empty to keep it." : ""}), drop = h("input", {type: "checkbox", onchange: () => { e.disabled = drop.checked; }});
+    if (f.kind === "secret" || f.kind === "key") {
+      const [e, box] = input(id, f.label, "", f.help, {...(f.kind === "key" ? {rows: 4, class: "mono"} : {type: "password", autocomplete: "new-password", maxLength: 1000}), placeholder: f.set ? "Stored. Leave it empty to keep it." : f.kind === "key" ? "-----BEGIN PRIVATE KEY-----" : ""}), drop = h("input", {type: "checkbox", onchange: () => { e.disabled = drop.checked; }});
       if (f.set) box.append(h("label", {class: "plaincheck small"}, drop, "Delete the stored one"));
+      if (f.kind === "key") box.classList.add("wide");
       read[f.key] = () => drop.checked ? null : e.value; return box;
     }
     if (f.kind === "pem" || f.kind === "text") { const [e, box] = input(id, f.label, f.value, f.help, {rows: f.kind === "pem" ? 4 : 3, class: f.kind === "pem" ? "mono" : null, placeholder: f.kind === "pem" ? "-----BEGIN CERTIFICATE-----" : ""}); if (f.kind === "pem") box.classList.add("wide"); read[f.key] = () => e.value.trim(); return box; }

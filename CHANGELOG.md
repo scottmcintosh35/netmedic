@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* **Settings → Connections → Log messages**: log messages can also be received encrypted over TLS, and over TCP without encryption. Both are off until an administrator turns them on, and UDP works as before. TLS needs a certificate that you paste; senders can be required to show one as well.
+
 ## 1.21.1
 
 * **Monitoring → Traffic**: the graph stays empty where no report arrived, such as before the receiver was turned on. It showed 0 there, as if there had been no traffic. The page also says since when it has counted.
