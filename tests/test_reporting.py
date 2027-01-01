@@ -123,6 +123,13 @@ class Reports(Helpers):
                         self.assertIn("attachment", head["Content-Disposition"])
                         self.assertNotIn("None", re.sub(r"<style>.*?</style>", "", data, flags=re.S) if form != "json" else "")
 
+    def test_serial_numbers_of_the_warranty_report_are_private(self):
+        for hide in (0, 1):
+            data = self.text("warranty", format="csv", download=1, hide=hide)[0]
+            self.assertIn("PC-FRONT-1", data)
+            self.assertEqual("EXC7010A" in data, not hide)
+            self.assertEqual("Serial number" in data, not hide)
+
     def test_the_bars_of_a_chart_have_one_scale(self):
         for key in self.kinds():
             for s in self.report(key, appendix=1)["sections"]:

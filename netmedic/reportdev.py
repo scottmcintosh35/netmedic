@@ -242,8 +242,8 @@ def warranty(p):
     p.table("Warranty ends within 90 days", head + ["Left"], [line(x) + [times(x["left"], "day") if x["left"] else "Today"] for x in soon])
     p.table("Older than 5 years", ["Device", "Model", "Location", "Bought", "Age"], [[x["name"], x["model"], x["place"], x["bought"], "%.0f years" % (x["age"] // 1)] for x in old[:200]], note="%d more are in the CSV file." % (len(old) - 200) if len(old) > 200 else None)
     p.table("Warranty is over", head, [line(x) for x in reversed(over[-200:])], deep=True, note="The %d that ended last; all are in the CSV file." % 200 if len(over) > 200 else None)
-    p.table_of_values(["Device", "Model", "Serial number", "Location", "Supplier", "Bought", "Warranty until", "Days left"], [[x["name"], x["model"], x["serial"], x["place"], x["supplier"], x["bought"], "no end" if x["end"] == "forever" else x["end"], x["left"]] for x in sorted(rows, key=lambda x: (x["left"] is None, x["left"] or 0, x["name"].lower()))])
-    p.cover("The assets that NetMedic reads from GLPI. The dates are as somebody has entered them there. Prices are not read into the report.")
+    p.table_of_values(["Device", "Model"] + ["Serial number"] * (not p.hide) + ["Location", "Supplier", "Bought", "Warranty until", "Days left"], [[x["name"], x["model"]] + [x["serial"]] * (not p.hide) + [x["place"], x["supplier"], x["bought"], "no end" if x["end"] == "forever" else x["end"], x["left"]] for x in sorted(rows, key=lambda x: (x["left"] is None, x["left"] or 0, x["name"].lower()))])
+    p.cover("The assets that NetMedic reads from GLPI. The dates are as somebody has entered them there. Prices are not taken over from GLPI.", "Serial numbers are left out, because private details are hidden." if p.hide else "")
 
 
 # --- ports ------------------------------------------------------------------------------------------------------------------------------------
