@@ -15,9 +15,19 @@ export default ({open, post, must, has, sleep, sim}) => {
 
   return {
     ...repair({open, post, must, has, sleep, sim, get, settings, device}),
+    async "addresses: a network is set up, who has an address, what is free, and the dates of GLPI"() {
+      const p = await open(); await p.go("addresses"); await p.until('/Networks/.test($("#main h2").innerText)', "the networks"); await p.click("button", "Add a network"); await p.until('$("#ap-net")', "the form");
+      await p.fill("#ap-name", "Office"); await p.fill("#ap-net", "192.0.2.0/99"); await p.click("button", "Save"); await p.until('/enter one private network/i.test($("#main form .error").innerText)', "the error");
+      await p.fill("#ap-net", "192.0.2.0/24"); await p.fill("#ap-pool", "192.0.2.200-192.0.2.219"); await p.click("button", "Save"); await p.until('$$("#main tbody tr").some(e => /Office/.test(e.innerText))', "the network"); await p.shot("links-addresses");
+      await p.click("#main tbody a", "Office"); await p.until('$$("#main .addressgrid button").length === 254', "the addresses"); has(await p.text(), "Next free addresses", "In use", "Given out automatically: 20"); await p.click('.addressgrid [aria-label^="192.0.2.2:"]'); await p.until('/Server room switch/.test($("#main p[role=status]").innerText)', "who has it");
+      must(!await p.js('return $$("#main button").some(e => e.textContent === "192.0.2.2" || e.textContent === "192.0.2.200")'), "a taken address is offered"); await p.shot("links-addresses-one");
+      const id = await device(p, "Label printer"); await p.go(`devices/${id}/ports`); await p.until('$("[data-health=supply]")', "the toner"); has(await p.text(), "Toner and ink", "Cyan Toner", "5%", "Nearly empty", "Paper", "Tray 2"); await p.shot("links-toner");
+      await p.go("reports/warranty"); await p.until('/within the next 90 days/.test($("#main").innerText)', "the report"); has(await p.text(), "1 warranty ends within the next 90 days", "Example Supplies"); await p.shot("links-warranty");
+      return p;
+    },
     async "connections: the list, a test, and what a wrong token says"() {
       const p = await open(); await p.go("settings/connections"); await p.until('$$("#main .panel, #main .card").length >= 5', "the list");
-      has(await p.text(), "Zabbix", "NetBox", "GLPI", "Zoho Desk", "SNMP traps", "3 devices are read", "Everything here is optional");
+      has(await p.text(), "Zabbix", "NetBox", "GLPI", "Zoho Desk", "SNMP traps", "4 devices are read", "Everything here is optional");
       for (const name of ["zabbix", "netbox", "glpi", "desk"]) {
         await settings(p, name);
         must(await p.js('return $$("#main input[type=password]").every(e => !e.value) && $$("#main input[type=password]").some(e => /Stored/.test(e.placeholder))'), name + ": a stored secret is in the page, or nothing says that there is one");

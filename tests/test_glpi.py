@@ -166,6 +166,39 @@ class Reading(Assets):
         self.assertEqual({p.split("/")[5] for _, p, *_ in self.sim.asked if "/Component/" in p}, {str(n["pc"])}, "and again for what was changed")
         self.assertEqual(self.g.assets()["Computer:%d" % n["pc"]]["host"], "PC-ACCT-11")
 
+    def test_dates_of_purchase_and_warranty(self):
+        n = sim.example(self.sim)
+        self.sim.bought("Computer", n["pc"], "2023-05-10", "2023-05-31", 33, "Example Supplies")
+        want = {"bought": "2023-05-10", "warranty": "2026-02-28", "supplier": "Example Supplies"}
+        ref, of = "Computer:%d" % n["pc"], lambda: {k: self.g.assets()["Computer:%d" % n["pc"]][k] for k in want}
+        self.on()
+        self.round()
+        self.assertEqual(of(), want, "the older API")
+        self.connect()
+        self.round()
+        self.assertEqual(of(), want, "the new API")
+        raw = json.dumps(self.g.assets()[ref])
+        self.assertNotIn("1234", raw, "prices are left in GLPI")
+        self.assertNotIn("ORDER-77", raw)
+        self.sim.asked.clear()
+        self.round()
+        self.assertEqual([p for _, p, *_ in self.sim.asked if "Infocom" in p], [], "not each time")
+        row = next(iter(self.sim.tables["Infocom"].values()))
+        row["warranty_duration"] = -1
+        a = self.g.assets()[ref]
+        self.links.db.write(("UPDATE remote SET data = replace(data, ?, ?) WHERE ref = ?", ('"dated": %d' % a["dated"], '"dated": 1', ref)))
+        self.round()
+        self.assertEqual(of()["warranty"], "forever", "a week later, without any change of the asset itself")
+        self.sim.forbidden.add("Infocom")
+        self.links.db.write(("UPDATE remote SET data = replace(data, ?, ?) WHERE ref = ?", ('"dated": %d' % a["dated"], '"dated": 1', ref)))
+        self.assertIn("dates of purchase and warranty", self.round()["hidden"])
+        self.assertEqual(of()["warranty"], "forever", "what was known before stays")
+
+    def test_the_end_of_a_warranty(self):
+        for x, want in (({"warranty_date": "2024-02-29", "warranty_duration": 12}, "2025-02-28"), ({"date_warranty": "2024-12-15", "warranty_duration": "1"}, "2025-01-15"), ({"warranty_date": "2024-01-31", "warranty_duration": 0}, ""), ({"warranty_date": None, "warranty_duration": 24}, ""),
+                        ({"warranty_date": "0000-00-00", "warranty_duration": 24}, ""), ({"warranty_date": None, "warranty_duration": -1}, "forever"), ({"warranty_date": "2024-13-40", "warranty_duration": 1}, ""), ({"warranty_date": ["x"], "warranty_duration": {}}, ""), ({"warranty_date": "2024-12-01", "warranty_duration": 12}, "2025-12-01")):
+            self.assertEqual(glpi_api.bought(x)["warranty"], want, x)
+
     def test_an_older_version_of_the_new_api(self):
         sim.example(self.sim)
         self.sim.api = "2.0.0"

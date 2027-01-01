@@ -539,7 +539,7 @@ def veil(r, people):
 
 def plain(a, people):
     """An asset for the page. Without the permission, nothing in it names a person."""
-    keep = ("ref", "kind", "maker", "model", "serial", "asset", "type", "status", "location", "department", "entity", "inventoried")
+    keep = ("ref", "kind", "maker", "model", "serial", "asset", "type", "status", "location", "department", "entity", "inventoried", "bought", "warranty", "supplier")
     out = {k: a[k] for k in keep}
     out.update(name=a["name"] if people else a["host"], host=a["host"], user=a["user"] if people else None, login=a["login"] if people else None, addresses=[ip for n in a["nics"] for ip in n["ips"]][:8], macs=[n["mac"] for n in a["nics"] if n["mac"]][:8])
     return out
@@ -662,6 +662,7 @@ def decorate(links, rows, people, now):
             r["verified"] = "yes" if a else "review" if d["id"] in asked else "no"
         if a:                                              # only for reading: an address in GLPI may be an old one, so it is never entered in the list
             real = [n for n in a["nics"] if not n["virtual"]] or a["nics"]
+            r["warranty"] = a.get("warranty", "")
             r["glpi"] = {"link": x.link(a["ref"]), "ip": "" if d["address"] or d["ip"] else next((ip for n in real for ip in n["ips"]), ""), "mac": "" if d["mac"] else next((n["mac"] for n in real if n["mac"]), "")}
     return rows
 

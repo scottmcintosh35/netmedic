@@ -147,7 +147,7 @@ export function redraw(box, ...kids) {
 /** Is this connection turned on, and may this person see it? */
 export const linked = name => !!state.me && (state.me.links || []).includes(name);
 /** The list of devices, and what other systems know about them. */
-export const deviceTabs = here => (linked("netbox") || linked("glpi")) && can("devices") ? h("nav", {class: "tabs", "aria-label": "Devices"}, [["devices", "In the network"], ["glpi", "GLPI"], ["netbox", "NetBox"]].filter(([k]) => k === "devices" || linked(k)).map(([page, text]) => h("a", {href: "#/" + page, "aria-current": page === here ? "page" : null}, text))) : null;
+export const deviceTabs = here => can("devices") ? h("nav", {class: "tabs", "aria-label": "Devices"}, [["devices", "In the network"], ["addresses", "Addresses"], ["glpi", "GLPI"], ["netbox", "NetBox"]].filter(([k]) => k === "devices" || k === "addresses" || linked(k)).map(([page, text]) => h("a", {href: "#/" + page, "aria-current": page === here ? "page" : null}, text))) : null;
 /** Which other systems know a device. */
 const MARKS = {meraki: ["wifi", "Cisco Meraki"], glpi: ["healthy", "GLPI Verified"], netbox: ["healthy", "NetBox Verified"], zabbix: ["pulse", "Zabbix Monitored"], snmp: ["local", "SNMP Enabled"], desk: ["mail", "Zoho Desk Ticket"]};
 export function marks(list) {

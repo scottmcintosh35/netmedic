@@ -177,6 +177,16 @@ class Reading(unittest.TestCase):
         self.assertEqual((h["output"]["status"], h["output"]["state"], h["runtime"]["value"], h["battery"]["text"]), ("problem", "battery", 12, "Replace the battery"))
         self.assertEqual([n for n in mibs.names(s).values() if n["port"]], [])
 
+    def test_a_printer(self):
+        printer = sim.Printer()
+        s, who = self.of(printer)
+        h = {x["name"]: (x["group"], x["value"], x["text"]) for x in mibs.health(s, who)}
+        self.assertEqual(h, {"Black Toner": ("supply", 42, ""), "Cyan Toner": ("supply", 5, ""), "Yellow Toner": ("supply", None, "Some is left"), "Drum Unit": ("supply", 60, ""), "Waste Toner Box (room left)": ("supply", 55, ""),
+                             "Tray 2": ("paper", 50, ""), "Tray 3": ("paper", None, "Some is left")}, "the tray for single sheets is left out")
+        for now, most, unit, want in ((-2, 100, 19, (None, "untested", "Unknown")), (7, -2, 13, (None, "healthy", "Some is left")), (120, 100, 19, (100, "healthy", "")), (None, 1, 1, (None, "untested", "Unknown")), (0, -2, 13, (0, "healthy", ""))):
+            self.assertEqual(mibs.level(now, most, unit), want)
+        self.assertEqual(printer.agent.set_seen, 0)
+
     def test_a_storage_server(self):
         nas = sim.Storage()
         s, who = self.of(nas)
@@ -391,6 +401,23 @@ class Watching(Installation):
         self.ports.read(key)
         self.assertEqual(self.warnings(), {})
         self.assertTrue(self.monitor.store.one("SELECT 1 AS x FROM notice WHERE kind = 'recovered'"))
+
+    def test_toner(self):
+        printer = sim.Printer()
+        key = self.device("Printer", printer)
+        self.ports.read(key)
+        w = self.warnings()
+        self.assertEqual([(k, x["title"], x["level"]) for k, x in w.items()], [("supply:1.2", "Printer: Cyan Toner is nearly empty", 0)])
+        self.assertEqual(w["supply:1.2"]["text"], "5% is left. Have a new one ready.")
+        printer.levels[1], printer.levels[4], printer.paper[1] = 0, 0, 0
+        self.ports.read(key)
+        self.assertEqual({k: (x["title"], x["level"]) for k, x in self.warnings().items()}, {"supply:1.2": ("Printer: Cyan Toner is empty", 1), "supply:1.5": ("Printer: Waste Toner Box is full", 1)}, "no word about paper")
+        printer.levels[1] = printer.levels[4] = 6000
+        self.ports.read(key)
+        self.assertEqual(self.warnings(), {})
+        self.ports.save({"supply": 50})
+        self.ports.read(key)
+        self.assertEqual(list(self.warnings()), ["supply:1.1"])
 
     def test_maintenance(self):
         ups = sim.Ups()

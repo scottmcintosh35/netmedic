@@ -4,6 +4,7 @@ Both give the same here: a list of assets, each as one plain dictionary. Nothing
 The older API tells more: only there, a network port comes with its IP addresses. NetMedic therefore takes it first if it
 has a token for it. What the new one tells about the network is in glpi_net.py. Neither way needs the password of a user: see glpi_oauth.py for the newer one.
 """
+import datetime
 import re
 import time
 from urllib.parse import urlencode
@@ -62,10 +63,29 @@ def asset(kind, key, name, **more):
     shown = text(name)
     host, label = split_name(shown)
     out = {"ref": "%s:%d" % (kind, key), "kind": kind, "name": shown or "%s %d" % (ONE[kind], key), "host": host, "label": label, "user": "", "login": "", "comment": "", "maker": "", "model": "", "serial": "", "asset": "", "type": "", "status": "", "location": "", "department": "", "entity": "",
-           "os": "", "os_version": "", "cpu": "", "memory": 0, "disks": [], "nics": [], "uuid": "", "inventoried": "", "changed": ""}
+           "os": "", "os_version": "", "cpu": "", "memory": 0, "disks": [], "nics": [], "uuid": "", "inventoried": "", "changed": "", "bought": "", "warranty": "", "supplier": ""}
     out.update(more)
     if NO_SERIAL.match(out["serial"]):
         out["serial"] = ""
+    return out
+
+
+def bought(x, supplier=""):
+    """{"bought", "warranty", "supplier"} of what GLPI calls financial information: dates as 2027-01-15, "forever" for a warranty without an end. Prices and budgets are not taken over."""
+    day = lambda *keys: next((m.group(0) for m in (re.match(r"^(?!0000)\d{4}-\d\d-\d\d", str(x.get(k) or "")) for k in keys) if m), "")          # noqa: E731
+    out, start = {"bought": day("buy_date", "date_buy") or day("delivery_date", "date_delivery") or day("use_date", "date_use"), "warranty": "", "supplier": text(supplier, 100)}, day("warranty_date", "date_warranty")
+    months = x.get("warranty_duration")
+    months = int(months) if isinstance(months, (int, str)) and re.match(r"^-?\d{1,4}$", str(months)) else 0
+    if months == -1:
+        out["warranty"] = "forever"
+    elif start and months > 0:
+        try:
+            datetime.date(*map(int, start.split("-")))         # ValueError if there is no such day
+            y, m = divmod(int(start[:4]) * 12 + int(start[5:7]) - 1 + months, 12)
+            last = (datetime.date(y + (m + 1) // 12, (m + 1) % 12 + 1, 1) - datetime.timedelta(days=1)).day
+            out["warranty"] = datetime.date(y, m + 1, min(last, int(start[8:]))).isoformat()
+        except ValueError:
+            pass
     return out
 
 
@@ -354,6 +374,10 @@ class Legacy(Client):
             a = whose(x)
             if a and number(x.get("totalsize")) and len(a["disks"]) < 24:
                 a["disks"].append([text(x.get("mountpoint") or x.get("name") or x.get("device"), 60), number(x["totalsize"])])
+        for x in self.extra("Infocom", "dates of purchase and warranty", ("suppliers_id",)).values():
+            a = whose(x)
+            if a:
+                a.update(bought(x, name(x, "suppliers_id")))
 
 
 class Modern(Client):
@@ -528,6 +552,7 @@ class Modern(Client):
             elif kind != "Monitor":
                 self._parts(a, "Assets/%s/%d/" % (kind, x["id"]))
                 a["filed"] = glpi_net.filed(self, agent["id"]) if self.s.get("files") and agent else None
+            self._bought(a, old, "Assets/%s/%d/" % (kind, x["id"]), x["id"], end)
             a["nics"] = glpi_net.merged(a.get("filed") or [], cards.get(a["ref"], []), a.get("cards", []), agent.get("nics", []))
             out.append(a)
         return out
@@ -545,6 +570,28 @@ class Modern(Client):
             self.gone.add(part)
             self.hide(words)
             return []
+
+    def _bought(self, a, old, path, key, end):
+        """Dates of purchase and warranty. To change them does not change the asset itself in GLPI, so they are read again once a week, not for all assets on the same day."""
+        week = int(time.time() // 86400 + key) // 7
+        a.update({k: old[k] for k in ("bought", "warranty", "supplier", "dated") if k in old})
+        if old.get("dated") == week or "Infocom" in self.gone:
+            return
+        if time.time() >= end:
+            self.left += bool(a.get("complete") or a["kind"] == "Monitor")          # otherwise it is counted already
+            return
+        try:
+            got = self.call(path + "Infocom")[0]
+        except Refused as e:
+            if e.status not in (400, 403, 404):
+                raise
+            got = {}                                       # 404: nothing was entered for this asset
+            if e.status != 404:
+                self.gone.add("Infocom")
+                self.hide("dates of purchase and warranty")
+                return
+        got = got if isinstance(got, dict) else {}
+        a.update(bought(got, got["supplier"].get("name") if isinstance(got.get("supplier"), dict) else ""), dated=week)
 
     def _parts(self, a, path):
         name = lambda x, k: text(x[k].get("name") or x[k].get("designation")) if isinstance(x.get(k), dict) else ""

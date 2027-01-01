@@ -210,6 +210,42 @@ def certificates(p):
     p.cover("The saved services with an https address. Certificates of other systems are not in this report.", "Each certificate is read once a day.")
 
 
+# --- warranty ------------------------------------------------------------------------------------------------------------------------------------
+
+@kind("warranty", "Warranty and age report", "Which warranties end soon or are over, and how old the devices are, as far as GLPI says so.", "calendar", asks=(), need="devices", here=True)
+def warranty(p):
+    glpi, today = p.r.links.services.get("glpi"), localtime.parts(p.now).date()
+    if not glpi or not glpi.on or not p.r.links.used():
+        p.status, p.headline = "untested", "NetMedic is not connected to GLPI."
+        return p.cover("The dates of purchase and warranty come from GLPI.")
+    def day(v):          # noqa: E306
+        try:
+            return datetime.date(*map(int, v.split("-")))
+        except (ValueError, TypeError, AttributeError):
+            return None
+    rows = []
+    for a in glpi.assets().values():
+        end, got = a.get("warranty") or "", day(a.get("bought"))
+        rows.append({"name": a["host"], "model": " ".join(x for x in (a["maker"], a["model"]) if x) or "-", "place": a["location"] or "-", "supplier": a.get("supplier") or "-", "serial": a["serial"] or "-", "end": end, "left": (day(end) - today).days if day(end) else None, "bought": a.get("bought") or "", "age": (today - got).days / 365.25 if got else None})
+    dated = sorted((x for x in rows if x["left"] is not None), key=lambda x: (x["left"], x["name"].lower()))
+    soon, over, old = [x for x in dated if 0 <= x["left"] <= 90], [x for x in dated if x["left"] < 0], sorted((x for x in rows if (x["age"] or 0) >= 5), key=lambda x: -x["age"])
+    nothing = sum(not x["end"] for x in rows)
+    if not dated and not any(x["bought"] or x["end"] for x in rows):
+        p.status, p.headline = "untested", "GLPI has no dates of purchase or warranty."
+        return p.cover("They are in GLPI on the tab Management of each asset.", "If they are there, the user of NetMedic may not read them: its profile needs the right to read \"Financial and administrative information\".")
+    p.headline = "%s within the next 90 days." % ("1 warranty ends" if len(soon) == 1 else "%d warranties end" % len(soon)) if soon else "No warranty ends within the next 90 days."
+    p.say("%s over already. Nothing is known about %s." % ("1 warranty is" if len(over) == 1 else "%d warranties are" % len(over), times(nothing, "asset")))
+    p.figures(("Assets", str(len(rows))), ("End within 90 days", str(len(soon))), ("Over", str(len(over))), ("Older than 5 years", str(len(old))), ("Without a date", str(nothing)))
+    for x in soon[:8]:
+        p.finding("attention", "The warranty of %s ends %s." % (x["name"], "today" if x["left"] == 0 else "in %s" % times(x["left"], "day")), "Have %s checked while the warranty lasts, if it has faults." % x["name"])
+    head, line = ["Device", "Model", "Location", "Supplier", "Warranty until"], lambda x: [x["name"], x["model"], x["place"], x["supplier"], x["end"]]          # noqa: E731
+    p.table("Warranty ends within 90 days", head + ["Left"], [line(x) + [times(x["left"], "day") if x["left"] else "Today"] for x in soon])
+    p.table("Older than 5 years", ["Device", "Model", "Location", "Bought", "Age"], [[x["name"], x["model"], x["place"], x["bought"], "%.0f years" % (x["age"] // 1)] for x in old[:200]], note="%d more are in the CSV file." % (len(old) - 200) if len(old) > 200 else None)
+    p.table("Warranty is over", head, [line(x) for x in reversed(over[-200:])], deep=True, note="The %d that ended last; all are in the CSV file." % 200 if len(over) > 200 else None)
+    p.table_of_values(["Device", "Model", "Serial number", "Location", "Supplier", "Bought", "Warranty until", "Days left"], [[x["name"], x["model"], x["serial"], x["place"], x["supplier"], x["bought"], "no end" if x["end"] == "forever" else x["end"], x["left"]] for x in sorted(rows, key=lambda x: (x["left"] is None, x["left"] or 0, x["name"].lower()))])
+    p.cover("The assets that NetMedic reads from GLPI. The dates are as somebody has entered them there. Prices are not read into the report.")
+
+
 # --- ports ------------------------------------------------------------------------------------------------------------------------------------
 
 def port_rows(p, found):

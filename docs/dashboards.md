@@ -88,7 +88,7 @@ Widgets that this version does not know are left out and named, and filters for 
 | Incidents and warnings | Active incidents, Recent outages, Recent recoveries, Current warnings, Scheduled maintenance, Certificate expiration, Recently reported problems |
 | Performance | Latency, Packet loss, Jitter, DNS performance, Application health, Network traffic, Bandwidth utilization, Interface performance |
 | Locations | Location status, Multi-site comparison, Site availability, Affected locations, Last reports, Department summaries |
-| Devices and ports | Device availability, Device inventory summary, Device search, SNMP switch health, Switch port utilization, UPS battery status, Device temperatures |
+| Devices and ports | Device availability, Device inventory summary, Device search, SNMP switch health, Switch port utilization, UPS battery status, Device temperatures, Printer supplies, Free addresses |
 | Connected systems | Recent SNMP traps, Zabbix problems, NetBox discrepancies, Zoho Desk open tickets, Storage alerts |
 | Virtualization | Clusters, Load of the nodes, Virtual machines and containers, Load of the clusters, High Availability, Ceph, Storage of clusters and backups, Backups of guests, Changes in the clusters, Capacity forecast |
 | Cisco Meraki | Meraki devices, Internet uplinks, VPN connections, Switch ports, Wireless, Changes at Meraki |

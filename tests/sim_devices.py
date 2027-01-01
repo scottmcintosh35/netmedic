@@ -258,6 +258,20 @@ class Ups:
         self.agent = Agent(mib, port, **more)
 
 
+class Printer:
+    """A color printer: Printer-MIB."""
+
+    def __init__(self, port=0, **more):
+        mib, _ = system("printer-2nd-floor", "Example Printer X200", "1.3.6.1.4.1.11.2.3.9.1", 20 * 86400, "Main office, floor 2")
+        a, b = "1.3.6.1.2.1.43.11.1.1.", "1.3.6.1.2.1.43.8.2.1."
+        self.levels, self.paper = [4200, 300, -3, 60, 55], [0, 250, -3]          # black, cyan (5%), yellow, drum in percent, used toner: room left
+        for n, (name, kind, unit, most) in enumerate((("Black Toner\x00", 3, 13, 10000), ("Cyan Toner", 3, 13, 6000), ("Yellow Toner", 3, 13, -2), ("Drum Unit", 3, 19, -2), ("Waste Toner Box", 4, 19, 100)), 1):
+            mib.update({a + "4.1.%d" % n: ("i", kind), a + "6.1.%d" % n: ("s", name), a + "7.1.%d" % n: ("i", unit), a + "8.1.%d" % n: ("i", most), a + "9.1.%d" % n: ("i", lambda n=n: self.levels[n - 1])})
+        for n, (name, kind, most) in enumerate((("Single sheets", 5, 50), ("Tray 2", 3, 500), ("Tray 3", 3, 500)), 1):
+            mib.update({b + "2.1.%d" % n: ("i", kind), b + "8.1.%d" % n: ("i", 8), b + "9.1.%d" % n: ("i", most), b + "10.1.%d" % n: ("i", lambda n=n: self.paper[n - 1]), b + "13.1.%d" % n: ("s", name)})
+        self.agent = Agent(mib, port, **more)
+
+
 class Storage:
     """A storage server of Synology. It calls itself a Linux machine, as the real ones do."""
 
