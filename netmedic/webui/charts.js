@@ -154,13 +154,13 @@ export function historyCharts(box, tableBox, d) {
     h("tbody", null, [...points].reverse().map(p => h("tr", null, h("td", null, when(p.t)), rows.map(o => h("td", {class: "num"}, p[o.key] === null ? "–" : o.text(p[o.key])))))))));
 }
 
-/** Two rates over time. d: {points: [[time, a, b]], step, start, end, names: [a, b]}; a point is the average of the step that begins there. */
+/** Two rates over time. d: {points: [[time, a, b]], step, start, end, names: [a, b]}; a point is the average of the step that begins there, or null where nothing is known. */
 export function rateChart(box, tableBox, d) {
-  if (d.points.length < 2) { box.replaceChildren(h("p", {class: "dim"}, "There is not enough for a graph yet.")); return; }
-  const W = Math.max(280, box.clientWidth), H = 200, L = 78, R = 12, T = 10, B = 26, x = t => L + (clip(t, d) - d.start) / (d.end - d.start) * (W - L - R), points = d.points.map(([t, a, b]) => ({t, at: clip(t + d.step / 2, d), a, b}));
+  if (d.points.filter(p => p[1] !== null).length < 1 || d.points.length < 2) { box.replaceChildren(h("p", {class: "dim"}, "There is not enough for a graph yet.")); return; }
+  const W = Math.max(280, box.clientWidth), H = 200, L = 78, R = 12, T = 10, B = 26, x = t => L + (clip(t, d) - d.start) / (d.end - d.start) * (W - L - R), all = d.points.map(([t, a, b]) => ({t, at: clip(t + d.step / 2, d), a, b})), points = all.filter(p => p.a !== null);
   const top = key => Math.max(...points.map(p => p[key])), max = nice(Math.max(1000, top("a"), top("b"))), y = v => T + (1 - v / max) * (H - T - B), svg = s("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${d.names[0]}: at most ${bits(top("a"))}. ${d.names[1]}: at most ${bits(top("b"))}`});
   for (const f of [0, .5, 1]) svg.append(s("line", {class: "grid", x1: L, x2: W - R, y1: y(max * f), y2: y(max * f)}), s("text", {x: L - 8, y: y(max * f) + 4, "text-anchor": "end"}, bits(max * f)));
-  for (const [k, c] of [["a", "l1"], ["b", "l2"]]) svg.append(s("path", {class: c, d: points.map((p, i) => (i ? "L" : "M") + x(p.at).toFixed(1) + " " + y(p[k]).toFixed(1)).join("")}));
+  for (const [k, c] of [["a", "l1"], ["b", "l2"]]) svg.append(s("path", {class: c, d: all.map((p, i) => p.a === null ? "" : (i && all[i - 1].a !== null ? "L" : "M") + x(p.at).toFixed(1) + " " + y(p[k]).toFixed(1) + (i && all[i - 1].a !== null ? "" : "h.1")).join("")}));
   axis(svg, d, L, W - R, H - B, H - 6, W);
   const cross = s("g", {visibility: "hidden"}), line = s("line", {class: "cross", y1: T, y2: H - B}), d1 = s("circle", {class: "d1", r: 5}), d2 = s("circle", {class: "d2", r: 5}), tip = h("div", {class: "tip", hidden: true}); cross.append(line, d1, d2); svg.append(cross);
   hover(box, svg, W, tip, px => {
