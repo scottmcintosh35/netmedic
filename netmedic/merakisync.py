@@ -6,7 +6,7 @@ available, says nothing about the connection itself.
 import threading
 import time
 
-from .merakiread import JOBS, MUST, WORDS, reason
+from .merakiread import CONFIGS, JOBS, MUST, WORDS, reason
 
 # state: (healthy, attention, problem, untested; words; what it means)
 STATES = {
@@ -25,7 +25,8 @@ BROKEN = ("cached", "refused", "disconnected")             # only these mean tha
 RESULTS = {"good": "Complete", "warnings": "Complete, with warnings", "partial": "Partial", "failed": "Failed", "stopped": "Stopped"}
 
 # kind of information: (address, what is missing without it)
-ABOUT = {"networks": ("/organizations/{id}/networks", "Without it, nothing can be read."), "devices": ("/organizations/{id}/devices", "Without it, there are no devices."), "status": ("/organizations/{id}/devices/availabilities", "Without it, nobody knows which devices are online."),
+ABOUT = {"changelog": ("/organizations/{id}/configurationChanges", "Who has changed what in the dashboard, and when."), "configs": ("/networks/{id}/appliance/firewall/l3FirewallRules and about 40 others", "Copies of the settings, to see what was changed."),
+         "networks": ("/organizations/{id}/networks", "Without it, nothing can be read."), "devices": ("/organizations/{id}/devices", "Without it, there are no devices."), "status": ("/organizations/{id}/devices/availabilities", "Without it, nobody knows which devices are online."),
          "addresses": ("/organizations/{id}/devices/uplinks/addresses/byDevice", "Management and public addresses."), "ports": ("/organizations/{id}/switch/ports/bySwitch", "Names, VLANs and settings of the ports."), "portstatus": ("/organizations/{id}/switch/ports/statuses/bySwitch", "Link, speed and errors of the ports."),
          "portuse": ("/organizations/{id}/switch/ports/usage/history/byDevice/byInterval", "Traffic and power of the ports."), "neighbours": ("/organizations/{id}/switch/ports/topology/discovery/byDevice", "What is connected to a port, by LLDP and CDP."), "stacks": ("/networks/{id}/switch/stacks", "Which switches form a stack."),
          "links": ("/networks/{id}/topology/linkLayer", "Connections between the devices."), "uplinks": ("/organizations/{id}/appliance/uplink/statuses", "State and addresses of the internet uplinks."), "quality": ("/organizations/{id}/devices/uplinksLossAndLatency", "Delay and losses of the internet uplinks."),
@@ -156,7 +157,7 @@ def abilities(x):
             bad = [(p, r) for p, r in found if r["error"]]
             if needs and not set(needs.split("|")) & types:
                 state = "none"
-            elif isinstance(every, str) and not x.set.get(every):
+            elif isinstance(every, str) and not x.set.get(every) or name in CONFIGS and not x.set["configs"]:
                 state = "off"
             elif not found:
                 state = "waiting"

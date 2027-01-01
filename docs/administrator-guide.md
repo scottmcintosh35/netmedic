@@ -108,6 +108,7 @@ What somebody has searched for is kept in that browser only, not on the server.
 | Problems of Zabbix, inventory of NetBox, assets of GLPI and who uses them, ports, traps, log messages, tickets | no | yes | yes |
 | Acknowledging in Zabbix, creating tickets and notes in Zoho Desk, if allowed in the settings | no | yes | yes |
 | Saving and deleting baselines | no | yes | yes |
+| [Copies of the configuration](meraki.md#copies-of-the-configuration) of Cisco Meraki | no | no | yes |
 | All tools, captures, files, snapshots, favorites | no | yes | yes |
 | Settings, monitoring, alerts, saved services, accounts, locations, backups, deleting the history, connections, corrections in NetBox, taking over from GLPI | no | no | yes |
 | Sharing dashboards, wallboards, entering connections on the map, the status page and announcements, branding | no | no | yes |
@@ -1185,6 +1186,7 @@ Python 3.8 or later and the standard library, nothing else; `cryptography` is op
 | `virtevents.py`, `virtwatch.py`, `virtout.py` | what happened and whether somebody ordered it; what is watched, warnings, devices and map; what an incident means for guests |
 | `protect.py`, `virtplan.py`, `virtview.py`, `virtroutes.py` | which guests have a good backup; capacity; what the pages show; their addresses |
 | `reportvirt.py`, `widgetsvirt.py` | their reports and widgets |
+| `merakiconf.py` | copies of the configuration of Cisco Meraki, what is different between them, and its change log |
 | `meraki.py`, `meraki_api.py`, `merakiread.py`, `merakistore.py` | the connection to Cisco Meraki, its requests, what is read when, `meraki.db` |
 | `merakisync.py`, `merakihealth.py`, `merakiha.py`, `merakialerts.py`, `merakitext.py` | how the connection is, how the networks are, pairs of appliances, alerts and their texts without markup |
 | `merakifind.py`, `merakiports.py`, `merakifail.py`, `merakiradio.py`, `merakiwho.py` | findings, switch ports, failed wireless connections, signals, names and possible assets of clients |

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.0
+
+* **Cisco Meraki → Configuration**: NetMedic can keep copies of the configuration of firewalls, switches and wireless networks, and shows what was changed, line by line. It is off until an administrator turns it on, reads once a day, and never changes anything.
+* The change log of Cisco Meraki is read every hour. It says who has changed what, and when.
+* **What Changed?** and the page of an incident show changes of the configuration that were made before it.
+* Copies are stored encrypted. Passwords and keys are left out: NetMedic only says that one was changed. Only administrators see the configuration, unless they allow it to others with a role of its own.
+
 ## 1.19.0
 
 * **Monitoring → Logs**: NetMedic can receive the log messages (syslog) of switches, firewalls, access points and servers, and search all of them in one place by words, device, importance and time. It is off until an administrator turns it on.

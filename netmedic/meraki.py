@@ -8,7 +8,7 @@ import re
 import threading
 import time
 
-from . import journal, merakifind, merakisync, merakiwatch
+from . import journal, merakiconf, merakifind, merakisync, merakiwatch
 from .connections import Service, host_of, without
 from .core import UserError
 from .meraki_api import BASE, Api, Budget, at_home
@@ -35,12 +35,14 @@ FIELDS = [("access", "on", "flag", False, "Use Cisco Meraki", "NetMedic only rea
           ("timing", "failures", "number", 30, "Read failed wireless connections every (minutes)", "Two requests for each network with access points. 0: never.", (0, 1440)),
           ("timing", "signals", "number", 60, "Read the signal of wireless clients every (minutes)", "One request or more for each client, at most 12 clients at once. 0: only when somebody asks.", (0, 1440)),
           ("timing", "rate", "number", 4, "Requests per second at most", "Meraki allows 10 for each organization, for all programs together.", (1, 8)),
+          ("configs", "configs", "flag", False, "Keep copies of the configuration", "Firewall rules, VLANs, VPN, switch ports, wireless networks and more, once a day. NetMedic only reads them and cannot put them back.", None),
+          ("configs", "conf_days", "number", 365, "Keep older copies and the change log for (days)", "The newest copy of each part always stays.", (30, 3650)),
           ("list", "incidents", "flag", True, "Watch devices, internet uplinks and VPNs", "They get incidents, messages and dependencies like everything else that NetMedic watches.", None),
           ("list", "auto_add", "flag", False, "Add new Meraki devices to the list of devices by itself", "Only those that clearly do not exist there yet. Devices that exist are always joined by serial number or hardware address, and what is not clear waits for you under Cisco Meraki, Devices to check.", None),
           ("history", "port_days", "number", 90, "Keep the history of the ports for (days)", "Where devices were connected, and what changed at a port. Links that go up and down are kept for 30 days at most.", (7, 730)),
           ("history", "fail_days", "number", 90, "Keep failed wireless connections for (days)", "By the hour, for each client and access point.", (7, 180)),
           ("history", "days", "number", 400, "Keep measured values for (days)", "Internet uplinks, access points and power. By the hour for two weeks, then by the day.", (30, 1500))]
-GROUPS = [("access", "Access", "Make an API key in the dashboard of Meraki. The guide shows it step by step."), ("scope", "What is read", "Press Test Connection first; then the organizations and networks can be chosen."), ("timing", "How often", ""), ("list", "Devices of NetMedic", ""), ("history", "How long it is kept", "")]
+GROUPS = [("access", "Access", "Make an API key in the dashboard of Meraki. The guide shows it step by step."), ("scope", "What is read", "Press Test Connection first; then the organizations and networks can be chosen."), ("timing", "How often", ""), ("configs", "Configuration", "The copies lie encrypted on this server. Passwords and keys are left out of them. Who may see them is a permission of its own, which only administrators have at first."), ("list", "Devices of NetMedic", ""), ("history", "How long it is kept", "")]
 # What the test asks for: (address, what it needs in the network, the words)
 PROBES = [("/devices/availabilities", None, "the status of the devices"), ("/switch/ports/statuses/bySwitch", "switch", "the switch ports"), ("/appliance/uplink/statuses", "appliance", "the internet uplinks"), ("/appliance/vpn/statuses", "appliance", "the VPN connections"),
           ("/wireless/clients/overview/byDevice", "wireless", "the access points"), ("/assurance/alerts", None, "the alerts"), ("/firmware/upgrades", None, "the firmware updates")]
@@ -54,6 +56,7 @@ class Meraki(Service):
     def __init__(self, links):
         self.vault, self.budget, self._db, self.files = Vault(links.data), Budget(), None, threading.RLock()
         self.log, self.seen, self.networks, self.answers, self.running = Log(lambda: self.db), {}, {}, {}, None
+        self.conf = merakiconf.Conf(self)
         super().__init__(links)
         self.watch = merakiwatch.Watch(self)
 
@@ -192,6 +195,7 @@ class Meraki(Service):
     def clean_up(self, db, s, now, born):
         if self.used():
             self.db.clean_up(now, 15, self.set["days"], self.set["port_days"], self.set["fail_days"])
+            self.conf.clean_up(now)
 
     # --- the test of the settings
 

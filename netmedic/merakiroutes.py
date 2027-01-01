@@ -29,6 +29,8 @@ def _meraki(c, rest):
     view = merakiview.View(c.app, c.now, allowed(c.who, "people"))
     m = re.match(r"^/([a-z]+)(?:/(\d{1,11}|[a-z]+))?(?:/([a-z]+))?$", rest)
     what, key, more = m.groups() if m else (rest, None, None)
+    if what == "config":
+        return _config(c, x, view, key, more)
     if c.method == "POST":
         return _post(c, x, view, what, key, more)
     if c.method != "GET":
@@ -36,6 +38,25 @@ def _meraki(c, rest):
     f = {k: c.get(k)[:120] for k in FILTERS if c.get(k)}
     d = _get(c, view, f, what, key and int(key) if key and key.isdigit() else key, more)
     return dict(_ready(c, view), **d) if isinstance(d, dict) else d
+
+
+def _config(c, x, view, key, more):
+    """Copies of the configuration. What they say about the protection of a network is only for those who have this permission."""
+    c.need("configurations")
+    if more or c.method == "POST" and key != "now" or c.method not in ("GET", "POST"):
+        return MISSING
+    if c.method == "POST":
+        if c.body() != {}:
+            raise UserError("bad request")
+        x.conf.again(c.now)
+        try:
+            x.order(c.now)
+        except UserError:                                  # one has just ended, or Meraki wants to be left alone: the next one reads it
+            pass
+        return {"ok": True}
+    if key:
+        return dict(_ready(c, view), **x.conf.one(int(key), c.number("against", None, 1))) if key.isdigit() else MISSING
+    return dict(_ready(c, view), **x.conf.view(c.now, c.get("place")[:80], c.number("days", 30, 1, 3650), c.number("page", 0, 0, 1000)))
 
 
 def _get(c, view, f, what, key, more):
