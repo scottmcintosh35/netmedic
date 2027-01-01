@@ -417,7 +417,7 @@ try {
   if (!linked) {
   const first = await open(); await post(first, "/api/settings", {monitor: true, internet_targets: ["127.0.0.1"], test_name: "localhost", terminal: true, terminal_ssh: true});
   for (const x of [{problem: "website", target: "http://127.0.0.1:9/old-page?token=abc"}, {problem: "health"}]) jobs.push((await post(first, "/api/solve", x)).data.id);
-  worst = await first.js('const d = (await (await fetch("/api/calendar")).json()).days, x = d.filter(x => x.status === "problem").pop() || d.filter(x => x.status).pop(); return x ? x.date : ""');
+  worst = await first.js('const month = async m => (await fetch("/api/calendar" + (m ? "?month=" + m : ""))).json(), c = await month(), d = [...c.earlier ? (await month(c.earlier)).days : [], ...c.days], x = d.filter(x => x.status === "problem").pop() || d.filter(x => x.status).pop(); return x ? x.date : ""');
   jobs.push((await post(first, "/api/jobs", {command: "ping", values: {targets: "127.0.0.1", count: "3"}})).data.id); await first.until(`(await (await fetch("/api/jobs")).json()).filter(j => ${JSON.stringify(jobs)}.includes(j.id)).every(j => j.ended || j.status !== "running")`, "the sample tests", 90); first.close();
   }
   const wide = names.filter(n => n.startsWith("every page")), flows = names.filter(n => !n.startsWith("every page"));
