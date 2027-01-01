@@ -63,6 +63,14 @@ class Support(Base):
         self.assertIn("Ada Example", text)
         self.assertNotIn("198.51.100", text)
 
+    def test_hidden_in_other_ways_of_writing(self):
+        text = self.write(hide_network=True, hide_people=True, notes="ada example and Bob Sample at 10:15:30, 2001:db8::5, fe80::1, 0000.5e00.53a1, 00005E0053A1, customer 123456789012")["text"]
+        for gone in ("ada example", "bob sample", "2001:db8", "fe80", "0000.5e00", "00005e0053a1"):
+            self.assertNotIn(gone, text.lower())
+        for stays in ("10:15:30", "123456789012", "Extension: 2235", "Created: %s" % voipvendor.reports.when(self.clock)):
+            self.assertIn(stays, text)
+        self.assertEqual([voipvendor._bare(*x) for x in (("Smith x2001", "2001"), ("Hall - 2001", "2001"), ("Phone 2001", "2001"), ("Gate", ""))], ["Smith", "Hall", "", "Gate"])
+
     def test_what_is_refused(self):
         for bad in ({"reason": 5}, {"notes": "x" * 4001}, {"notes": "a\x00b"}, {"hide_people": 1}, {"device": True}, {"device": 999}, {"more": 1}):
             with self.assertRaises(UserError, msg=str(bad)):

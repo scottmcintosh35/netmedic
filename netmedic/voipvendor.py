@@ -2,13 +2,15 @@
 
 It is only written here. Somebody reads it, changes it, and decides what happens to it; NetMedic sends nothing to a provider by itself.
 """
+import ipaddress
 import re
 
 from . import reports, voip, voipdiag
 from .core import UserError
 
+PLAIN = {"", "phone", "telephone", "desk phone", "extension", "voip", "voip phone", "ip phone"}
 FIELDS = {"device", "reason", "tried", "notes", "hide_network", "hide_people"}
-MAC, IP = r"(?i)\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b", r"\b\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?\b"
+MAC, IP = r"(?i)\b(?:[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}|[0-9a-f]{4}(?:\.[0-9a-f]{4}){2}|(?=[0-9]*[a-f])[0-9a-f]{12})\b", r"\b\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?\b"
 
 
 def _text(x, what):
@@ -22,6 +24,21 @@ def _without(text, names, word):
     for n in sorted({n for n in names if n and len(n) > 1}, key=len, reverse=True):
         text = re.sub(r"(?<!\w)%s(?!\w)" % re.escape(n), word, text, flags=re.I)
     return text
+
+
+def _bare(name, number):
+    """The name of a phone without its extension: "Ada Example" of "Ada Example EXT. 2235". Empty for a word that says nothing about anybody."""
+    short = re.sub(r"(?i)[\s(,:\u2013\u2014-]*(?:\b(?:extension|extn|ext|x)\s*[.:#-]*\s*)?(?<![0-9])%s\)?" % re.escape(number), "", name).strip() if number else name
+    return "" if short.lower() in PLAIN else short
+
+
+def _six(m):
+    """An IPv6 address is left out; a time of day looks similar, but is none."""
+    try:
+        ipaddress.IPv6Address(m.group(0))
+        return "(address left out)"
+    except ValueError:
+        return m.group(0)
 
 
 def report(app, body, who, now, people):
@@ -51,11 +68,12 @@ def report(app, body, who, now, people):
         some = voip.phones(app, now, True)                 # all names, also those that this person may not see
         text = _without(text, [who], "a technician")
         text = _without(text, [p["name"]], "the phone")
-        text = _without(text, [x for q in some for x in (q["name"], q["user"])], "(name left out)")
+        text = _without(text, [x for q in some for x in (q["name"], q["user"], _bare(q["name"], q["extension"]))], "(name left out)")
     if hide:
         names = {q["seat"]["switch"] for q in voip.phones(app, now, False) if q["seat"]}
         text = _without(text, names, "the switch")
         text = re.sub(r"VLAN:? \d+", "VLAN (left out)", text)
         text = re.sub(IP, "(address left out)", re.sub(MAC, "(hardware address left out)", text))
+        text = re.sub(r"(?i)(?<![\w:])[0-9a-f]{0,4}:[0-9a-f:]*:[0-9a-f:]*(?![\w:])", _six, text)
     subject = "Telephone problem%s: %s" % (", extension " + p["extension"] if p["extension"] else "", d["title"])
     return {"subject": subject, "text": text, "vendor": v, "status": d["status"], "may_be_service": d["vendor"]}
