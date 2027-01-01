@@ -79,7 +79,7 @@ async function open({width = 1366, height = 900, dark = false, session = true, s
     async click(selector, text) {
       const find = `$$(${JSON.stringify(selector)}).find(e => e.getClientRects().length && !e.disabled && ${text ? `e.textContent.trim().includes(${JSON.stringify(text)})` : "true"})`;
       await page.until(find, `${selector} ${text || ""}`);
-      const p = await page.js(`const e = ${find}; e.scrollIntoView({block: "center"}); await wait(60); const r = e.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}`);
+      const p = await page.js(`let e, r, was; for (let i = 0; i < 20; i++) { e = ${find} || e; e.scrollIntoView({block: "center"}); await wait(60); r = e.getBoundingClientRect(); if (was && e.isConnected && was.left === r.left && was.top === r.top) break; was = r; } return {x: r.left + r.width / 2, y: r.top + r.height / 2}`);          // not while the page still moves it
       for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await cmd("Input.dispatchMouseEvent", {type, ...p, button: type === "mouseMoved" ? "none" : "left", clickCount: type === "mouseMoved" ? 0 : 1});
       await sleep(40);
     },
