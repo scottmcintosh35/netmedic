@@ -3,11 +3,10 @@
 Only phones in a voice network that an administrator has entered are asked, and only while monitoring is on. What is measured here is the way
 through the network, not the quality of calls. A phone that never answers pings is no faulty phone: only one that used to answer is missed.
 """
-import ipaddress
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import devices, journal, kernel, unify, voip
+from . import devices, journal, kernel, voip
 from .core import UserError
 
 SLOT, KEEP, PINGS = 1800, 31 * 86400, 3

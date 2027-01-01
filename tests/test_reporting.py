@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from netmedic import reportdraw, reporting  # noqa: E402
 from test_signin import Helpers  # noqa: E402
 
-KINDS = ["executive", "daily", "weekly", "monthly", "incident", "location", "device", "inventory", "certificates", "warranty", "interfaces", "tickets", "outages", "changes", "infrastructure"]
+KINDS = ["executive", "daily", "weekly", "monthly", "incident", "location", "device", "inventory", "certificates", "warranty", "interfaces", "tickets", "outages", "changes", "infrastructure", "phones", "phone-problems", "phone-quality"]
 SERIAL, ASSET, ADDRESS, NAME = "SN-SW-0001", "A-0107", "192.0.2.2", "Server room switch"          # of the switch in seed_links.py
 
 

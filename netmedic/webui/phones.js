@@ -1,6 +1,7 @@
 // Devices > Phones: every telephone with its extension and its switch port, the diagnosis of one, and the voice networks.
 import {ago, api, button, can, choose, confirmButton, deviceTabs, errorLine, h, input, loading, redraw, say, state, statusIcon, table} from "/api.js";
 import {trend} from "/charts.js";
+import {ticketLink} from "/tickets.js";
 
 const VIEWS = [["", "Phones"], ["extensions", "Extensions"], ["networks", "Voice networks"]];
 const FROM = {hand: "entered by hand", name: "from the name", glpi: "from the name in GLPI", text: "from the description", notes: "from the notes"};
@@ -40,8 +41,8 @@ export async function phonesPage(main, id, query) {
       const fit = data.phones.filter(fits);
       redraw(rows, fit.length ? table(["Extension", "Phone", "State", "Address", "Switch port", "VLAN", "Power", ""], fit.slice(0, 300).map(p => { const [st, text] = standing(p, data.now); return [
         h("b", null, p.extension || "–"), h("span", null, h("a", {href: "#/devices/" + p.id}, p.name), (p.user || p.model) && h("span", {class: "dim small"}, h("br"), [p.user, p.model].filter(Boolean).join(", "))),
-        h("span", {class: "row nowrap start"}, statusIcon(st, 18), text), h("span", {class: "mono"}, p.address || "–"), p.seat ? h("span", null, can("devices") && p.seat.switch_part ? h("a", {href: "#/meraki/devices/" + p.seat.switch_part}, p.seat.switch) : p.seat.switch, ", port " + p.seat.port) : "–",
-        p.seat && p.seat.vlan || "–", power(p.seat), data.may.devices && h("div", {class: "row nowrap"}, button("Diagnose", "play", () => diagnose(p), {class: "small", "aria-label": "Diagnose " + p.name}), button("History", "chart", () => measured(p), {class: "small", "aria-label": "Answer times of " + p.name}))]; }), {label: "Phones"})
+        h("span", {class: "row nowrap start"}, statusIcon(st, 18), text), h("span", {class: "mono"}, p.address || "–"), p.seat ? h("span", null, h("a", {href: p.seat.switch_part ? "#/meraki/devices/" + p.seat.switch_part : `#/devices/${p.seat.switch_device}/ports`}, p.seat.switch), ", port " + p.seat.port) : "–",
+        p.seat && p.seat.vlan || "–", power(p.seat), data.may.devices && h("div", {class: "row"}, button("Diagnose", "play", () => diagnose(p), {class: "small", "aria-label": "Diagnose " + p.name}), button("History", "chart", () => measured(p), {class: "small", "aria-label": "Answer times of " + p.name}))]; }), {label: "Phones"})
         : h("p", null, data.total ? "No phone fits." : "There is no phone in the list of devices yet. Import them from GLPI, or choose the kind \"Phone\" for a device."), fit.length > 300 && h("p", {class: "dim"}, `300 of ${fit.length} are shown. Search for the others.`));
     };
     search.addEventListener("input", () => { q = search.value.trim(); mark(); show(); }); only.addEventListener("change", () => { flaw = only.value; mark(); show(); });
@@ -72,12 +73,36 @@ export async function phonesPage(main, id, query) {
     try {
       const d = await api("/api/phones/diagnose", {body: {device: p.id}}); if (mine !== turn) return;
       const list = (title, some) => some.length ? [h("h3", null, title), h("ul", null, some.map(x => h("li", null, x)))] : [];
-      redraw(answer, h("section", {class: "panel", id: "ph-result"}, h("div", {class: "row spread"}, h("h2", {tabIndex: -1}, "Diagnose " + d.phone.name), h("div", {class: "row"}, button("Check again", "again", () => diagnose(p)), button("Close", null, () => answer.replaceChildren()))),
+      redraw(answer, h("section", {class: "panel", id: "ph-result"}, h("div", {class: "row spread"}, h("h2", {tabIndex: -1}, "Diagnose " + d.phone.name), h("div", {class: "row"}, button("Check again", "again", () => diagnose(p)), button("Write a support report", "report", () => support(p)), button("Close", null, () => answer.replaceChildren()))),
         h("p", {class: "row start"}, statusIcon(d.status, 24), h("b", null, d.title)), h("p", null, d.text), h("h3", null, "What to do"), h("ol", null, d.steps.map(x => h("li", null, x))), ...list("Confirmed", d.confirmed), ...list("Possible", d.suspected),
         h("details", null, h("summary", null, `All ${d.checks.length} checks: ${d.passed.length} passed, ${d.open.length} could not be done`), table(["Step", "Check", "Result"], d.checks.map(c => [c.step, c.name, h("span", {class: "row nowrap start"}, statusIcon(c.status, 18), c.text)]), {label: "Checks"})),
         h("p", {class: "dim"}, `Not known, because NetMedic is not connected to the telephone system: ${d.unknown.join(", ")}.`)));
       answer.querySelector("h2").focus({preventScroll: true});
     } catch (e) { answer.replaceChildren(); failed(e); }
+  }
+
+  /** A text for the provider of the telephone service. It is shown here first, and nothing is sent by NetMedic. */
+  function support(p) {
+    const bad = errorLine(), out = h("div", {class: "stack"}), make = h("button", {class: "primary"}, "Write the report"), who = data.vendor.name || "the telephone provider";
+    const [reason, fReason] = input("ps-reason", "What is the problem?", "", "Such as: no sound, cannot call out, the display is dark.", {rows: 2, maxLength: 4000}), [tried, fTried] = input("ps-tried", "What was tried already?", "", "", {rows: 2, maxLength: 4000}), [notes, fNotes] = input("ps-notes", "Notes", "", "", {rows: 2, maxLength: 4000});
+    const net = h("input", {type: "checkbox", checked: true}), people = h("input", {type: "checkbox"});
+    const form = h("form", {class: "panel", id: "ph-support", novalidate: true}, h("h2", {tabIndex: -1}, "Support report for " + p.name), h("div", {class: "fields"}, fReason, fTried, fNotes), h("label", {class: "plaincheck"}, net, " Leave out addresses, switch names and VLANs"), h("label", {class: "plaincheck"}, people, " Leave out names of people and phones"), bad, h("div", {class: "row"}, make, button("Cancel", null, () => answer.replaceChildren())), out);
+    form.addEventListener("submit", async ev => {
+      ev.preventDefault(); make.disabled = true; bad.textContent = "";
+      try { preview(await api("/api/phones/support", {body: {device: p.id, reason: reason.value, tried: tried.value, notes: notes.value, hide_network: net.checked, hide_people: people.checked}})); } catch (e) { bad.textContent = e.message; }
+      make.disabled = false;
+    });
+    function preview(r) {
+      const [text, fText] = input("ps-text", "Read it before you pass it on. You can change it here.", r.text, "", {rows: 20}), subject = r.subject;
+      const save = () => { const a = h("a", {href: URL.createObjectURL(new Blob([text.value], {type: "text/plain"})), download: "telephone-support-report.txt"}); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
+      const copy = async () => { try { await navigator.clipboard.writeText(text.value); say("The report was copied"); } catch { text.select(); say("The browser does not allow copying. The text is selected: press Ctrl+C."); } };
+      const paper = () => { const w = window.open("", "_blank"); if (!w) { say("The browser has blocked the window for printing."); return; } const page = w.document; page.title = subject; const e = page.createElement("pre"); e.textContent = text.value; page.body.append(e); w.focus(); w.print(); };
+      const mail = () => { const short = text.value.length > 1500; location.href = `mailto:${encodeURIComponent(r.vendor.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(short ? "(Paste the report here.)" : text.value)}`; if (short) { copy(); } };
+      redraw(out, h("h3", null, "Preview"), r.may_be_service ? null : h("p", {class: "row start"}, statusIcon("attention", 20), `The cause seems to be in your own network, so ${who} may not be able to help.`), fText, h("div", {class: "row"}, button("Copy", "copy", copy), button("Save as text", "download", save), button("Print or save as PDF", "print", paper), button("Open as an email", "mail", mail), ticketLink("device", String(p.id))),
+        h("p", {class: "dim"}, "NetMedic sends nothing by itself. The email opens in your own mail program; a long report is copied, so that you can paste it there. For a ticket, copy the report and paste it into the ticket."));
+      text.scrollIntoView({block: "center"});
+    }
+    answer.replaceChildren(form); form.scrollIntoView({block: "start"}); reason.focus({preventScroll: true});
   }
 
   function drawNumbers() {
@@ -109,7 +134,14 @@ export async function phonesPage(main, id, query) {
     const remove = async n => { try { await api("/api/phones/net?net=" + encodeURIComponent(n.subnet), {method: "DELETE"}); say("Removed"); await load(); } catch (e) { failed(e); } };
     const past = n => { const x = data.day[n.subnet]; return !data.watching ? "Monitoring is off" : !x ? "Not measured yet" : `${x.phones} phones` + (x.ms === null ? ", none answers pings" : `, ${Math.round(x.ms)} ms, ${x.loss.toFixed(1)}% loss`); };
     redraw(body, h("section", {class: "panel"}, h("div", {class: "row spread"}, h("h2", {tabIndex: -1}, "Voice networks"), button("Add a voice network", "plus", () => edit(null), {class: "primary"})),
-      data.nets.length ? table(["Name", "Network", "VLAN", "Gateway", "Warning", "Last 24 hours", ""], data.nets.map(n => [n.name, h("span", {class: "mono"}, n.subnet), n.vlan || "–", n.gateway || "–", `${n.slow} ms, ${n.loss}% loss`, past(n), h("div", {class: "row nowrap"}, button("Change", "pencil", () => edit(n), {class: "small", "aria-label": "Change " + n.name}), confirmButton("Remove", `Remove ${n.name}? The phones stay.`, () => remove(n)))]), {label: "Voice networks"}) : h("p", null, "None was entered yet. With one, NetMedic can say if a phone is in the right VLAN and where its gateway is.")), form);
+      data.nets.length ? table(["Name", "Network", "VLAN", "Gateway", "Warning", "Last 24 hours", ""], data.nets.map(n => [n.name, h("span", {class: "mono"}, n.subnet), n.vlan || "–", n.gateway || "–", `${n.slow} ms, ${n.loss}% loss`, past(n), h("div", {class: "row nowrap"}, button("Change", "pencil", () => edit(n), {class: "small", "aria-label": "Change " + n.name}), confirmButton("Remove", `Remove ${n.name}? The phones stay.`, () => remove(n)))]), {label: "Voice networks"}) : h("p", null, "None was entered yet. With one, NetMedic can say if a phone is in the right VLAN and where its gateway is.")), form, provider());
+  }
+
+  function provider() {
+    const v = data.vendor, bad = errorLine(), some = [["name", "Name"], ["email", "Email address"], ["phone", "Telephone number"], ["account", "Customer number"]].map(([k, text]) => [k, ...input("pv-" + k, text, v[k], "", {maxLength: 120})]), save = h("button", {class: "primary"}, "Save the provider");
+    const form = h("form", {class: "panel", novalidate: true}, h("h2", null, "Telephone provider"), h("p", {class: "dim"}, "Who helps when it is not the network. This goes into the support report. NetMedic never writes to them by itself."), h("div", {class: "fields"}, some.map(x => x[2])), bad, h("div", {class: "row"}, save));
+    form.addEventListener("submit", async ev => { ev.preventDefault(); bad.textContent = ""; try { data = await api("/api/phones/vendor", {body: Object.fromEntries(some.map(([k, e]) => [k, e.value.trim()]))}); say("Saved"); } catch (e) { bad.textContent = e.message; } });
+    return form;
   }
 
   function edit(n) {

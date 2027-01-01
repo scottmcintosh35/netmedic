@@ -13,9 +13,11 @@ from .core import UserError
 
 RULES = {"least": 3, "most": 5, "fields": ["name", "glpi"], "patterns": [], "shared": []}
 FIELDS = [("name", "Name in NetMedic"), ("glpi", "Name in GLPI"), ("text", "Description"), ("notes", "Notes")]
+VENDOR = {"name": "", "email": "", "phone": "", "account": ""}
 NET = {"name": "", "subnet": "", "vlan": None, "location": "", "department": "", "fixed": True, "gateway": "", "every": 5, "slow": 100, "slowest": 300, "loss": 5, "lossy": 20, "without": ""}
 EVERY, MOST = (1, 2, 5, 10, 15, 30, 60), 100
 UNKNOWN = ["SIP registration", "Active calls", "Call history", "Call recordings", "SIP trunks", "Settings of the extension", "Quality of calls"]          # only the telephone system could say these
+FEW = 4          # so many devices may share a port over SNMP: a phone often has a computer behind it, but many devices mean that another switch is in between
 FLAWS = {"address": "No IP address is known", "mac": "No hardware address is known", "switch": "The switch port is not known", "extension": "No extension is known", "twice": "Another phone has the same extension", "conflict": "Another device has the same IP address",
          "outside": "It is in none of the voice networks", "vlan": "It is in another VLAN than its voice network", "port": "Its switch port is set up for another voice VLAN", "power": "The switch port gives no power", "down": "The switch port has no link"}
 
@@ -102,6 +104,24 @@ def assign(store, device, number, who, now):
     if not isinstance(number, str) or not re.match(r"^([0-9]{2,8})?$", number.strip()):
         raise UserError("an extension has 2 to 8 digits")
     store.write(("INSERT OR REPLACE INTO phone_ext VALUES (?, ?, ?, ?, ?)", (device, d["created"], number.strip(), who, now)))
+
+
+def clean_vendor(data):
+    """Whom to ask when it is not the network, as it is stored, or UserError."""
+    if not isinstance(data, dict) or set(data) - set(VENDOR):
+        raise UserError("bad request")
+    v = {k: _words(dict(VENDOR, **data)[k], 120, text) for k, text in (("name", "name"), ("email", "email address"), ("phone", "telephone number"), ("account", "customer number"))}
+    if v["email"] and not re.match(r"^[^\s@,;?&]+@[^\s@,;?&]+\.[^\s@,;?&]+$", v["email"]):
+        raise UserError("enter one email address")
+    return v
+
+
+def vendor(store):
+    return _stored(store, "vendor", clean_vendor, dict(VENDOR))
+
+
+def save_vendor(store, data, who, now):
+    store.write(("INSERT OR REPLACE INTO phone_set VALUES ('vendor', ?, ?, ?)", (json.dumps(clean_vendor(data)), who, now)))
 
 
 # --- voice networks ---------------------------------------------------------------------------------------------------------------------
@@ -214,8 +234,37 @@ def _seats(app, now, people, macs):
         if not dev:
             continue
         port = view.port(p) if p else {}
-        out[mac] = {"source": "meraki", "switch": dev["name"], "switch_part": dev["id"], "switch_status": merakiwatch.WORDS.get(dev["live"].get("status"), ("untested", "Not known"))[0], "port": r["port"], "port_part": p and p["id"],
+        out[mac] = {"source": "meraki", "switch": dev["name"], "switch_key": "part:%d" % dev["id"], "switch_part": dev["id"], "switch_device": None, "tagged": [], "fault": False, "switch_status": merakiwatch.WORDS.get(dev["live"].get("status"), ("untested", "Not known"))[0], "port": r["port"], "port_part": p and p["id"],
                     "vlan": r["vlan"], "voice": port.get("voice"), "data": port.get("vlan"), "trunk": port.get("trunk"), "link": port.get("status"), "poe": port.get("poe"), "power": port.get("power"), "watts": port.get("watts"), "speed": port.get("speed") or "", "online": bool(r["online"]), "last": r["last"]}
+    return out
+
+
+def _snmp(app, now, macs):
+    """{hardware address: the port at which a switch that is read with SNMP has learned it}, or where it was the last time it was seen on one."""
+    ports, out, best = app.links.ports, {}, {}
+    if not ports or not ports.on or not app.links.used() or not macs:
+        return out
+    db, store = app.links.db, app.monitor.store
+    names, agents = {d["id"]: d["name"] for d in store.all("SELECT id, name FROM device")}, {a["device"]: a for a in db.all("SELECT device, worked, error FROM agent")}
+    nics = {r["id"]: (r, unify.stored_json(r["state"])) for r in db.all("SELECT * FROM nic WHERE state IS NOT NULL")}
+    for r, st in nics.values():
+        if st.get("oper") == 1 and not ports.uplink(r, st) and (st.get("behind") or 0) <= FEW:
+            for m in st.get("macs") or ():
+                if m in macs and (m not in best or st["behind"] < best[m][1].get("behind", 0)):
+                    best[m] = (r, st, True)
+    for r in store.all("SELECT ref, data, seen FROM trail_state WHERE source = 'mac'"):
+        at = r["ref"] in macs and r["ref"] not in best and nics.get(unify.stored_json(r["data"]).get("nic"))
+        if at:
+            best[r["ref"]] = at + (False,)
+    for mac, (r, st, there) in best.items():
+        a, poe = agents.get(r["device"]) or {}, st.get("poe") or {}
+        fresh = not a.get("error") and a.get("worked") and now - a["worked"] < 3600
+        if r["device"] not in names:
+            continue
+        out[mac] = {"source": "snmp", "switch": names[r["device"]], "switch_key": "device:%d" % r["device"], "switch_part": None, "switch_device": r["device"], "switch_status": "healthy" if fresh else "untested", "port": r["name"], "port_part": None, "nic": r["id"],
+                    "vlan": None, "voice": None, "data": st.get("vlan"), "tagged": st.get("tagged") or [], "trunk": False, "link": "disabled" if st.get("admin") == 2 else {1: "connected", 2: "disconnected"}.get(st.get("oper")),
+                    "poe": {"off": False, "unknown": None}.get(poe.get("state"), True) if poe else None, "power": {"delivering": True, "ready": False, "off": False, "fault": False}.get(poe.get("state")), "fault": poe.get("state") == "fault", "watts": poe.get("watts"),
+                    "speed": "%g Mbit/s" % (st["speed"] / 1e6) if st.get("speed") else "", "online": there and fresh is True, "last": a.get("worked") or 0}
     return out
 
 
@@ -249,7 +298,7 @@ def _judge(p, net, away, twice, clash):
     if want:
         if _number(seat["vlan"]) not in (None, want):
             out.append("vlan")
-        elif not seat["trunk"] and want not in (_number(seat["voice"]), _number(seat["data"])) and (_number(seat["voice"]) or _number(seat["data"])):
+        elif not seat["trunk"] and want not in [_number(x) for x in [seat["voice"], seat["data"]] + seat["tagged"]] and (_number(seat["voice"]) or _number(seat["data"])):
             out.append("port")
     return out
 
@@ -264,7 +313,7 @@ def phones(app, now, people):
     book = inventory.Book(links, now) if glpi and glpi.on and links.used() else None
     owners, out = {}, []
     for d in store.all("SELECT id, ip, address FROM device WHERE state != 'ignored'"):
-        for ip in {unify.plain_ip(d["ip"]), unify.plain_ip(d["address"])} - {""}:
+        for ip in {unify.plain_ip(d["ip"]), unify.plain_ip(d["address"])} - {"", None}:
             owners.setdefault(ip, set()).add(d["id"])
     for d in rows:
         known = book and book.rows.get(d["id"])
@@ -282,7 +331,11 @@ def phones(app, now, people):
                     "verified": "yes" if a else "no", "glpi": glpi.link(a["ref"]) if a else "", "first": d["first"], "last": d["last"], "important": bool(d["important"])})
         if not out[-1]["address"]:
             out[-1]["address_from"] = ""
-    seats, groups = _seats(app, now, people, {p["mac"] for p in out if p["mac"]}), {}
+    macs, groups = {p["mac"] for p in out if p["mac"]}, {}
+    seats = _seats(app, now, people, macs)
+    for mac, x in _snmp(app, now, macs).items():
+        if mac not in seats or x["online"] and not seats[mac]["online"]:          # whoever sees the phone now knows better than somebody who saw it before
+            seats[mac] = x
     for p in out:
         if p["extension"]:
             groups.setdefault(p["extension"], []).append(p)

@@ -4,7 +4,7 @@ import json
 import re
 import time
 
-from . import addresslog, addressplan, boards, branding, finder, known, linkroutes, makers, merakiroutes, netinfo, profile, reporting, settings, statuspage, topology, tracing, virtroutes, voip, voipdiag, voipwatch, wallboards, widgets
+from . import addresslog, addressplan, boards, branding, finder, known, linkroutes, makers, merakiroutes, netinfo, profile, reporting, settings, statuspage, topology, tracing, virtroutes, voip, voipdiag, voipvendor, voipwatch, wallboards, widgets
 from .core import UserError
 from .dashstore import only
 from .permissions import allowed
@@ -224,7 +224,7 @@ def _phones(c, rest):
     if c.method == "GET" and not rest:
         some = voip.phones(c.app, c.now, people)
         found = voip.find(some, c.get("q")) if c.get("q") else some
-        return {"now": c.now, "phones": found, "total": len(some), "extensions": voip.directory(some), "flaws": voip.FLAWS, "unknown": voip.UNKNOWN, "may": {"devices": allowed(c.who, "devices"), "settings": allowed(c.who, "settings")}}
+        return {"now": c.now, "phones": found, "total": len(some), "extensions": voip.directory(some), "flaws": voip.FLAWS, "unknown": voip.UNKNOWN, "vendor": voip.vendor(store), "may": {"devices": allowed(c.who, "devices"), "settings": allowed(c.who, "settings")}}
     if c.method == "GET" and rest == "/quality":
         return voipwatch.quality(store, c.number("device", 0, 0, 10 ** 11), c.get("span") or "24h", c.now)
     if c.method == "GET" and rest == "/settings":
@@ -242,6 +242,13 @@ def _phones(c, rest):
         if set(body) != {"device"} or isinstance(body["device"], bool) or not isinstance(body["device"], int):
             raise UserError("bad request")
         return voipdiag.diagnose(c.app, body["device"], c.now, people)
+    elif c.method == "POST" and rest == "/support":
+        c.need("devices")
+        return voipvendor.report(c.app, c.body(), c.who["name"], c.now, people)
+    elif c.method == "POST" and rest == "/vendor":
+        c.need("settings")
+        voip.save_vendor(store, c.body(), c.who["name"], c.now)
+        c.app.links.audit("phones", "The provider of the telephone service was changed", c.who["name"])
     elif c.method == "POST" and rest == "/rules":
         c.need("settings")
         voip.save_rules(store, c.body(), c.who["name"], c.now)
@@ -256,7 +263,7 @@ def _phones(c, rest):
         c.app.links.audit("phones", "A voice network was removed", c.who["name"], c.get("net"))
     else:
         return MISSING
-    return {"rules": voip.rules(store), "nets": voip.nets(store), "fields": voip.FIELDS, "every": voip.EVERY, "empty": voip.NET, "day": voipwatch.networks(store, c.now), "watching": bool(settings.current()["monitor"])}
+    return {"vendor": voip.vendor(store), "rules": voip.rules(store), "nets": voip.nets(store), "fields": voip.FIELDS, "every": voip.EVERY, "empty": voip.NET, "day": voipwatch.networks(store, c.now), "watching": bool(settings.current()["monitor"])}
 
 
 def _reports(c, rest):

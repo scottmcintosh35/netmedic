@@ -3,7 +3,7 @@
 Everything here only reads, or sends a few pings. A check that could not be done says so and never counts as a good one. Silence alone does not
 mean that a phone is off: its switch port and its power count as well. Nothing is concluded about the telephone service itself.
 """
-from . import devices, merakiview, probe, voip
+from . import devices, merakiview, probe, unify, voip
 from .core import UserError
 
 GOOD, BAD, MAYBE, UNKNOWN = "healthy", "problem", "attention", "untested"
@@ -88,7 +88,7 @@ def _switch(c, app, p, now, people):
         for step, name in ((2, "Switch port"), (3, "Power"), (4, "VLAN of the port")):
             c.add(step, UNKNOWN, name, "Nobody knows which switch port the phone is connected to.")
         return
-    old = "" if s["online"] else " Cisco Meraki saw the phone there last, but does not see it now."
+    old = "" if s["online"] else " The phone was seen there last, but is not seen there now."
     c.add(2, {GOOD: GOOD, MAYBE: MAYBE, BAD: BAD}.get(s["switch_status"], UNKNOWN), "Switch", {GOOD: "%s is online.", MAYBE: "%s is online, with an alert.", BAD: "%s is offline."}.get(s["switch_status"], "The state of %s is not known.") % s["switch"])
     if s["switch_status"] not in (GOOD, MAYBE):            # what the port said last may no longer be true
         for step, name in ((2, "Port %s" % s["port"]), (3, "Power")):
@@ -97,7 +97,9 @@ def _switch(c, app, p, now, people):
         link = s["link"]
         c.add(2, GOOD if link == "connected" else BAD if link in ("disconnected", "disabled") else UNKNOWN, "Port %s" % s["port"], {"connected": "The port has a link%s." % (", " + s["speed"] if s["speed"] else ""), "disconnected": "The port has no link.", "disabled": "The port is turned off in the settings of the switch."}.get(link, "The state of the port is not known.") + old)
         _port(c, app, s, now, people)
-        if s["poe"] is False:
+        if s["fault"]:
+            c.add(3, BAD, "Power", "The switch reports a fault of the power supply over this cable.")
+        elif s["poe"] is False:
             c.add(3, MAYBE if link != "connected" else GOOD, "Power", "The port is set to give no power. The phone needs a power supply of its own.")
         elif s["power"]:
             c.add(3, GOOD, "Power", "The port delivers power%s." % (": %s W" % s["watts"] if s["watts"] is not None else ""))
@@ -114,7 +116,7 @@ def _switch(c, app, p, now, people):
         c.add(4, MAYBE, "VLAN of the port", "The port is set up for voice VLAN %s and data VLAN %s, but the voice network is VLAN %d." % (s["voice"] or "none", s["data"] or "none", want))
     elif str(s["vlan"] or "") == str(want):
         c.add(4, GOOD, "VLAN", "The phone is in VLAN %d, as expected." % want)
-    elif str(want) in (str(s["voice"]), str(s["data"])):
+    elif str(want) in [str(x) for x in [s["voice"], s["data"]] + s["tagged"]]:
         c.add(4, GOOD, "VLAN of the port", "The port is set up for VLAN %d, as expected. In which VLAN the phone is, nobody has reported." % want)
     else:
         c.add(4, UNKNOWN, "VLAN of the port", "The switch does not report a VLAN.")
@@ -122,6 +124,12 @@ def _switch(c, app, p, now, people):
 
 def _port(c, app, s, now, people):
     """Errors of the port and how often its link came and went."""
+    if s["source"] == "snmp":
+        r = app.links.db.one("SELECT state FROM nic WHERE id = ?", s["nic"])
+        st = unify.stored_json(r["state"]) if r else {}
+        told = [w for w in st.get("words") or [] if isinstance(w, str)][:3]
+        c.add(2, BAD if s["fault"] else MAYBE if told else GOOD, "Errors of the port", "; ".join(told) + "." if told else "The switch reports none.")
+        return _flaps(c, app.links.db.one("SELECT count(*) AS n FROM nic_event WHERE nic = ? AND kind IN ('up', 'down') AND time > ?", s["nic"], now - DAY)["n"])
     try:
         r = merakiview.View(app, now, people).one_port(s["switch_part"], s["port"])
     except UserError:
@@ -129,14 +137,17 @@ def _port(c, app, s, now, people):
         return
     told = (r["errors"] + r["warnings"])[:3]
     c.add(2, BAD if r["errors"] else MAYBE if told else GOOD, "Errors of the port", "; ".join(told) + "." if told else "The switch reports none.")
-    n = r["flaps"]
+    _flaps(c, r["flaps"])
+
+
+def _flaps(c, n):
     c.add(2, MAYBE if n >= 4 else GOOD, "Interruptions", "The link changed %d times within 24 hours." % n if n else "No change of the link was seen within 24 hours.")
 
 
 def _rest(c, app, p, others, now):
     """Is it only this phone? Returns the phones at the same switch that have no link."""
     store = app.monitor.store
-    there = [q for q in others if p["seat"] and q["seat"] and q["seat"]["switch_part"] == p["seat"]["switch_part"]]
+    there = [q for q in others if p["seat"] and q["seat"] and q["seat"]["switch_key"] == p["seat"]["switch_key"]]
     gone = [q for q in there if not q["seat"]["online"] or "down" in q["flaws"]]
     if there:
         c.add(5, MAYBE if gone else GOOD, "Other phones at this switch", "%d of %d are not connected now: %s." % (len(gone), len(there), ", ".join(q["name"] for q in gone[:5])) if gone else "%s connected." % ("The other one is" if len(there) == 1 else "All %d others are" % len(there)))
@@ -162,6 +173,8 @@ def _conclude(c, p, there, gone):
             return BAD, "The switch port is turned off", "Port %s of %s is turned off in its settings, so the phone cannot work there." % (s["port"], s["switch"]), ["Ask whoever manages the switch why the port is turned off.", "NetMedic does not change the port."], False
         more = "%d other phone%s at this switch %s not connected either, so the cause may be the switch." % (len(gone), "" if len(gone) == 1 else "s", "is" if len(gone) == 1 else "are") if gone else "The other phones at this switch are not affected, as far as is known."
         return BAD, "The phone is not connected", "The switch port has no link. The phone may be unplugged or without power, or the cable may be damaged. " + more, CABLE + (["If the phone has a power supply of its own, check that it is plugged in."] if s["power"] is not True else []), False
+    if "Power" in bad:
+        return BAD, "The phone gets no power", bad["Power"]["text"], ["Try another network cable, then another port of the switch.", "If the phone has a power supply of its own, connect it."], False
     if "Address conflict" in bad:
         return BAD, "Two devices have the same address", "Another device in the list has the address %s as well. Both may be interrupted." % p["address"], ["Find out which device should have %s, and give the other one a free address (Devices → Addresses)." % p["address"]], False
     if "VLAN" in bad:
